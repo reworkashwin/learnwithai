@@ -1,0 +1,76 @@
+{
+  "id": "thread-builder-stacksize",
+  "file": "java/lang/Thread.java",
+  "from": 1035,
+  "to": 1050,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/Thread.java#L1035-L1050",
+  "rows": [
+    {
+      "line": 1035,
+      "text": "/**"
+    },
+    {
+      "line": 1036,
+      "text": " * Sets the desired stack size."
+    },
+    {
+      "line": 1037,
+      "text": " *"
+    },
+    {
+      "line": 1038,
+      "text": " * <p> The stack size is the approximate number of bytes of address space"
+    },
+    {
+      "line": 1039,
+      "text": " * that the Java virtual machine is to allocate for the thread's stack. The"
+    },
+    {
+      "line": 1040,
+      "text": " * effect is highly platform dependent and the Java virtual machine is free"
+    },
+    {
+      "line": 1041,
+      "text": " * to treat the {@code stackSize} parameter as a \"suggestion\". If the value"
+    },
+    {
+      "line": 1042,
+      "text": " * is unreasonably low for the platform then a platform specific minimum"
+    },
+    {
+      "line": 1043,
+      "text": " * may be used. If the value is unreasonably high then a platform specific"
+    },
+    {
+      "line": 1044,
+      "text": " * maximum may be used. A value of zero is always ignored."
+    },
+    {
+      "line": 1045,
+      "text": " *"
+    },
+    {
+      "line": 1046,
+      "text": " * @param stackSize the desired stack size"
+    },
+    {
+      "line": 1047,
+      "text": " * @return this builder"
+    },
+    {
+      "line": 1048,
+      "text": " * @throws IllegalArgumentException if the stack size is negative"
+    },
+    {
+      "line": 1049,
+      "text": " */"
+    },
+    {
+      "line": 1050,
+      "text": "OfPlatform stackSize(long stackSize);"
+    }
+  ]
+}

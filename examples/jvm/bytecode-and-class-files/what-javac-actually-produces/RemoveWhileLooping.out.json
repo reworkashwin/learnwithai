@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/what-javac-actually-produces/RemoveWhileLooping.java",
+  "command": "java RemoveWhileLooping.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:55:02.034Z",
+  "exitCode": 0,
+  "stdout": "removed Dune, then ConcurrentModificationException\nremoved Emma, no exception: [Dune, Ulysses]\n",
+  "stderr": "",
+  "nondeterministic": false
+}

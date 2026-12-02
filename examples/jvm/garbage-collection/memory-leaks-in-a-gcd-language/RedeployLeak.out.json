@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/memory-leaks-in-a-gcd-language/RedeployLeak.java",
+  "command": "javac RedeployLeak.java   (JDK 21.0.11)\n$ java -cp <classes> RedeployLeak   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:33:29.335Z",
+  "exitCode": 0,
+  "stdout": "clean        old loaders still alive:   0 of 100, classes unloaded: 302, Metaspace  +204 KB\ndriver       old loaders still alive: 100 of 100, classes unloaded:   0, Metaspace  +825 KB\nthreadlocal  old loaders still alive: 100 of 100, classes unloaded:   0, Metaspace  +774 KB\nclean        old loaders still alive:   0 of 100, classes unloaded: 300, Metaspace   +59 KB\ncontainer calling deregisterDriver: java.lang.SecurityException\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Metaspace figures depend on chunk sizing, and class unloading on when the collector runs"
+}

@@ -1,0 +1,184 @@
+{
+  "id": "tomcat-httpservlet-service",
+  "file": "jakarta/servlet/http/HttpServlet.java",
+  "from": 627,
+  "to": 669,
+  "trimmed": false,
+  "tag": "11.0.29",
+  "label": "Apache Tomcat",
+  "url": "https://github.com/apache/tomcat/blob/11.0.29/java/jakarta/servlet/http/HttpServlet.java#L627-L669",
+  "rows": [
+    {
+      "line": 627,
+      "text": "protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {"
+    },
+    {
+      "line": 628,
+      "text": ""
+    },
+    {
+      "line": 629,
+      "text": "    String method = req.getMethod();"
+    },
+    {
+      "line": 630,
+      "text": ""
+    },
+    {
+      "line": 631,
+      "text": "    switch (method) {"
+    },
+    {
+      "line": 632,
+      "text": "        case METHOD_GET -> {"
+    },
+    {
+      "line": 633,
+      "text": "            long lastModified = getLastModified(req);"
+    },
+    {
+      "line": 634,
+      "text": "            if (lastModified == -1) {"
+    },
+    {
+      "line": 635,
+      "text": "                // servlet doesn't support if-modified-since, no reason"
+    },
+    {
+      "line": 636,
+      "text": "                // to go through further expensive logic"
+    },
+    {
+      "line": 637,
+      "text": "                doGet(req, resp);"
+    },
+    {
+      "line": 638,
+      "text": "            } else {"
+    },
+    {
+      "line": 639,
+      "text": "                long ifModifiedSince;"
+    },
+    {
+      "line": 640,
+      "text": "                try {"
+    },
+    {
+      "line": 641,
+      "text": "                    ifModifiedSince = req.getDateHeader(HEADER_IFMODSINCE);"
+    },
+    {
+      "line": 642,
+      "text": "                } catch (IllegalArgumentException iae) {"
+    },
+    {
+      "line": 643,
+      "text": "                    // Invalid date header - proceed as if none was set"
+    },
+    {
+      "line": 644,
+      "text": "                    ifModifiedSince = -1;"
+    },
+    {
+      "line": 645,
+      "text": "                }"
+    },
+    {
+      "line": 646,
+      "text": "                if (ifModifiedSince < (lastModified / 1000 * 1000)) {"
+    },
+    {
+      "line": 647,
+      "text": "                    // If the servlet mod time is later, call doGet()"
+    },
+    {
+      "line": 648,
+      "text": "                    // Round down to the nearest second for a proper compare"
+    },
+    {
+      "line": 649,
+      "text": "                    // A ifModifiedSince of -1 will always be less"
+    },
+    {
+      "line": 650,
+      "text": "                    maybeSetLastModified(resp, lastModified);"
+    },
+    {
+      "line": 651,
+      "text": "                    doGet(req, resp);"
+    },
+    {
+      "line": 652,
+      "text": "                } else {"
+    },
+    {
+      "line": 653,
+      "text": "                    resp.setStatus(HttpServletResponse.SC_NOT_MODIFIED);"
+    },
+    {
+      "line": 654,
+      "text": "                }"
+    },
+    {
+      "line": 655,
+      "text": "            }"
+    },
+    {
+      "line": 656,
+      "text": ""
+    },
+    {
+      "line": 657,
+      "text": "        }"
+    },
+    {
+      "line": 658,
+      "text": "        case METHOD_HEAD -> {"
+    },
+    {
+      "line": 659,
+      "text": "            long lastModified = getLastModified(req);"
+    },
+    {
+      "line": 660,
+      "text": "            maybeSetLastModified(resp, lastModified);"
+    },
+    {
+      "line": 661,
+      "text": "            doHead(req, resp);"
+    },
+    {
+      "line": 662,
+      "text": ""
+    },
+    {
+      "line": 663,
+      "text": "        }"
+    },
+    {
+      "line": 664,
+      "text": "        case METHOD_POST -> doPost(req, resp);"
+    },
+    {
+      "line": 665,
+      "text": "        case METHOD_PUT -> doPut(req, resp);"
+    },
+    {
+      "line": 666,
+      "text": "        case METHOD_DELETE -> doDelete(req, resp);"
+    },
+    {
+      "line": 667,
+      "text": "        case METHOD_OPTIONS -> doOptions(req, resp);"
+    },
+    {
+      "line": 668,
+      "text": "        case METHOD_TRACE -> doTrace(req, resp);"
+    },
+    {
+      "line": 669,
+      "text": "        case METHOD_PATCH -> doPatch(req, resp);"
+    }
+  ]
+}

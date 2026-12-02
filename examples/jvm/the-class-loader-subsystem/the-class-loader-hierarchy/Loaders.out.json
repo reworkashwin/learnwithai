@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/the-class-loader-hierarchy/Loaders.java",
+  "command": "javac Loaders.java   (JDK 21.0.11)\n$ java -cp <classes> Loaders   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:02.244Z",
+  "exitCode": 0,
+  "stdout": "String                     module java.base      loader: bootstrap (shown as null)\nHashMap                    module java.base      loader: bootstrap (shown as null)\nDate                       module java.sql       loader: platform\nHttpClient                 module java.net.http  loader: platform\nLoaders                    module (unnamed)      loader: app\n\nparent chain from the app loader: app  ->  platform  ->  bootstrap (shown as null)\napp loader == ClassLoader.getSystemClassLoader()? true\nplatform loader == ClassLoader.getPlatformClassLoader()? true\n",
+  "stderr": "",
+  "nondeterministic": false
+}

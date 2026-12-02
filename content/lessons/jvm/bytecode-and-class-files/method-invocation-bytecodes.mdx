@@ -1,0 +1,397 @@
+<Layer n={1} title="One line, but which method runs?">
+
+<Scenario title="Meera's surprising price">
+
+Meera is adding e-books to Bookshelf. She writes `class Ebook extends Book` and overrides `price()` to give a 50% discount. In the checkout code, which she didn't touch, there's a line `int p = b.price();`, where `b` is declared as a `Book`. She tests it with an e-book and the discount appears. *"How did checkout know to call `Ebook`'s version? It was compiled before `Ebook` even existed."*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+<code>javac</code> only decides <em>which method signature</em> is called (<code>price()</code>, declared in <code>Book</code>). It writes an <code>invokevirtual Book.price</code> instruction. Which <em>implementation</em> runs is decided by the JVM <strong>every time the instruction executes</strong>, by looking at the actual class of the object on the stack. That's why code compiled years ago can call methods of a class written today.
+</>}>
+
+When `javac` compiled the checkout code, `Ebook` didn't exist. So at what moment, and by whom, is "which `price()` runs" decided?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: one call, two decisions">
+
+<Analogy
+  title="A job title vs. the person who shows up"
+  breaks={<>In real life someone looks up the person at the last moment; in the JVM the lookup is so cheap that it costs almost nothing (and in HotSpot the JIT compiler can often remove it entirely, Layer 7). Also, the "job title" (the signature) is fixed when the code is written, and can't be changed by who shows up.</>}
+>
+
+A hospital rota says *"Ward 3: on-call doctor, 9 pm."* Whoever wrote the rota decided **what kind of job** it is. **Who actually comes** depends on who's on duty that night. The rota didn't need to know their name.
+
+</Analogy>
+
+Every Java method call involves two decisions:
+
+1. **At compile time, `javac` chooses the method signature**: its name, parameter types and the class or interface where it was found. It picks one of the **invoke instructions** and writes a symbolic reference such as `Book.price:()I` into the constant pool.
+2. **At run time, the JVM chooses the implementation**: for most calls it looks at the actual class of the object (the *receiver*) and runs that class's version. This is **<Term id="dynamic-dispatch">dynamic dispatch</Term>**, and it's how polymorphism works.
+
+There are five invoke instructions, and each one tells the JVM how much run-time choosing is needed:
+
+| Instruction | Used for | Chooses at run time? |
+|---|---|---|
+| `invokestatic` | `static` methods | No: exactly the named method |
+| `invokespecial` | constructors (`<init>`), `super.method()` | No: the named constructor, or for `super.m()` the nearest superclass version (Layer 8) |
+| `invokevirtual` | ordinary instance methods on a class type | Yes: by the receiver's class |
+| `invokeinterface` | methods called through an interface type | Yes: by the receiver's class |
+| `invokedynamic` | lambdas, string concatenation… | Code in the library decides, once per call site (next lesson) |
+
+<Recap>
+
+- `javac` fixes the **signature**; the JVM picks the **implementation**.
+- `invokestatic` and `invokespecial` call exactly one method; `invokevirtual` and `invokeinterface` dispatch on the object's real class.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="All five, in one program">
+
+<CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Calls.java" output />
+
+The output `42 Ebook 20 20 1 42` already shows dispatch: `b.price()` printed **20**, the `Ebook` price (400 / 10 / 2), not 40. Here is `main`, from real `javap` output, with the seven invokes discussed below highlighted. One reading tip: in a descriptor like `price:()I`, the `()` means "no parameters" and the `I` after it means "returns `int`".
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Calls.java" cls="Calls" method="void main(" highlight="4,9,12,17,25,30,32" />
+
+<Steps>
+<Step title="2: invokestatic twice:(I)I">
+
+**What:** calls the static method `twice` with 21, already on the stack. **Why:** static methods have no receiver object, so there's nothing to choose. **What changed:** a new frame for `twice`, with 21 in slot 0; it returns 42. **Notice:** no object reference was pushed first.
+
+</Step>
+<Step title="6–13: new, dup, sipush 400, invokespecial Calls$Ebook.&quot;<init>&quot;">
+
+**What:** `new` allocates an uninitialized `Ebook` and pushes its reference; `dup` copies it; `invokespecial` runs the constructor on one copy. **Why:** a constructor must run on exactly the class being created, never an override, so it's `invokespecial`. **What changed:** the remaining copy is stored into `b` (slot 2). **Notice:** constructors are named `<init>` in bytecode.
+
+</Step>
+<Step title="18: invokevirtual Calls$Book.price:()I">
+
+**What:** pops the receiver `b` and calls `price()`. **Why:** the symbolic reference says `Book.price`, because `b`'s declared type is `Book`. **What changed:** the JVM looks at the real object, finds class `Ebook`, which overrides `price`, and runs `Ebook.price`. **Notice:** the instruction names `Book`, but `Ebook`'s code runs. That's dynamic dispatch.
+
+</Step>
+<Step title="27: invokeinterface Calls$Priced.price:()I, 1">
+
+**What:** the same call through the interface type `Priced`. **Why:** `pr`'s declared type is an interface, so `javac` uses `invokeinterface`. **What changed:** again `Ebook.price` runs (20). **Notice:** the extra `1` is the number of argument slots, including the receiver. It's a historical operand the JVM no longer needs. `list.add(b)` at offset 46 is also `invokeinterface`, because `list` is declared as `List`.
+
+</Step>
+<Step title="59: invokevirtual secret:()I (a private method!)">
+
+**What:** calls the private method `secret()`. **Why:** since Java 11, `javac` uses `invokevirtual` for private methods (Layer 8 explains why). **What changed:** returns 42. **Notice:** a private method can't be overridden, so the JVM always finds the same method.
+
+</Step>
+<Step title="64: invokedynamic #0:run">
+
+**What:** creates the `Runnable` for the lambda. **Why:** lambdas are linked at run time by a library method. **Notice:** it's the only invoke that doesn't name the method that will run. The next lesson is all about it.
+
+</Step>
+</Steps>
+
+Four more invokes appear in the `println` line without being highlighted. At offset 76, `invokestatic String.valueOf(Object)`: `javac` converts `b` to a `String` itself, before the concatenation, and `String.valueOf` calls `b.toString()`, which dispatches to `Ebook.toString` (that's where `Ebook` in the output comes from). Offset 84 is `invokeinterface List.size` for `list.size()`. Offset 91 is a second `invokedynamic`, for the string concatenation, which receives the ints and that one ready-made `String`. Finally, offset 96 is `invokevirtual PrintStream.println` on `System.out`.
+
+And inside `Ebook`, both uses of `super` compile to `invokespecial`:
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Calls.java" cls="Calls$Ebook" method="public int price(" highlight="4" />
+
+`super.price()` must call **exactly** `Book.price`, without dispatching, otherwise it would call `Ebook.price` again and recurse forever.
+
+</Layer>
+
+<Layer n={4} title="How the JVM finds the method">
+
+Before an invoke instruction can run, the JVM **resolves** its symbolic reference (`Calls$Book.price:()I`): it loads the class if needed, finds a matching method and checks access rules. <Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> HotSpot does this **lazily**: the first time an instruction that uses that constant-pool entry runs (the result is cached per entry, so other instructions using the same entry don't resolve it again). The specification allows either lazy or eager resolution, but fixes *where* errors appear: JVMS §5.4, *"Whichever strategy is followed, any error detected during resolution must be thrown at a point in the program that (directly or indirectly) uses a symbolic reference to the class or interface."* Then, for `invokevirtual` and `invokeinterface`, the JVM **selects** the implementation for the receiver's actual class on every call.
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.4.6 Method Selection", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.6" }}>
+
+The specification selects a method using (i) the run-time class C of the object on the stack and (ii) the method m<sub>R</sub> the instruction resolved. Rule 1, quoted: *"If m<sub>R</sub> is marked `ACC_PRIVATE`, then it is the selected method."*
+
+Otherwise (paraphrased): if C declares an instance method that can override m<sub>R</sub>, that's the one. If not, search C's superclasses, nearest first, for such a method. If none is found, look at the maximally specific superinterface methods of C: if exactly one matches m<sub>R</sub>'s name and descriptor and isn't `abstract`, select it.
+
+</Spec>
+
+For `b.price()` with an `Ebook` object: C = `Ebook`, which declares `price()`, so `Ebook.price` is selected. If `Ebook` didn't override it, the search would continue in `Book`. The last part, the superinterface search, is how **default methods** in interfaces get called.
+
+</Layer>
+
+<Layer n={5} title="Overloading vs overriding: compile time vs run time">
+
+This is the most important practical consequence. Look at this program, where `label` is **overloaded** (two methods, different parameter types) and `kind` is **overridden** (same signature in each subclass):
+
+<CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Dispatch.java" />
+
+<ThinkFirst answer={<>
+Line 2 prints <code>book / label(Item)</code>: <code>kind()</code> followed the real object (<code>Book</code>), but <code>label(it)</code> chose the <code>Item</code> overload because the variable <code>it</code> is declared as <code>Item</code>. Overloads are chosen by <code>javac</code> using declared types; overrides are chosen by the JVM using the real object. Check it against the real run below.
+</>}>
+
+Before running it: in the loop, `it` holds a `Book` on the second iteration. Which `label` is printed for it, `label(Item)` or `label(Book)`?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Dispatch.java" output title="Dispatch.java: the real run" />
+
+The bytecode shows the two decisions directly:
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Dispatch.java" cls="Dispatch" method="void main(" highlight="40,42,53,55" />
+
+- Offset 60, `invokevirtual Dispatch$Item.kind`: the same instruction ran three times and executed three different methods (`item`, `book`, `comic`).
+- Offset 65, `invokestatic label:(LDispatch$Item;)`: `javac` wrote the **descriptor** of the `Item` overload into the instruction. Nothing at run time can change it.
+- Offsets 94 and 98: after `Book b = new Comic()`, the declared type is `Book`. So the symbolic reference at offset 94 is `Dispatch$Book.kind` (it follows the declared type too, not `Item` and not `Comic`), and `javac` picked `label(LDispatch$Book;)` at 98, while `kind()` still dispatched to `Comic`.
+
+<Mistake title="Expecting overloads to follow the object's real type">
+
+Overload resolution uses **declared (static) types** at compile time (JLS §15.12.2). If you want behavior to depend on the object's real type, use an overridden method (or, in modern Java, a `switch` with type patterns), not an overload.
+
+</Mistake>
+
+<Recap>
+
+- **Overloading** → `javac` chooses, by declared types → the descriptor is fixed in the bytecode.
+- **Overriding** → the JVM chooses, by the object's class → dynamic dispatch on each call.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Java features, translated to invokes">
+
+| Java code | Instruction |
+|---|---|
+| `Math.max(a, b)`, `twice(21)` | `invokestatic` |
+| `new Ebook(400)` | `new` + `dup` + `invokespecial <init>` |
+| `super(pages)` in a constructor | `invokespecial` the superclass `<init>` |
+| `super.price()` | `invokespecial` |
+| `b.price()` where `b` is a class type | `invokevirtual` |
+| `pr.price()`, `list.add(x)` where the type is an interface | `invokeinterface` |
+| `this.secret()` (private), Java 11+ | `invokevirtual` (in an interface: `invokeinterface`) |
+| `() -> ...`, `Book::title`, `"a" + b` | `invokedynamic` |
+
+Two more consequences of "javac fixes the signature":
+
+- **`final` and `private` methods** can't be overridden, so dispatch always finds one answer. The JVM and JIT exploit that.
+- **Binary compatibility:** if a library removes a method your compiled code calls, the class still loads and runs; the invoke instruction throws `NoSuchMethodError` when it executes (in HotSpot, when it's first resolved). That's the "it compiled fine, but crashes in production" error after a dependency upgrade. Layer 10 reproduces it.
+
+<WhatIf q="the receiver is null?">
+
+`invokevirtual` and `invokeinterface` need an object to dispatch on. If the reference on the stack is `null`, the instruction throws `NullPointerException` before any method runs. That's one of the places where the "helpful NPE" message from the first lesson of this chapter is produced (others include `getfield`, `aaload` and `arraylength` on `null`).
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="Making dispatch fast in HotSpot">
+
+The JVMS defines *what* gets selected, not *how*. A naive search of the class hierarchy on every call would be slow, so HotSpot uses several techniques.
+
+<SpecVsImpl>
+<Spec>
+
+Selection follows §5.4.6: the receiver's class first, then its superclasses, then maximally specific default methods. Any implementation must select exactly that method.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+- **vtables:** when a class is linked, HotSpot builds a **virtual method table**, an array of method pointers. An overriding method takes the same index as the method it overrides, so `invokevirtual` becomes "read the receiver's class, load entry *N*, jump": no search.
+- **itables:** a class can implement many interfaces, so a single index doesn't work. Interface calls use per-interface tables (**itables**) that require a short lookup first.
+- **Inline caches** ([compiledIC.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/compiledIC.hpp)): a compiled call site starts *clean*. On its first call it becomes **monomorphic**: bound to the **first** receiver class seen, with a quick class check in front of a direct jump. If a receiver of a different class arrives, the check fails and the site becomes **megamorphic**: it calls through a vtable or itable stub instead.
+- **Type profiles and inlining** ([doCall.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/doCall.cpp)): separately, the interpreter and C1 record which receiver classes each call site saw (up to `TypeProfileWidth`, 2 by default). C2 uses that profile to **inline** one, or two (*bimorphic*), receiver classes' methods directly into the caller, behind type checks.
+- **Class hierarchy analysis and deoptimization** ([dependencies.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/dependencies.hpp)): if only one implementation of a method is loaded, the JIT may call or inline it with no check at all, and records a *dependency*. If a class that breaks the assumption is loaded later, the compiled code is **deoptimized** and recompiled.
+
+| A call site has seen… | What HotSpot typically does |
+|---|---|
+| 1 receiver class | Monomorphic inline cache: class check + direct call; C2 can inline the method behind the check |
+| 2 receiver classes | The inline cache goes megamorphic (vtable/itable stub), but C2 can still inline both methods behind type checks (bimorphic inlining) |
+| many receiver classes | Megamorphic: a vtable or itable call through a stub, usually not inlined |
+
+</Impl>
+</SpecVsImpl>
+
+Here's the vtable idea for `Calls`, as a teaching sketch (the slot number is illustrative; HotSpot assigns the real ones when the classes are linked):
+
+<Figure caption="Teaching sketch: an overriding method sits at the same vtable index as the method it overrides, so one index works for every subclass.">
+
+```text
+b --> Ebook object --> class Calls$Ebook         class Calls$Book
+                       vtable                    vtable
+                       ...                       ...
+                       slot N: Ebook.price       slot N: Book.price
+                       ...                       ...
+                       (same index N in both tables)
+
+invokevirtual Calls$Book.price  →  "slot N of the receiver's class"  →  Ebook.price
+```
+
+</Figure>
+
+Source: HotSpot's [klassVtable.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/klassVtable.hpp) defines both `klassVtable` and `klassItable`. The JIT compilation chapter shows inline caches and deoptimization in action.
+
+</Layer>
+
+<Layer n={8} title="Under the hood: why private methods moved to invokevirtual (JEP 181)">
+
+Before Java 11, `invokespecial` was used for private methods too. But Java's nested classes caused a problem: a nested class is compiled to a **separate class file**, and the JVM's access check for `private` treats each class file separately. So how could an inner class call its outer class's private method?
+
+The same code, in two files, both compiled with the JDK 21 `javac`. First `Nest8.java`, compiled with `--release 8`:
+
+<CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Nest8.java" output />
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Nest8.java" cls="Nest8$Reader" method="int peek(" highlight="5" />
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Nest8.java" cls="Nest8" method="static int access$000(" highlight="4" />
+
+In the second listing (`access$000`), the highlighted line is the pre-Java-11 private call itself: `invokespecial secret`, made from inside `Nest8`, where it's allowed. For Java 8, `javac` **invented a hidden method**, `access$000`, with package access, and the inner class calls that instead. It's an extra method in your class you never wrote, an extra call in the stack trace, and in principle a hole in `private`: any class in the package could call it.
+
+Compiled for Java 21:
+
+<CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Nest.java" />
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Nest.java" cls="Nest$Reader" method="int peek(" highlight="8" />
+
+The inner class calls `Nest.secret` **directly**, and no `access$000` exists. JEP 181 (**nest-based access control**) added two class-file attributes, which `javap -v` shows at the end of each class:
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Nest.java" cls="Nest" section="nest" title="javap -v Nest: the NestMembers attribute" />
+
+<Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Nest.java" cls="Nest$Reader" section="nest" title="javap -v Nest$Reader: the NestHost attribute" />
+
+Classes in the same **nest** may access each other's private members. Since private methods could now be called from another class, `invokespecial`'s rules no longer fit, and `javac` switched private calls to `invokevirtual` (and `invokeinterface` in interfaces). Selection rule 1 in Layer 4 (*"If m<sub>R</sub> is marked `ACC_PRIVATE`, then it is the selected method"*) makes sure dispatch never picks anything else.
+
+<DeepDive title="Why invokespecial exists at all">
+
+`invokespecial` ("special" handling) exists for the cases where dispatch would be **wrong**: a constructor must initialize exactly the class being created, and `super.m()` must skip the current class's override.
+
+"Skip the override" doesn't mean "call exactly the class named in the instruction", though. For `super.m()`, JVMS §6.5 `invokespecial` starts from the **direct superclass** of the current class and searches upward: *"If all of the following are true, let C be the direct superclass of the current class: The resolved method is not an instance initialization method (§2.9.1). The symbolic reference names a class (not an interface), and that class is a superclass of the current class. The `ACC_SUPER` flag is set for the class file (§4.1)."* Then: *"If C contains a declaration for an instance method with the same name and descriptor as the resolved method, then it is the method to be invoked. Otherwise, if C is a class and has a superclass, a search for a declaration of an instance method with the same name and descriptor as the resolved method is performed, starting with the direct superclass of C and continuing with the direct superclass of that class, and so forth, until a match is found or no further superclasses exist."* So if `Book` didn't declare `price()` when `Ebook` was compiled (it inherited it from a parent), and a later version of `Book` adds one, the old `super.price()` call picks up the new `Book.price` without recompiling `Ebook`. This program does exactly that with the real `javac`: `Base.price()` returns 40, `Ebook.price()` returns `super.price() / 2`, and then only `Book` is recompiled with its own `price()` returning 100:
+
+<CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/SuperLookup.java" output />
+
+The same `Ebook.class` printed 20, then 50: its `invokespecial Book.price` was looked up again, starting from `Book`, when the program ran.
+
+ The JVMS also requires that `invokespecial` of `<init>` happens exactly once on an uninitialized object (from `new`) before it's used. The verifier tracks the "uninitialized" type to enforce it.
+
+</DeepDive>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs and practical consequences">
+
+- **Polymorphism is cheap in practice.** Most call sites are monomorphic, and the JIT inlines them. Don't avoid interfaces or small methods for "performance" without measurements.
+- **Megamorphic sites cost more.** A site that sees many receiver classes (e.g. a generic `handler.handle()` loop over dozens of implementations) can't be inlined. It's rarely a problem, but it explains some profiler results.
+- **Changing a method signature breaks compiled callers.** Changing `int price()` to `long price()` changes the descriptor, and old callers fail with `NoSuchMethodError` until recompiled, even though the source still "looks the same".
+- **Static methods aren't polymorphic.** A static method with the same signature in a subclass *hides* the parent's; `invokestatic` always calls the class named at compile time.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="The NoSuchMethodError after an upgrade">
+
+Rahul upgrades a logging library in Bookshelf's build. Everything compiles. In production, the first request that reaches one code path fails with `java.lang.NoSuchMethodError: 'void com.acme.Log.info(java.lang.String, java.lang.Object[])'`. Another library on the classpath was compiled against the *old* version, whose `info` method had that descriptor. Invoke instructions name the method by its exact descriptor, and HotSpot resolves each one lazily, so the error appeared only when that instruction first ran. The fix: align the dependency versions so every library sees the same method signatures.
+
+</Scenario>
+
+You can reproduce Rahul's bug in one program. It uses the real `javac` (through `javax.tools`) to compile a `Checkout` class against version 1 of a tiny `Log` library, runs it, then recompiles **only** `Log` with a changed signature and runs the old `Checkout.class` again:
+
+<CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/StaleMethod.java" output />
+
+Notice that `Checkout started` is printed in the second run too: the class loaded and ran normally. The error is thrown by the `invokestatic` instruction itself, because `Log` no longer has a method with the descriptor `(Ljava/lang/String;[Ljava/lang/Object;)V`. In Java source, `Log.info("order {}", 42)` would compile fine against either version; the bytecode can't adapt.
+
+- **Spring:** proxies for `@Transactional` work by being a **subclass** (or interface implementation) whose overriding method wraps yours, which only works because calls dispatch dynamically. It's also why a call to `this.method()` inside a bean bypasses the proxy: inside your method, `this` is the target object itself, not the proxy, so the call dispatches straight to your code. You'll see this in the Spring module.
+- **Debugging:** a stack trace shows the selected implementation (`Ebook.price`), not the class named in the bytecode.
+
+### Check your understanding
+
+<Quiz
+  id="invoke-super"
+  options={[
+    { text: "invokevirtual", why: "That would dispatch on the receiver, which is an Ebook, and call Ebook.price again: infinite recursion." },
+    { text: "invokespecial", correct: true, why: "super calls must run exactly the parent's method, without dispatch." },
+    { text: "invokestatic", why: "price() is an instance method; it needs a receiver (this)." }
+  ]}
+>
+
+What does `super.price()` compile to?
+
+</Quiz>
+
+<Quiz
+  id="invoke-overload"
+  options={[
+    { text: "label(Book), because the object is a Comic, which is a Book", why: "Overloads aren't chosen by the object's real class." },
+    { text: "label(Item), because javac chose it from the declared type", correct: true, why: "The descriptor (LDispatch$Item;) is written into the invokestatic instruction at compile time." },
+    { text: "It depends on the JIT", why: "Overload choice is fixed in the class file; the JIT can't change which method is called." }
+  ]}
+>
+
+`Item x = new Comic(); label(x);` Which overload runs?
+
+</Quiz>
+
+<Quiz
+  id="invoke-interface"
+  options={[
+    { text: "invokeinterface", correct: true, why: "The declared type of list is the interface List." },
+    { text: "invokevirtual, because the object is an ArrayList", why: "javac only knows the declared type, List, which is an interface." },
+    { text: "invokespecial", why: "That's for constructors, super calls and (before Java 11) private methods." }
+  ]}
+>
+
+`List<Book> list = new ArrayList<>(); list.add(b);` Which instruction calls `add`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What are the invoke instructions, and when is each used?" level="Mid" followUp="Why did private methods change from invokespecial to invokevirtual?">
+
+`invokestatic` for static methods; `invokespecial` for constructors and `super` calls (and private methods before Java 11); `invokevirtual` for instance methods called through a class type; `invokeinterface` for methods called through an interface type; `invokedynamic` for call sites linked by a bootstrap method at run time, such as lambdas and string concatenation. Static and special calls target exactly one method; virtual and interface calls select an implementation by the receiver's run-time class. For the follow-up: JEP 181 (Java 11) introduced nestmates so nested classes could access each other's private members directly instead of through synthetic `access$` bridges, and private calls switched to `invokevirtual`, with a selection rule that private methods are never overridden.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How is a virtual call made fast in HotSpot?" level="Senior" followUp="What happens to that optimized code if a new subclass is loaded later?">
+
+Classes have vtables (and itables for interfaces), so selection is an indexed load instead of a search. A compiled call site is an inline cache: monomorphic (bound to the first receiver class seen, behind a class check) until a different class shows up, then megamorphic (calls through a vtable or itable stub). Separately, C2 uses the type profile to inline one or two (bimorphic) receiver classes behind type checks, and class hierarchy analysis lets it inline a method that has only one loaded implementation, recording a dependency. For the follow-up: loading a class that breaks such a dependency deoptimizes the compiled code, which falls back to the interpreter and is recompiled later.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the instructions">
+
+For each call, name the invoke instruction `javac` emits: (a) `Integer.parseInt("5")`; (b) `book.toString()` where `book` is declared `Book`; (c) `CharSequence cs = "x"; cs.length()`; (d) `super.toString()`; (e) `new StringBuilder()`.
+
+<Hint n={1}>Ask: static or instance? Is the declared type a class or an interface? Is it a constructor or a `super` call?</Hint>
+
+<Hint n={2}>Only the **declared** type matters, not the object. In (c), `cs` holds a `String` (a class), but it's declared as `CharSequence`.</Hint>
+
+<Solution>
+
+(a) `invokestatic`, a static method. (b) `invokevirtual`, an instance method through a class type. (c) `invokeinterface`, because `CharSequence` is an interface. (d) `invokespecial`, a super call. (e) `new` + `dup` + `invokespecial <init>`. You can check them all by compiling a small class and running `javap -c`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`int p = b.price();   // b is declared Book, holds an Ebook`}>
+
+1. **Compile time:** `javac` finds `price()` in `Book` (the declared type), adds `Methodref Calls$Book.price:()I` to the constant pool and emits `aload_2; invokevirtual #18; istore_3`.
+2. **First execution:** HotSpot resolves `#18` (lazily, on first use): loads `Calls$Book` if needed, finds `price:()I`, checks access, and caches the result.
+3. **Every execution:** pops the receiver; if null, throws NPE; otherwise selects by the receiver's class, `Ebook`, which overrides `price`, so `Ebook.price` runs (in HotSpot: a vtable entry or an inline-cache hit).
+4. **Inside Ebook.price:** `invokespecial Book.price` runs the parent's version (40), then divides by 2 → **20**.
+5. **If this line were in hot code (HotSpot):** the type profile would show only `Ebook`, so C2 would inline `Ebook.price` behind a class check.
+
+</TraceThisLine>
+
+<Summary>
+
+- `javac` chooses the **signature** and the **instruction**; the JVM chooses the **implementation**.
+- `invokestatic` and `invokespecial` (constructors, `super`) call exactly one method; `invokevirtual` and `invokeinterface` **dynamically dispatch** on the receiver's class (JVMS §5.4.6).
+- **Overloading** is decided at compile time by declared types; **overriding** at run time by the real object.
+- Since **Java 11 (JEP 181)**, private methods use `invokevirtual`, and nestmates replace the synthetic `access$000` bridges.
+- HotSpot makes dispatch fast with vtables, itables, inline caches (monomorphic → megamorphic), profile-based inlining and class hierarchy analysis (implementation, not spec).
+
+</Summary>
+
+</Layer>

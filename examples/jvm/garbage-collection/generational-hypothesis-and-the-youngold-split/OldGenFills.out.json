@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/OldGenFills.java",
+  "command": "javac OldGenFills.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xmx24m -Xmn4m -Xlog:gc:stdout:tags -cp <classes> OldGenFills   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:02:54.013Z",
+  "exitCode": 0,
+  "stdout": "[gc] Using Serial\n[gc] GC(0) Pause Young (Allocation Failure) 4M->3M(23M) 0.610ms\n[gc] GC(1) Pause Young (Allocation Failure) 7M->7M(23M) 0.597ms\n[gc] GC(2) Pause Young (Allocation Failure) 10M->10M(23M) 0.545ms\n[gc] GC(3) Pause Young (Allocation Failure) 13M->13M(23M) 0.478ms\n[gc] GC(4) Pause Young (Allocation Failure) 16M->16M(23M) 0.439ms\n[gc] GC(5) Pause Young (Allocation Failure) 19M->19M(23M) 0.465ms\n[gc] GC(6) Pause Young (Allocation Failure) 22M->22M(23M) 0.006ms\n[gc] GC(7) Pause Full (Allocation Failure) 22M->7M(23M) 2.776ms\n[gc] GC(8) Pause Young (Allocation Failure) 10M->10M(23M) 0.237ms\n[gc] GC(9) Pause Young (Allocation Failure) 13M->13M(23M) 0.424ms\n[gc] GC(10) Pause Young (Allocation Failure) 16M->16M(23M) 0.302ms\n[gc] GC(11) Pause Young (Allocation Failure) 20M->19M(23M) 0.320ms\n[gc] GC(12) Pause Young (Allocation Failure) 23M->23M(23M) 0.008ms\n[gc] GC(13) Pause Full (Allocation Failure) 23M->7M(23M) 2.658ms\n[gc] GC(14) Pause Young (Allocation Failure) 10M->10M(23M) 0.276ms\n[gc] GC(15) Pause Young (Allocation Failure) 13M->13M(23M) 0.303ms\n[gc] GC(16) Pause Young (Allocation Failure) 16M->16M(23M) 0.312ms\n[gc] GC(17) Pause Young (Allocation Failure) 19M->19M(23M) 0.302ms\n[gc] GC(18) Pause Young (Allocation Failure) 23M->23M(23M) 0.007ms\n[gc] GC(19) Pause Full (Allocation Failure) 23M->7M(23M) 2.329ms\n[gc] GC(20) Pause Young (Allocation Failure) 10M->10M(23M) 0.235ms\n[gc] GC(21) Pause Young (Allocation Failure) 13M->13M(23M) 0.268ms\n>> done; cache holds 6000 Books\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "pause times and the exact number of collections vary between runs"
+}

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/pc-register-and-native-method-stack/ThroughNative.java",
+  "command": "javac ThroughNative.java   (JDK 21.0.11)\n$ java -cp <classes> ThroughNative   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:13:49.866Z",
+  "exitCode": 0,
+  "stdout": "  Java    ThroughNative$Rules.<clinit>  (bytecode index 8)\n  native  java.lang.Class.forName0  (bytecode index -1)\n  Java    java.lang.Class.forName  (bytecode index 19)\n  Java    java.lang.Class.forName  (bytecode index 6)\n  Java    ThroughNative.main  (bytecode index 2)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

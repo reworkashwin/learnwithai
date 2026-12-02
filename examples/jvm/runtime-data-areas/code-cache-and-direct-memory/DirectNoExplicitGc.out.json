@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/DirectNoExplicitGc.java",
+  "command": "javac DirectNoExplicitGc.java   (JDK 21.0.11)\n$ java -XX:MaxDirectMemorySize=16m -XX:+DisableExplicitGC -cp <classes> DirectNoExplicitGc   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:46.590Z",
+  "exitCode": 0,
+  "stdout": "buffer #17 failed: Cannot reserve 1048576 bytes of direct buffer memory (allocated: 16777216, limit: 16777216)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

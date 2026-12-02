@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/BufferStates.java",
+  "command": "javac BufferStates.java   (JDK 21.0.11)\n$ java -cp <classes> BufferStates   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:59:20.344Z",
+  "exitCode": 0,
+  "stdout": "after allocateDirect(8):   position 0, limit 8, capacity 8\nafter put of 3 bytes:      position 3, limit 8, capacity 8\nafter flip():              position 0, limit 3, capacity 8\nafter get of 1 byte:       position 1, limit 3, capacity 8\nafter clear():             position 0, limit 8, capacity 8\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,962 @@
+<Layer n={1} title="Eight bytes per book, or forty?">
+
+<Scenario title="Meera sizes the catalog cache">
+
+Meera is building an in-memory catalog for **Bookshelf**: every book in the store, kept on the heap so that search results come back without a database round trip. The ops team wants to know how much heap to give the service before it goes live with one million books.
+
+Her `Book` class has two fields: a `String title` and an `int pages`. She does the arithmetic on a sticky note: *"An `int` is 4 bytes. A reference is 4 bytes on a default 64-bit JVM. 4 + 4 = 8 bytes per book, 8 MB for a million. Easy."*
+
+Then she loads 100,000 test books, measures, and gets a number many times bigger. Rahul, reading over her shoulder, asks: *"Where did the other bytes go?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Three things her sticky note left out. First, every object carries a small block of <strong>JVM bookkeeping</strong> before its fields (on 64-bit HotSpot 21, 12 bytes). Second, object sizes are <strong>rounded up</strong> to a multiple of 8 bytes, so a few bytes of padding are often wasted. Third, the title isn't inside the <code>Book</code> at all: the <code>Book</code> holds a reference to a separate <code>String</code> object, which holds a reference to a separate <code>byte[]</code> with the characters, and each of those has its own bookkeeping and padding. This lesson measures every one of these bytes on a real JVM.
+</>}>
+
+A `Book` has an `int` (4 bytes) and one reference (4 bytes on a default 64-bit JVM). Before reading on, guess: how many bytes does **one `Book` object** really take on the heap, and why would it be more than 8?
+
+</ThinkFirst>
+
+### The questions this lesson answers
+
+In the heap lesson you learned *where* objects live. This lesson opens one up and asks *what it looks like inside*:
+
+- What does the JVM store in an object besides your fields, and why does it need it?
+- In what order are fields placed in memory, and why isn't it the order you wrote them?
+- Why are object sizes always multiples of 8, and what does that cost?
+- How do 64-bit JVMs fit references into 4 bytes, and when does that stop working?
+- How can you **measure** all this yourself, instead of guessing?
+
+Everything here is about one implementation, **HotSpot (OpenJDK) 21, 64-bit**, measured on this course's machine (macOS on AArch64, that is, an Apple-silicon Mac). As you'll see in Layer 4, the Java specifications deliberately say nothing about object layout.
+
+</Layer>
+
+<Layer n={2} title="The idea: a labelled box with an ID card">
+
+<Analogy
+  title="Bookshelf's storage boxes"
+  breaks={<>A real box's ID card is printed once. An object's header is rewritten while the program runs: the JVM stamps a number on it the first time someone asks for one, counts how many clean-ups the box has survived, and can temporarily cover the card while the box is "in use" by a thread. Also, real boxes can be any size; heap boxes come only in multiples of 8 bytes, and the JVM, not you, decides the order of the compartments.</>}
+>
+
+Picture the heap as a warehouse floor where every object is a **cardboard box**.
+
+- Every box has an **ID card** stuck on its front, filled in by the warehouse, not by you. The card has two parts:
+  - a **stamp area**: a serial number that's stamped only if someone ever asks for one, a counter of how many clean-ups the box has survived, and a small "in use" tag;
+  - a **"what kind of box" label**: which product description (class) this box belongs to.
+- Behind the card are the **compartments**: one per field. Small compartments (a `boolean`) are small; big ones (a `long`) are big. The warehouse arranges them to waste as little space as possible.
+- Boxes only come in **standard widths**: multiples of 8 bytes. If your contents need 21 bytes, you get a 24-byte box and 3 bytes of air.
+
+</Analogy>
+
+| In the warehouse | In HotSpot |
+|---|---|
+| The ID card | The <Term id="object-header">object header</Term> |
+| The stamp area (serial number, clean-up counter, "in use" tag) | The <Term id="mark-word">mark word</Term>: identity hash code, GC age, lock bits |
+| The "what kind of box" label | The <Term id="class-word">class word</Term>: a pointer to the class's metadata |
+| Compartments | The object's fields |
+| Standard box widths, air at the end | <Term id="object-alignment">Object alignment</Term> (8 bytes) and padding |
+
+Here's Meera's `Book` drawn as a box. Each cell is 4 bytes, and the numbers on top are **offsets**: how many bytes from the start of the object each part begins.
+
+<Figure caption="A Book object on 64-bit HotSpot 21 with default settings, 24 bytes in all. The first 12 bytes are the header (8-byte mark word, 4-byte class word); then the int pages, the 4-byte reference to the title String, and 4 bytes of padding so the size is a multiple of 8. Teaching picture of a layout measured with JOL in Layer 3.">
+
+```text
+ offset:  0           4           8           12          16          20          24
+          ┌───────────────────────┬───────────┬───────────┬───────────┬───────────┐
+          │      mark word        │class word │   pages   │   title   │  padding  │
+          │  (hash, age, lock)    │ → Book    │    412    │  → String │  (unused) │
+          └───────────────────────┴───────────┴───────────┴───────────┴───────────┘
+          └──────────── header: 12 bytes ─────┘└────── fields: 8 bytes ┘└─ 4 bytes ┘
+```
+
+</Figure>
+
+So Meera's 8 bytes of fields really take **24 bytes**: 12 bytes of header, 8 bytes of fields, 4 bytes of padding. Two-thirds of the box is not her data. And the title's characters aren't even in this box: `title` holds only a reference to another box, a `String`, which has its own header too.
+
+### Why the JVM needs the ID card
+
+You never wrote a header, so why does every object carry one? Because the JVM has to answer questions about an object while holding nothing but its address:
+
+- **"What class is this?"**: every virtual method call, cast, `instanceof` and `getClass()` needs the answer. The class word provides it.
+- **"What is its identity hash code?"**: `Object.hashCode()` must return the same number every time for the same object. Once chosen, the number is kept in the mark word.
+- **"Is a thread holding its lock?"**: `synchronized` needs somewhere to record that. The lock bits are in the mark word.
+- **"How old is it?"**: the garbage collector tracks how many collections an object survived. The age is in the mark word too.
+
+<Recap>
+
+- Every object starts with a **header** the JVM writes: a **mark word** (hash, GC age, lock bits) and a **class word** (which class it is).
+- After the header come the **fields**, in an order the JVM chooses.
+- Sizes are rounded up to a multiple of **8 bytes**; the leftover is padding.
+- A reference field holds only a pointer to another object, which has its own header and padding.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Measuring a real object with JOL">
+
+You can't see an object's layout from Java code: there's no `sizeof` operator, and references never show you an address. So we'll use a measuring tool: <Term id="jol">JOL</Term> (Java Object Layout), a small library from the OpenJDK project that asks the running JVM where it put each field. It's pinned in this course at `org.openjdk.jol:jol-core:0.17`.
+
+The two calls you need:
+
+| Call | What it prints |
+|---|---|
+| `ClassLayout.parseClass(Book.class).toPrintable()` | The layout every `Book` will have: offsets, sizes, padding. No values. |
+| `ClassLayout.parseInstance(book).toPrintable()` | The same table for **one real object**, with the current contents of its header and fields. |
+
+### Example 1: Meera's `Book`, measured
+
+<ThinkFirst answer={<>
+24 bytes: 12 for the header, 4 for <code>pages</code>, 4 for the <code>title</code> reference and 4 of padding, exactly as drawn in Layer 2. A plain <code>new Object()</code>, with no fields at all, still takes 16 bytes: a 12-byte header plus 4 bytes of padding. That's the smallest object HotSpot 21 can make with default settings.
+</>}>
+
+How big is a `Book` with one `int` and one `String` field? And how big is `new Object()`, which has no fields at all: 0 bytes, 12, or 16?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/BookLayout.java" output />
+
+Before reading the tables, two honest notes about how this ran:
+
+- **The command line.** JOL can optionally attach two JDK diagnostic agents to the running JVM. This course's sandbox doesn't allow that, so the two `-Djol.skip…` options tell JOL not to try; field offsets don't need either agent. JOL then prints a few lines starting with `# WARNING` saying it couldn't attach them, and, in the examples that print JOL's VM summary (Layer 7), a warning that the base and shift values in that summary are only guessed. The `grep -E` filter shown in the command removes only those `# WARNING` lines; everything else is JOL's real output.
+- **One possible output.** Some values (the class word, and later the hash codes) can differ from run to run, as the note under the output says. Offsets and sizes don't.
+
+Now read the first table row by row. The columns are **OFF** (offset in bytes from the start of the object), **SZ** (size in bytes), **TYPE**, **DESCRIPTION** and **VALUE**:
+
+- **`0  8  (object header: mark)  0x0000000000000001 (non-biasable; age: 0)`**: the mark word, 8 bytes. Its value is `1`, which means "unlocked, no hash yet, age 0". JOL's word "non-biasable" refers to a locking optimization that HotSpot no longer has (Layer 8).
+- **`8  4  (object header: class)  0x01000a08`**: the class word, only **4 bytes**. It's a compressed reference to HotSpot's description of the `Book` class (Layer 7 explains the compression).
+- **`12  4  int  Book.pages  412`**: our `int`, right after the header, holding `412`.
+- **`16  4  java.lang.String  Book.title  (object)`**: the reference, 4 bytes. JOL prints `(object)` instead of an address.
+- **`20  4  (object alignment gap)`**: 4 bytes of padding, so the size becomes a multiple of 8.
+- **`Instance size: 24 bytes`**, and **`Space losses: … 4 bytes external`**: the padding at the end.
+
+The second table is `new Object()`: header only (12 bytes), padded to **16 bytes**. An object with no fields still costs 16 bytes.
+
+(Why `Object`'s class word is so much smaller than `Book`'s is explained in the Layer 7 deep dive on compressed class pointers.)
+
+### Example 2: eight fields, declared in an awkward order
+
+What happens with more fields of different sizes? This class declares eight fields, deliberately mixing big and small:
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/FieldPacking.java" output />
+
+Look at the first table, `Listing`, and compare it with the declaration order:
+
+- **The order changed completely.** `inStock` was declared first but sits at offset 36. `pages` was declared fifth but sits at offset 12, right after the header.
+- **Big primitives first, small ones after:** `long` and `double` (8 bytes) at 16 and 24, then `char` and `short` (2 bytes) at 32 and 34, then `boolean` and `byte` (1 byte) at 36 and 37.
+- **The 4-byte gap after the header was filled.** A `long` must start at a multiple of 8, so it can't go at 12. HotSpot put it at 16 and then used the free slot at 12 for the `int`.
+- **The reference came last**, at 40, after a 2-byte gap (a reference must start at a multiple of 4).
+- **Total: 48 bytes**, with 2 bytes lost inside and 4 at the end.
+
+The other two tables show inheritance. `Item` has a `boolean` and a `long`; `Ebook extends Item` adds a `short` and a `String`:
+
+- **Superclass fields come first** and keep their offsets: in `Ebook`, `Item.available` is still at 12 and `Item.id` is still at 16. That's what lets code compiled for `Item` read an `Ebook`'s fields at the same offsets.
+- **The subclass reuses the superclass's gap.** `Item` left 3 empty bytes at 13–15. `Ebook.fileVersion` (a 2-byte `short`) was put at 14, inside that gap.
+
+<WhatIf q="Meera reorders her fields by hand to 'help' the JVM?">
+
+Nothing changes. HotSpot computes the layout itself when it loads the class, and declaration order doesn't decide where fields go (you saw `inStock`, declared first, land at 36). Reordering fields in the source is wasted effort on HotSpot 21. What *does* change the size is **which** fields you have: removing a field, or replacing an `Integer` field with an `int`, as Layer 10 shows.
+
+</WhatIf>
+
+<Recap>
+
+- JOL's `ClassLayout` prints real offsets and sizes from the running JVM.
+- With default settings on 64-bit HotSpot 21, the header is **12 bytes**: an 8-byte mark word and a 4-byte class word. `new Object()` takes **16 bytes**.
+- Fields are **not** in declaration order: big primitives first, small ones after, references last, and gaps get filled.
+- Superclass fields come first, at the same offsets as in the superclass, and a subclass may fill the superclass's gaps.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="What the specifications say, and what HotSpot builds">
+
+### The specifications leave layout to the implementation
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.7 Representation of Objects", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.7" }}>
+
+The normative text is one sentence:
+
+*"The Java Virtual Machine does not mandate any particular internal structure for objects."*
+
+A non-normative note follows it: *"In some of Oracle’s implementations of the Java Virtual Machine, a reference to a class instance is a pointer to a handle that is itself a pair of pointers: one to a table containing the methods of the object and a pointer to the Class object that represents the type of the object, and the other to the memory allocated from the heap for the object data."* That describes an older design based on **handles** (a reference led to a pair of pointers, not to the object). HotSpot today uses direct pointers: a reference is the object's address, or a compressed form of it (Layer 7).
+
+The Java Language Specification describes what objects *are* and how fields behave (*"An object is a class instance or an array."*, [JLS §4.3.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.1)), but nothing about headers, field order, sizes or alignment.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21, 64-bit)" source={{ label: "HotSpot (jdk-21.0.11-ga): oop.hpp, class oopDesc", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/oop.hpp#L52-L60" }}>
+
+Every object starts with a header of two parts: a mark word and a class word (a pointer to the class's `Klass` metadata, compressed to 32 bits by default). Fields follow, laid out by HotSpot's field layout algorithm, and the object's size is rounded up to the object alignment, 8 bytes by default. Everything in this lesson's tables (12-byte headers, 16-byte `Object`, field order) is HotSpot behavior that can change between versions and settings, and does (Layer 8).
+
+</Impl>
+</SpecVsImpl>
+
+That freedom is deliberate: it lets each JVM pick a layout that suits its garbage collector, its locking and its hardware. It also means that any statement like "a Java object has a 12-byte header" is wrong as a statement about **Java**. It's true for HotSpot 21 on 64-bit with default flags, and you'll see it become 16 bytes with one flag in Layer 7, and 8 bytes in JDK 25 with another (Layer 8).
+
+### The header in HotSpot's source
+
+In HotSpot, an object is called an **oop** ("ordinary object pointer"), and the C++ class describing the start of every object is `oopDesc`. Here are its two data members, from [oop.hpp, lines 52–60 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/oop.hpp#L52-L60), actual source:
+
+```cpp
+class oopDesc {
+  friend class VMStructs;
+  friend class JVMCIVMStructs;
+ private:
+  volatile markWord _mark;
+  union _metadata {
+    Klass*      _klass;
+    narrowKlass _compressed_klass;
+  } _metadata;
+```
+
+- **`_mark`** is the mark word: one machine word, 8 bytes on a 64-bit JVM. It's `volatile` because several threads may read and update it (for hashing and locking) at the same time.
+- **`_metadata`** is the class word. It's a C++ `union`: the same memory holds *either* a full 64-bit `Klass*` pointer, *or* a 32-bit `narrowKlass` (a compressed one). Which one depends on the `UseCompressedClassPointers` flag, on by default. That's why JOL showed a 4-byte class word.
+- The `Klass` it points to is HotSpot's description of the class (its methods, field layout, superclass…), which lives in Metaspace, outside the heap, as you saw in the <LessonLink to="jvm/runtime-data-areas/method-area-and-metaspace">method area lesson</LessonLink>. With compressed class pointers, all `Klass` structures sit in the <Term id="compressed-class-space">compressed class space</Term> so a 32-bit offset can reach them.
+
+### What's inside the mark word
+
+The layout is documented in a comment at the top of [markWord.hpp, lines 34–64 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L34-L64). The 64-bit part, actual source, trimmed (the 32-bit format and the last state row are left out):
+
+```cpp
+// The markWord describes the header of an object.
+//
+// Bit-format of an object header (most significant first, big endian layout below):
+//  ...
+//  64 bits:
+//  --------
+//  unused:25 hash:31 -->| unused_gap:1  age:4  unused_gap:1  lock:2 (normal object)
+//
+//  - hash contains the identity hash value: largest value is
+//    31 bits, see os::random().  Also, 64-bit vm's require
+//    a hash value no bigger than 32 bits because they will not
+//    properly generate a mask larger than that: see library_call.cpp
+//
+//  - the two lock bits are used to describe three states: locked/unlocked and monitor.
+//
+//    [ptr             | 00]  locked             ptr points to real header on stack (stack-locking in use)
+//    [header          | 00]  locked             locked regular object header (fast-locking in use)
+//    [header          | 01]  unlocked           regular object header
+//    [ptr             | 10]  monitor            inflated lock (header is swapped out)
+//    [ptr             | 11]  marked             used to mark an object
+//    …
+```
+
+Read from the right (the lowest bits) to the left:
+
+<Figure caption="The 64 bits of an unlocked object's mark word in HotSpot 21, from the comment in markWord.hpp. Bit 0 is on the right. Conceptual diagram of the documented format; the field widths are HotSpot's.">
+
+```text
+ bit: 63                39 38                              8  7  6    3  2  1 0
+      ┌──────────────────┬────────────────────────────────┬──┬───────┬──┬────┐
+      │  unused (25)     │  identity hash (31)            │ -│ age(4)│ -│lock│
+      └──────────────────┴────────────────────────────────┴──┴───────┴──┴────┘
+                          0 until someone asks for it               01 = unlocked
+```
+
+</Figure>
+
+| Bits | Name | What it holds |
+|---|---|---|
+| 0–1 | `lock` | The lock state: `01` unlocked, `00` locked by a thread, `10` a full monitor, `11` used by the GC to mark an object |
+| 2 | unused gap | |
+| 3–6 | `age` | How many garbage collections the object has survived (0–15) |
+| 7 | unused gap | |
+| 8–38 | `hash` | The <Term id="identity-hash-code">identity hash code</Term>, 31 bits, or 0 if none has been computed yet |
+| 39–63 | unused | |
+
+So the `0x…01` that JOL printed for Meera's book means: lock bits `01` (unlocked), age 0, hash 0 (never asked for). To check that yourself, remember that one hex digit is exactly 4 bits, so the lowest byte, `0x01`, is the eight bits `0000 0001`:
+
+| Bit (7 → 0) | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+|---|---|---|---|---|---|---|---|---|
+| `0x01` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |
+| Meaning | gap | age | age | age | age | gap | lock | lock |
+
+Lock bits (1, 0) = `01`: unlocked. Age bits (6–3) = `0000`: age 0. Everything above bit 7 is 0: no hash. Layer 6 decodes a mark word that does have a hash. The "unused" bits will matter in Layer 8: they're what made compact headers possible.
+
+Notice the two rows that start with **`ptr`**: in some states, HotSpot replaces the whole mark word with a **pointer** to somewhere else (a copy of the header on a thread's stack, or a monitor object), and the original contents are kept there. The class word is never replaced, so the JVM can always find an object's class.
+
+<Recap>
+
+- The JVMS: *"does not mandate any particular internal structure for objects."* Everything about layout is implementation behavior.
+- HotSpot's `oopDesc` starts every object with `_mark` (8 bytes) and a class word that's a full or compressed `Klass` pointer (4 bytes by default).
+- The mark word of an unlocked object packs 2 lock bits, a 4-bit GC age and a 31-bit identity hash. In locked states it can be swapped for a pointer.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: how HotSpot lays out a class">
+
+HotSpot computes a class's field layout **once**, when it loads the class (while parsing its class file, before any instance exists), and every instance uses it. Let's replay what it does for `Listing` from Example 2, and check each step against JOL's table.
+
+```java
+static class Listing {
+    boolean inStock;  long isbn13;  byte edition;  String title;
+    int pages;        char shelfCode;  double price;  short year;
+}
+```
+
+<Steps>
+
+<Step title="1. Reserve the header: bytes 0–11">
+
+**What happens:** HotSpot marks the first 12 bytes as taken: 8 for the mark word, 4 for the compressed class word. Everything from 12 onward is free.
+
+**Why:** every object needs a header, at the same place, so that any code holding a reference can find the mark word at offset 0 and the class word at offset 8.
+
+**What changed:** layout so far: `[0–11 header] [12… free]`.
+
+**Notice:** the header is 12 bytes, not 16, so the first free byte (12) is **not** a multiple of 8. That small fact drives the next two steps.
+
+</Step>
+
+<Step title="2. Sort the fields: primitives by size, references separately">
+
+**What happens:** HotSpot splits the fields into primitives and references, and sorts the primitives from biggest to smallest: `isbn13` (long, 8), `price` (double, 8), `pages` (int, 4), `shelfCode` (char, 2), `year` (short, 2), `inStock` (boolean, 1), `edition` (byte, 1). The reference `title` waits in its own group.
+
+**Why:** placing big fields first keeps them aligned with the least waste; small fields can then fill the holes the big ones leave.
+
+**What changed:** nothing in memory yet; this is the order in which fields will be placed.
+
+**Notice:** this is why declaration order didn't matter. Your order is thrown away at this step.
+
+</Step>
+
+<Step title="3. Place the 8-byte fields at 16 and 24">
+
+**What happens:** `isbn13` needs an offset that's a multiple of 8. 12 isn't, so it goes at **16**, leaving bytes 12–15 empty. `price` goes at **24**.
+
+**Why:** the hardware reads an 8-byte value most efficiently (and, on some processors, only correctly) when its address is a multiple of 8. HotSpot always aligns a field to its own size.
+
+**What changed:** `[0–11 header] [12–15 empty] [16–23 isbn13] [24–31 price] [32… free]`.
+
+**Notice:** the 4-byte hole at 12 isn't lost yet. HotSpot remembers it.
+
+</Step>
+
+<Step title="4. Fill the hole with the int">
+
+**What happens:** `pages` (4 bytes, alignment 4) is placed in the **smallest free slot it fits**: the hole at **12**.
+
+**Why:** HotSpot uses a *best-fit* strategy: for each field, search the free slots for the smallest one that fits its size and alignment; only if none fits, append it at the end.
+
+**What changed:** `[0–11 header] [12–15 pages] [16–23 isbn13] [24–31 price] [32… free]`. The hole is gone.
+
+**Notice:** this is exactly JOL's row `12  4  int Listing.pages`.
+
+</Step>
+
+<Step title="5. Append the small primitives at 32–37">
+
+**What happens:** no holes are left, so `shelfCode` goes at **32**, `year` at **34**, `inStock` at **36**, `edition` at **37**.
+
+**Why:** each is aligned to its own size (2-byte fields at even offsets, 1-byte fields anywhere), and they pack tightly one after another.
+
+**What changed:** fields now end at byte 38.
+
+**Notice:** a `boolean` takes a whole byte. HotSpot doesn't pack booleans into bits.
+
+</Step>
+
+<Step title="6. Place the reference at 40, then pad to 48">
+
+**What happens:** `title` is a reference, 4 bytes with compressed references, and needs a multiple of 4. 38 isn't, so it goes at **40**, leaving 38–39 empty. The object now ends at 44; rounded up to a multiple of 8, the instance size is **48**.
+
+**Why:** references are placed after the primitives (in gaps if any fit, otherwise at the end), and every object's size is rounded up to the object alignment.
+
+**What changed:** final layout: 42 bytes of header and data (12 + 26 + 4), 2 bytes of internal gap, 4 bytes of external padding: `Instance size: 48 bytes`, `Space losses: 2 bytes internal + 4 bytes external`.
+
+The whole layout, filling in over the steps (each character is one byte; `H` header, `.` free or gap, `p` padding):
+
+```text
+ offset      0       8      16      24      32      40      48
+             |       |       |       |       |       |       |
+ after 1     HHHHHHHHHHHH....................................
+ after 3     HHHHHHHHHHHH....LLLLLLLLDDDDDDDD................   L isbn13, D price
+ after 4     HHHHHHHHHHHHIIIILLLLLLLLDDDDDDDD................   I pages fills 12-15
+ after 5     HHHHHHHHHHHHIIIILLLLLLLLDDDDDDDDCCSSZB..........   C char, S short, Z boolean, B byte
+ after 6     HHHHHHHHHHHHIIIILLLLLLLLDDDDDDDDCCSSZB..RRRRpppp   R title (reference), then padding
+```
+
+**Notice:** JOL's table matches every step. Of the 48 bytes, 30 are data (26 bytes of primitives plus a 4-byte reference); the other 18 are the 12-byte header and 6 bytes of gaps and padding.
+
+</Step>
+
+</Steps>
+
+<WhatIf q="the class extends another class?">
+
+Step 1 changes: instead of reserving only the header, HotSpot starts from the superclass's finished layout, with every inherited field at its inherited offset. It then places the new fields with the same best-fit rules, which can use holes the superclass left behind. That's what you saw in `Ebook`: `fileVersion` landed at 14, inside `Item`'s gap at 13–15. HotSpot 21 has a flag for this behavior, `UseEmptySlotsInSupers`, on by default (Layer 8).
+
+</WhatIf>
+
+<Recap>
+
+- The layout is computed once per class, at class loading, and shared by all instances.
+- Primitives are placed biggest first, each aligned to its own size, using the smallest free slot that fits (best fit); references come after.
+- The final size is rounded up to 8 bytes. Header and padding can easily be a third of a small object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The identity hash code lives in the header">
+
+### A promise from `Object.hashCode()`
+
+Every object has a `hashCode()` method, inherited from `Object`. Its contract says:
+
+<Spec source={{ label: "Java SE 21 API: Object.hashCode()", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#hashCode()" }}>
+
+*"Whenever it is invoked on the same object more than once during an execution of a Java application, the hashCode method must consistently return the same integer, provided no information used in equals comparisons on the object is modified."*
+
+and, under *Implementation Requirements*: *"As far as is reasonably practical, the hashCode method defined by class Object returns distinct integers for distinct objects."*
+
+</Spec>
+
+So `Object`'s own `hashCode()` must give each object a number that **never changes** while the program runs. (A hash code is a number used to place objects in hash tables; the language module's <LessonLink to="language/javalangobject/hashcode-and-the-equalshashcode-contract">hashCode lesson</LessonLink> covers why tables need it.) The number `Object.hashCode()` produces is called the **identity hash code**, and `System.identityHashCode(x)` returns it for any object, *"whether or not the given object's class overrides hashCode()"* ([System API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#identityHashCode(java.lang.Object))).
+
+Where can the JVM keep that number? It can't simply be the object's current address, because the garbage collector **moves** objects, and the number must survive the move. HotSpot's answer is the mark word.
+
+<ThinkFirst answer={<>
+Before any call, the hash bits are 0: HotSpot doesn't pick a number until someone asks. The first <code>hashCode()</code> call chooses a pseudo-random number and <strong>writes it into the mark word</strong>; every later call reads it back. If a class overrides <code>hashCode()</code>, calling it never touches the header (unless the override itself calls <code>super.hashCode()</code>); only <code>System.identityHashCode</code> (or <code>Object</code>'s own version) installs the identity hash.
+</>}>
+
+A brand-new `Book` has never had `hashCode()` called. Is its identity hash already in the mark word, waiting? What do you expect the mark word to look like before and after the first call?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/IdentityHash.java" output />
+
+Line by line:
+
+- **`new Book: 0x0000000000000001`**: hash bits all 0. A new object has no identity hash.
+- **`hashCode() = 0x6fd02e5`** and **`after hashCode(): 0x00000006fd02e501 (hash: 0x06fd02e5; age: 0)`**: the same number now sits in the mark word. Shift `0x00000006fd02e501` right by 8 bits (dropping the lock, gap and age bits) and you get `0x06fd02e5`. The header changed because of a method call that looks read-only.
+- **`hashCode() again same? true`**: the second call read the stored value. That's how the contract's "consistently return the same integer" is kept, even after the object is moved by the GC.
+- **`Isbn after hashCode(): 0x…01`**: `Isbn` overrides `hashCode()` with its own computation, so calling it left the header untouched.
+- **`identityHashCode = 0x27c20538`** and **`Isbn after identity: …27c2053801`**: asking for the identity hash explicitly installs one, even for a class that overrides `hashCode()`.
+
+This program's output is *one possible output*. The value comes from HotSpot's pseudo-random xor-shift generator, which starts from a fixed seed (Layer 8). Rerunning this exact program on the same JDK build usually prints the same numbers, as this course's runs did. A different JDK build, different flags or a different number of threads changes them, and nothing specifies them. Never rely on them.
+
+<WhatIf q="a hash-based collection holds millions of objects that don't override hashCode()?">
+
+Each one gets an identity hash written into its mark word when it's first inserted. That costs no extra memory: the 31 bits were reserved in every header anyway. It does mean the header is not a constant: it's written at run time, at the first request. (Layer 8 shows the HotSpot code that does it.)
+
+</WhatIf>
+
+### Locks use the header too (a preview)
+
+The last two lines of `IdentityHash` show the mark word while a thread holds the object's lock with `synchronized`:
+
+- **`Book inside sync: … (thin lock: …)`** (the digits are a stack address and change on every run): the value's lowest two bits are `00` ("locked"), and the rest is a **pointer**: in HotSpot 21's default locking mode (`LockingMode=1`, `LM_LEGACY`, [globals.hpp, line 1981](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L1981)), the JVM copied the original mark word onto the locking thread's stack and put a pointer to that copy in the header. That's the `[ptr | 00] locked … (stack-locking in use)` row of the `markWord.hpp` comment. JDK 23 changed the default to lightweight locking ([JDK-8319251](https://bugs.openjdk.org/browse/JDK-8319251)), so newer JDKs print a different locked mark word.
+- **`Book after sync: 0x…01`**: when the lock is released, the original mark word is put back.
+
+<Preview to="concurrency/locks-and-coordination/how-monitors-work-in-hotspot">
+
+Thin locks, inflated monitors (the `10` state) and what happens when threads compete for a lock are explained in the concurrency module, after `synchronized` itself.
+
+</Preview>
+
+### The class word and `getClass()`
+
+The class word is what makes Java's type checks possible at run time. JEP 450, which describes HotSpot's headers, lists it as serving the *"Type system — Identifying an object's class, which is used for method invocation, reflection, type checks, etc."* ([JEP 450](https://openjdk.org/jeps/450)). When `getClass()` returns `Book.class`, when a cast `(Book) o` is checked, or when a virtual call picks `Book`'s version of a method, HotSpot starts from the object's class word.
+
+<Recap>
+
+- The identity hash code is chosen **lazily**, on the first request, and stored in the mark word, so it survives GC moves.
+- Overriding `hashCode()` means the header's hash stays empty unless someone calls `System.identityHashCode`.
+- `synchronized` can temporarily replace the mark word with a pointer (lock bits `00`); the class word always stays, so the object's class is always known.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Compressed references and alignment: the flags that change everything">
+
+### Why are references 4 bytes on a 64-bit JVM?
+
+A 64-bit address is 8 bytes. If every reference field were 8 bytes, a `Book` with three references would spend 24 bytes on them. HotSpot's trick is <Term id="compressed-oops">compressed oops</Term> (compressed ordinary object pointers): store each reference as a **32-bit number** and turn it back into an address when it's used.
+
+How can 32 bits reach more than 4 GB of heap? Because every object starts at a multiple of 8 (the object alignment), the lowest 3 bits of every object address are always 0. So HotSpot stores the address **divided by 8**, and multiplies by 8 when decoding. 2³² different values × 8 bytes = **32 GB** of reachable heap.
+
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "JDK 21 java launcher reference: -XX:-UseCompressedOops, -XX:ObjectAlignmentInBytes", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html" }}>
+
+The `java` reference describes `-XX:-UseCompressedOops`: *"Disables the use of compressed pointers. By default, this option is enabled, and compressed pointers are used. This will automatically limit the maximum ergonomically determined Java heap size to the maximum amount of memory that can be covered by compressed pointers. By default this range is 32 GB."*
+
+And `-XX:ObjectAlignmentInBytes`: *"By default, the value is set to 8 bytes. The specified value should be a power of 2, and must be within the range of 8 and 256 (inclusive). This option makes it possible to use compressed pointers with large Java heap sizes. The heap size limit in bytes is calculated as: 4GB * ObjectAlignmentInBytes"*
+
+</Impl>
+
+### Ask HotSpot which mode it chose
+
+HotSpot logs its decision with `-Xlog:gc+heap+coops=debug`. Here's the same tiny program with three maximum heap sizes. It also prints the two flags and where their values came from (`ERGONOMIC` means HotSpot chose it; `DEFAULT` means the built-in default was used).
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/CompressedOops1g.java" output />
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/CompressedOops31g.java" output />
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/CompressedOops40g.java" output />
+
+- **`-Xmx1g`: `Zero based, Oop shift amount: 3`**. The heap was placed low enough in memory that decoding is a plain shift by 3 (× 8). `UseCompressedOops = true (ERGONOMIC)`.
+- **`-Xmx31g`: `Non-zero disjoint base: 0x0000007000000000, Oop shift amount: 3`**. Still compressed, but not zero-based. Zero-based decoding needs the whole heap to end below address 32 GB; a 31 GB heap would have to start below 1 GB, and that range isn't available: on macOS a 64-bit executable's lowest 4 GB are its `__PAGEZERO` segment, which you can inspect with `otool -l` on the `java` binary. The log shows where the heap went instead: `0x0000007001000000`, far above 32 GB (`0x800000000`). (The protected page logged just before it is explained in the deep dive below.) So decoding is "shift by 3 and add a base address". Slightly more work per decode; still 4-byte references.
+- **`-Xmx40g`: no coops line, `UseCompressedOops = false (DEFAULT)`**. The flag's built-in default is `false`; for small enough heaps HotSpot's ergonomics turns it on (`ERGONOMIC` above). 40 GB can't be covered by 32-bit values × 8, so ergonomics left it off. Every reference is now 8 bytes.
+- **`UseCompressedClassPointers = true (DEFAULT)`** in all three. Class pointers are compressed separately, and stay compressed even when references aren't. That independence dates from JDK 15 ([JDK-8241825](https://bugs.openjdk.org/browse/JDK-8241825), "Make compressed oops and compressed class pointers independent (x86_64, PPC, S390)"); before that, turning off compressed oops also turned off compressed class pointers on those platforms. This AArch64 run shows them independent on JDK 21.
+
+<DeepDive title="Decoding compressed pointers: the null page, worked numbers and class pointers">
+
+**The protected page in the 31 GB run.** The log line `Protected page at the reserved heap base: 0x0000007000000000 / 16777216 bytes` means: with a non-zero base, a compressed `null` (the value 0) decodes to the base address itself. HotSpot makes the first 16 MB there inaccessible, so touching a decoded `null` traps in hardware instead of reading real data; in the source's words, *"We need a noaccess prefix to efficiently implement null checks"* ([virtualspace.cpp, lines 579–580](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/virtualspace.cpp#L579-L580)). That's why the heap itself starts 16 MB later, at `0x0000007001000000`.
+
+Here is the decoding as arithmetic, using the logged modes (a worked example with made-up compressed values, not output; the heap's start address varies from run to run):
+
+| Mode (from the log) | Rule | A compressed value | Decodes to |
+|---|---|---|---|
+| Zero based, shift 3 (`-Xmx1g`) | address = value × 8 | `0x10000000` | `0x80000000` (an address inside a low heap) |
+| Disjoint base `0x7000000000`, shift 3 (`-Xmx31g`) | address = base + value × 8 | `0x00200000` | `0x7001000000`, the heap's first byte in this run |
+| either | value `0` | `0x00000000` | `null` (zero based: address 0; disjoint: the protected page) |
+
+
+**Compressed class pointers.**
+
+The class word uses a similar trick. A 32-bit "narrow" class pointer is an offset from a **narrow klass base**. HotSpot logs its choice with `-Xlog:gc+metaspace=info`:
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/NarrowKlass.java" output />
+
+- **`Narrow klass shift: 0`**: the 32-bit value is added to the base unscaled.
+- **`Narrow klass range: 0x100000000`**: 4 GB, the most a 32-bit offset can reach without a shift. All `Klass` structures must live in that range: the CDS archive (the JDK's pre-parsed classes, like `Object`) and the compressed class space after it. HotSpot's [metaspaceShared.cpp, lines 1172–1183](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/cds/metaspaceShared.cpp#L1172-L1183) says: *"Since both spaces must fall within the compressed class pointer encoding range, they are allocated close to each other."* and *"Space for archives will be reserved first, followed by a potential gap, followed by the space for ccs"*. That's why `Object`'s class word in Layer 3 was a small number and `Book`'s about 16 MB higher.
+
+
+Why is `Object`'s class word (`0x00000e90`) so much smaller than `Book`'s (`0x01000a08`)? Both are offsets from the narrow klass base. `Object` is described in the JDK's class-data-sharing (CDS) archive, which HotSpot maps at the start of that address range; `Book` was loaded from your program at run time and went into the compressed class space that follows the archive, in this run about 16 MB further on.
+
+</DeepDive>
+
+### The same `Book` under four settings
+
+These four programs are identical except for one JVM flag. Each prints JOL's summary of the VM (field sizes, alignment) and the layouts of `Object` and of a `Book` with `String title`, `int pages`, `boolean inStock`. JOL's two `… shift` lines are guesses: its filtered warning says they *"ARE NOT RELIABLE"*. The oops shift happens to match HotSpot's coops log; the class-pointer shift does not, because HotSpot 21 here logs `Narrow klass shift: 0`. Read only the size and offset rows as authoritative.
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/HeadersDefault.java" output />
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/HeadersNoCompressedOops.java" output />
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/HeadersNoCompressedClassPointers.java" output />
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/HeadersAlign16.java" output />
+
+| Setting | Header | Reference size | `Object` | `Book` | What changed |
+|---|---|---|---|---|---|
+| Default | 12 bytes | 4 | 16 | **24** | Baseline |
+| `-XX:-UseCompressedOops` | 12 bytes | **8** | 16 | **32** | `title` is 8 bytes and must start at a multiple of 8, so it moves to 24 after a 7-byte gap |
+| `-XX:-UseCompressedClassPointers` | **16 bytes** | 4 | 16 | **32** | The class word is 8 bytes; fields start at 16 |
+| `-XX:ObjectAlignmentInBytes=16` | 12 bytes | 4 | 16 | **32** | Same fields at the same offsets, but the size is rounded up to a multiple of 16: 8 bytes of padding |
+
+Three different flags, three different reasons, and the same `Book` grows from 24 to 32 bytes (33% more) in each case. Notice also that `Object` stays at 16 bytes in all four: without compressed class pointers its header fills exactly 16 bytes and the padding disappears.
+
+<Mistake title="Crossing the 32 GB line without noticing">
+
+Raising `-Xmx` from 31 GB to 40 GB looks like "9 GB more room". But at 40 GB HotSpot leaves compressed references off, and even `-Xmx32g` does:
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/CompressedOops32g.java" output />
+
+Without compressed references, **every reference field and every reference array element doubles** from 4 to 8 bytes. For an application whose objects are mostly references (lists, maps, object graphs), the same data needs noticeably more heap, and part or all of the extra 9 GB is eaten by bigger pointers. If you need a heap above 32 GB, measure; `-XX:ObjectAlignmentInBytes=16` keeps references compressed up to 64 GB, at the cost of more padding per object (the man page itself warns: *"As the alignment value increases, the unused space between objects also increases"*).
+
+</Mistake>
+
+<Recap>
+
+- **Compressed oops** store references as 32-bit values scaled by the 8-byte alignment, reaching up to 32 GB of heap; HotSpot enables them automatically when the maximum heap fits.
+- Above that (for example `-Xmx40g`), references become 8 bytes. **Compressed class pointers** are a separate flag and stay on.
+- Turning off either compression, or raising the alignment to 16, made the same `Book` grow from 24 to 32 bytes.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the source, the history and compact headers">
+
+### Decoding the mark word with HotSpot's own constants
+
+The constants just below the comment in [markWord.hpp, lines 104–113](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L104-L113) (actual source) define where each part sits:
+
+```cpp
+  static const int age_bits                       = 4;
+  static const int lock_bits                      = 2;
+  static const int first_unused_gap_bits          = 1;
+  static const int max_hash_bits                  = BitsPerWord - age_bits - lock_bits - first_unused_gap_bits;
+  static const int hash_bits                      = max_hash_bits > 31 ? 31 : max_hash_bits;
+  static const int second_unused_gap_bits         = LP64_ONLY(1) NOT_LP64(0);
+
+  static const int lock_shift                     = 0;
+  static const int age_shift                      = lock_bits + first_unused_gap_bits;
+  static const int hash_shift                     = age_shift + age_bits + second_unused_gap_bits;
+```
+
+Do the arithmetic for 64-bit: `age_shift` = 2 + 1 = **3**, `hash_shift` = 3 + 4 + 1 = **8**, `hash_bits` = 31. Now decode the real mark word from `IdentityHash`, `0x00000006fd02e501`:
+
+- lowest 2 bits of `0x01`: `01`, unlocked;
+- bits 3–6 of `0x01`: 0, age 0;
+- the value shifted right by 8: `0x06fd02e5`, exactly the number `hashCode()` returned.
+
+### Where the hash gets installed
+
+`Object.hashCode()` is a native method; in HotSpot it ends up in `ObjectSynchronizer::FastHashCode`. The part for an unlocked object, from [synchronizer.cpp, lines 926–936 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/synchronizer.cpp#L926-L936), actual source:
+
+```cpp
+    if (mark.is_neutral() || (LockingMode == LM_LIGHTWEIGHT && mark.is_fast_locked())) {
+      hash = mark.hash();
+      if (hash != 0) {                     // if it has a hash, just return it
+        return hash;
+      }
+      hash = get_next_hash(current, obj);  // get a new hash
+      temp = mark.copy_set_hash(hash);     // merge the hash into header
+                                           // try to install the hash
+      test = obj->cas_set_mark(temp, mark);
+      if (test == mark) {                  // if the hash was installed, return it
+        return hash;
+      }
+```
+
+This is the whole "lazy hash" behavior you measured: read the hash bits; if they're non-zero, return them; otherwise generate a new number and install it with a **compare-and-swap** (`cas_set_mark`), an atomic "replace only if nobody changed it meanwhile" operation, so two threads asking at the same moment can't install two different hashes. (`is_neutral()` means "unlocked"; locked objects take a slower path below this excerpt.) The number itself comes from `get_next_hash`, which by default uses *"Marsaglia's xor-shift scheme with thread-specific state"* ([synchronizer.cpp, line 895](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/synchronizer.cpp#L895)): a fast pseudo-random generator, not the object's address. "By default" is the experimental flag `hashCode`, default 5 ([globals.hpp, line 756](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L756): `product(intx, hashCode, 5, EXPERIMENTAL, …)`). Each thread's generator state starts from `os::random()` ([thread.cpp, line 109](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/thread.cpp#L109)), whose seed is the constant `1234567` ([os.cpp, line 88](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/os.cpp#L88)). That's why the same program on the same build tends to print the same hash codes.
+
+### The field layout algorithm
+
+The rules you replayed in Layer 5 are written down in [fieldLayoutBuilder.cpp, lines 609–614 and 626–627](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/fieldLayoutBuilder.cpp#L609-L627), actual source, trimmed:
+
+```cpp
+// Computation of regular classes layout is an evolution of the previous default layout
+// (FieldAllocationStyle 1):
+//   - primitive fields are allocated first (from the biggest to the smallest)
+//   - then oop fields are allocated, either in existing gaps or at the end of
+//     the layout
+void FieldLayoutBuilder::compute_regular_layout() {
+  // …
+  _layout->add(_root_group->primitive_fields());
+  _layout->add(_root_group->oop_fields());
+```
+
+and the placement rule, from [lines 158–161](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/fieldLayoutBuilder.cpp#L158-L161): *"Insert a set of fields into a layout using a best-fit strategy. For each field, search for the smallest empty slot able to fit the field (satisfying both size and alignment requirements), if none is found, add the field at the end of the layout."*
+
+The subclass gap-filling is controlled by a product flag in [globals.hpp, lines 1970–1971](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L1970-L1971): `UseEmptySlotsInSupers`, default `true`, *"Allow allocating fields in empty slots of super-classes"*.
+
+<History title="Layouts change between JDK versions">
+
+- **JDK 15** replaced HotSpot's field layout code with the `FieldLayoutBuilder` you just read ([JDK-8237767, "Field layout computation overhaul"](https://bugs.openjdk.org/browse/JDK-8237767)); filling superclass gaps arrived with it. Layout tables from articles about JDK 8 can differ from what JDK 21 prints.
+- **Biased locking**, an old optimization that kept a thread's ID in the mark word, was disabled by default in **JDK 15** ([JEP 374](https://openjdk.org/jeps/374)) and its code made obsolete in **JDK 18** ([JDK-8256425](https://bugs.openjdk.org/browse/JDK-8256425)). JOL still prints "non-biasable" from that era; on JDK 21 it just means lock bits `01`, unlocked.
+
+</History>
+
+### Compact object headers (JDK 24 and 25)
+
+On 64-bit HotSpot 21, 25 of the mark word's 64 bits are unused, and the class word takes another 32. Project Lilliput asked: could the whole header fit in **one** 64-bit word? The result is <Term id="compact-object-headers">compact object headers</Term>.
+
+<Impl version="HotSpot (OpenJDK 24 experimental, 25 product)" source={{ label: "JEP 450: Compact Object Headers (Experimental), JDK 24", url: "https://openjdk.org/jeps/450" }}>
+
+JEP 450's summary: *"Reduce the size of object headers in the HotSpot JVM from between 96 and 128 bits down to 64 bits on 64-bit architectures. This will reduce heap size, improve deployment density, and increase data locality."*
+
+How: *"For compact object headers, we remove the division between the mark and class words by subsuming the class pointer, in compressed form, into the mark word"*, and compact headers *"reduce the size of compressed class pointers from 32 bits to 22 bits by changing the compressed class pointer encoding."* *"The size of the hash code does not change."*
+
+Why it matters: *"Experiments conducted as part of Project Lilliput show that many workloads have average object sizes of 256 to 512 bits (32 to 64 bytes). This implies that more than 20% of live data can be taken by object headers alone."*
+
+</Impl>
+
+The timeline, from the JEP pages:
+
+| JDK | JEP | Status of compact headers | How to enable |
+|---|---|---|---|
+| 21 (this course) | none | Not available | (the option doesn't exist) |
+| 24 | [JEP 450](https://openjdk.org/jeps/450) | Experimental, off by default | `-XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders` |
+| 25 | [JEP 519](https://openjdk.org/jeps/519) | Product feature, still off by default (*"It is not a goal to make compact object headers be the default object-header layout."*) | `-XX:+UseCompactObjectHeaders` |
+| 27 | [JEP 534](https://openjdk.org/jeps/534) ("Compact Object Headers by Default", status Closed / Delivered, release 27) | Default layout | On by default; `-XX:-UseCompactObjectHeaders` disables |
+
+**This course runs on upstream OpenJDK 21, which doesn't have compact headers, so no compact-header layout is shown here.** (JEP 519 mentions that Amazon runs services on *"backports of the feature to JDK 21 and JDK 17"*; those are vendor builds, not this course's.) No JOL table in this lesson comes from JDK 24 or 25, and none is made up. What a real JDK 21 does with the option is this:
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/CompactHeadersOn21.java" output />
+
+The JVM refuses to start: `Unrecognized VM option 'UseCompactObjectHeaders'`. If you have JDK 25 installed, run `BookLayout` with `-XX:+UseCompactObjectHeaders` yourself and compare the header row with Layer 3's table; per JEP 450 the header should be 8 bytes.
+
+<Mistake title="&quot;Java objects have 12-byte headers&quot;">
+
+Not Java: HotSpot 21, 64-bit, with compressed class pointers. It's 16 bytes without them, 8 bytes on 32-bit JVMs (JEP 450: *"The mark and class words in object headers are sized as machine pointers, so headers on 32-bit platforms are already 64 bits"*) and 8 bytes with compact headers on JDK 25 (where you enable them) or JDK 27 (where they're the default, JEP 534). When someone quotes a header size, ask *"on which JVM, which version, which flags?"*. When it matters, measure it with JOL on the JVM you deploy.
+
+</Mistake>
+
+<Recap>
+
+- In 64-bit HotSpot 21 the hash sits at bit 8 (31 bits), the age at bit 3 (4 bits), the lock state in bits 0–1, exactly as `markWord.hpp` defines.
+- The identity hash is installed by `FastHashCode` with a compare-and-swap, the first time it's requested.
+- `FieldLayoutBuilder` (since JDK 15) places primitives biggest first by best fit, then references.
+- Compact object headers (JEP 450 in JDK 24, JEP 519 in JDK 25) fold the class pointer into a single 8-byte header, the default since JDK 27 (JEP 534). Upstream OpenJDK 21, this course's build, doesn't have them.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What layout costs you, and the mistakes it causes">
+
+### Header and padding are a fixed cost per object
+
+| Object | Your data | Real size (HotSpot 21 default) | Overhead |
+|---|---|---|---|
+| `new Object()` | 0 bytes | 16 bytes | 100% |
+| `Book` (`String title`, `int pages`) | 8 bytes | 24 bytes | 67% |
+| `Listing` (8 fields) | 30 bytes | 48 bytes | 38% |
+
+The overhead is per **object**, not per byte of data. So the cost of a design is mostly decided by **how many objects** it creates. A million small objects pay a million headers. One array of a million `int`s pays one (the next lesson measures exactly that).
+
+### Common mistakes
+
+<Mistake title="Adding up field sizes to estimate memory">
+
+Meera's sticky note: "4 + 4 = 8 bytes per book". It misses the 12-byte header, the padding, and every object her references point to. On HotSpot 21 even the `Book` alone is 24 bytes, three times her guess, before counting its `String` and that string's `byte[]`. Measure with JOL instead of adding.
+
+</Mistake>
+
+<Mistake title="Reordering fields to save memory">
+
+HotSpot ignores declaration order (Layer 5), so moving fields around in the source changes nothing. What changes the size: removing fields, using narrower types where the values fit (a `short` instead of a `long` for a year), using primitives instead of wrapper objects, and having fewer objects.
+
+</Mistake>
+
+<Mistake title="Assuming a boolean costs one bit">
+
+A `boolean` field takes one whole byte in HotSpot, and alignment can make its real cost larger. Eight `boolean` fields take 8 bytes, not one. If you really need millions of flags, `java.util.BitSet` packs them 64 per `long`.
+
+</Mistake>
+
+<Mistake title="Expecting hashCode() to be free of side effects">
+
+The first `Object.hashCode()` call on an object writes to its header (Layer 6). It's harmless for correctness, but it surprises people reading heap dumps or JOL output ("why does this object have a hash?") and it's why the identity hash of an object you only *printed* (`Book@…`, for example `Book@6fd02e5` in this course's run) is now fixed for its lifetime.
+
+</Mistake>
+
+<WhatIf q="Meera changes int pages to Integer pages?">
+
+The `Book` itself doesn't grow: an `Integer` field is a 4-byte reference, the same size as the `int`. But each book's page count is now a **separate object**:
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/BoxedPages.java" output />
+
+Both classes are 24 bytes shallow, but with its `Integer` a `BoxedBook` reaches 40 bytes instead of 24 (title not counted): one extra 16-byte `Integer` per book for page counts above 127 (smaller values are shared from a cache, as the next lesson measures). For a million books, about 16 MB more, for no extra information.
+
+</WhatIf>
+
+### When layout really matters
+
+Most code never needs to think about object layout. It starts to matter when you hold **many** objects at once: caches, in-memory indexes, big collections, or data loaded for batch processing. That's exactly Meera's situation. For those, the levers are, in order of impact:
+
+1. **Fewer objects**: primitives instead of wrappers, arrays instead of lists of small objects (next lesson), sharing equal values instead of duplicating them.
+2. **Smaller references**: keep the maximum heap under the compressed-oops limit (about 32 GB).
+3. **Smaller objects**: drop fields you don't need; choose narrower types.
+
+<Recap>
+
+- The fixed cost (header + padding) is paid per object, so overhead depends mostly on object count.
+- Field order in the source doesn't matter; field types and object count do.
+- Measure before optimizing: JOL for one class, a heap dump for a whole application.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Meera's real numbers">
+
+Meera stops guessing and measures. Her catalog `Book` now also has an `author`; her sticky-note method would say 4 + 4 + 4 = 12 bytes per book, 12 MB per million. She asks JOL for three numbers: the size of one `Book` alone, the size of everything one `Book` can reach, and the size of 100,000 books in a list.
+
+</Scenario>
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/BookFootprint.java" output />
+
+What each part tells her:
+
+- **The `String` table.** A `String` in JDK 21 has four fields: `hash` (an `int` cache of its hash code; 0 until computed), `coder`, `hashIsZero` and `value`, a reference to a **separate `byte[]`** holding the characters (`[68, 117, 110, 101]` are the bytes of "Dune"). The `String` object is 24 bytes no matter how long the text is.
+- **`Rahul's list`: 56 bytes; `Rahul’s list` (curly apostrophe): 64 bytes.** Same length, 12 characters. The first fits in one byte per character (Latin-1, `coder` 0). The curly apostrophe `’` isn't in Latin-1, so the whole string is stored as UTF-16, two bytes per character: its `byte[]` grows from 32 to 40 bytes.
+- **`Shallow size of one Book: 24 bytes`**: the `Book` itself.
+- **The footprint table: 5 objects, 128 bytes**: the `Book`, two `String`s and their two `byte[]`s. Everything one `Book` drags along.
+- **100,000 books: 500,002 objects, about 140 bytes per book.** Five objects per book (each `"Title " + i` and `"Author " + …` concatenation creates a new `String` with its own `byte[]`), plus the `ArrayList` and its internal array. For one million books, that's roughly 140 MB, more than ten times the sticky-note estimate of 12 MB.
+
+### Compact strings: why `String` holds a `byte[]`
+
+Before JDK 9, a `String` stored its characters in a `char[]`, two bytes per character, even for plain English text. [JEP 254, Compact Strings (JDK 9)](https://openjdk.org/jeps/254) changed that: *"We propose to change the internal representation of the String class from a UTF-16 char array to a byte array plus an encoding-flag field. The new String class will store characters encoded either as ISO-8859-1/Latin-1 (one byte per character), or as UTF-16 (two bytes per character), based upon the contents of the string."* Here are those fields in JDK 21's `String`:
+
+<SourceExcerpt id="string-compact-fields" title="java.lang.String fields (actual source, trimmed)" />
+
+This is a library implementation detail too (<Fidelity level="impl" label="OpenJDK 21" />): the `String` API promises nothing about it, which is exactly why JDK 9 could change it without breaking any program. The language module's <LessonLink to="language/strings/string-internals">String internals lesson</LessonLink> goes further.
+
+### Shallow size vs retained size
+
+Meera's footprint table shows two different questions:
+
+- The <Term id="shallow-size">shallow size</Term> of an object is the object itself: header, fields, padding. A `Book` is 24 bytes whether its title is "Dune" or a 300-character subtitle.
+- The <Term id="retained-size">retained size</Term> is how much memory would be freed if that object became unreachable: the object **plus everything reachable only through it**. If two books share one author `String`, that string isn't in either book's retained size, because removing one book wouldn't free it.
+
+Here are two books by the same author, sharing one author `String`:
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/SharedAuthor.java" output />
+
+Every string here is built with `new String("…".toCharArray())`, so each owns its own `byte[]`. (A plain `new String("Dune")` would share the literal's `byte[]`, and that array would stay alive through the literal.) The last two lines check it: `dune` plus the three literals reach 288 bytes = 128 + 160, so nothing reachable from `dune` is shared with the literals. `dune` reaches 128 bytes and `messiah` 136, but together they reach only 208, not 264: the 56-byte author is counted once. `GraphLayout.totalSize()` measures everything *reachable* from an object, shared or not; that's an upper bound on its retained size. Heap-dump analyzers (Eclipse MAT, VisualVM, IntelliJ's profiler) show both shallow and retained sizes per object, computed from exactly the layouts you measured in this lesson. When a heap dump says *"this `HashMap` retains 2.1 GB"*, it means: if that map went away, 2.1 GB of objects would become garbage.
+
+<Preview to="production/jvm-production-troubleshooting/heap-dumps-and-memory-leak-investigation">
+
+Reading a real heap dump, sorting by retained size and finding what holds a leak is covered in the Production module.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="oml-object-size"
+  options={[
+    { text: "8 bytes: one long field", why: "That's only the field. Every object also has a header, 12 bytes on 64-bit HotSpot 21 by default." },
+    { text: "20 bytes: 12-byte header + 8-byte long", why: "Close, but a long must start at an offset that's a multiple of 8, so it can't start at 12." },
+    { text: "24 bytes: 12-byte header, 4 bytes of gap, the long at 16", correct: true, why: "The long is aligned to 8, so it goes at offset 16, leaving 12–15 empty; 16 + 8 = 24, already a multiple of 8. An int or smaller field added later could fill the gap for free." },
+    { text: "16 bytes: the header and the long share a word", why: "The header is 12 bytes (mark word 8 + class word 4) and nothing else can go inside it." }
+  ]}
+>
+
+On 64-bit HotSpot 21 with default settings, how big is an object of `class Stamp { long issuedAt; }`?
+
+</Quiz>
+
+<Quiz
+  id="oml-hash-lazy"
+  options={[
+    { text: "Every object's identity hash is computed in the constructor", why: "IdentityHash showed the hash bits are 0 right after new; nothing is computed until someone asks." },
+    { text: "The first call to Object.hashCode() (or System.identityHashCode) generates a pseudo-random number and stores it in the mark word", correct: true, why: "That's FastHashCode: if the hash bits are 0, generate one and install it with a compare-and-swap. Later calls read it back, so the value stays the same even after the GC moves the object." },
+    { text: "The identity hash is the object's memory address, recomputed on each call", why: "The GC moves objects, so an address-based hash would change; HotSpot 21 uses a pseudo-random xor-shift generator and stores the result." },
+    { text: "The hash is stored in a separate global table, not in the object", why: "On HotSpot it lives in 31 bits of the mark word, as markWord.hpp documents and JOL showed." }
+  ]}
+>
+
+When does HotSpot 21 decide an object's identity hash code, and where does it keep it?
+
+</Quiz>
+
+<Quiz
+  id="oml-compressed-40g"
+  options={[
+    { text: "Nothing changes: references are 4 bytes on every 64-bit JVM", why: "Only while compressed oops are on, which needs the heap to fit in 32-bit values × 8 bytes (about 32 GB)." },
+    { text: "Compressed oops are switched off, so every reference field and reference array slot becomes 8 bytes", correct: true, why: "CompressedOops40g showed UseCompressedOops = false at -Xmx40g. A heap full of references can need much more space for the same data." },
+    { text: "Compressed class pointers are switched off, so headers become 16 bytes", why: "Class pointers are a separate setting; CompressedOops40g showed UseCompressedClassPointers stays true." },
+    { text: "The JVM refuses to start because 40 GB is above the limit", why: "40 GB is allowed; HotSpot just stops compressing references." }
+  ]}
+>
+
+A service's heap is raised from `-Xmx30g` to `-Xmx40g`. What happens to object layout on HotSpot 21?
+
+</Quiz>
+
+<Quiz
+  id="oml-retained"
+  options={[
+    { text: "dune's retained size is 128 bytes, the same as GraphLayout.totalSize()", why: "totalSize counts everything reachable, including the shared author. Removing dune wouldn't free the author, because messiah still refers to it." },
+    { text: "dune's retained size is 72 bytes: 128 reachable minus the 56-byte author that messiah still uses", correct: true, why: "Retained size is what would be freed if dune became unreachable: the Book and its own title String and byte[]. The shared author stays alive through messiah. SharedAuthor measured 128 and 56." },
+    { text: "dune's retained size is 24 bytes, its shallow size", why: "The shallow size is only the Book object. Its own title String and byte[] are reachable only through dune, so they'd be freed with it and belong to its retained size." },
+    { text: "Retained size can't be computed for objects that share data", why: "It can; heap-dump analyzers do exactly this. Shared objects simply don't count toward either sharer." }
+  ]}
+>
+
+In `SharedAuthor`, `dune` reaches 128 bytes and the shared author string is 56 bytes. What is `dune`'s **retained** size, and how does it differ from `GraphLayout.totalSize()`?
+
+</Quiz>
+
+<Quiz
+  id="oml-spec"
+  options={[
+    { text: "Yes: the JVMS defines a 12-byte header on 64-bit platforms", why: "JVMS §2.7 says the opposite: it 'does not mandate any particular internal structure for objects.'" },
+    { text: "No: the JVMS doesn't specify object layout; 12 bytes is HotSpot 21 behavior with compressed class pointers", correct: true, why: "Layout is left to the implementation. The same HotSpot uses 16 bytes with -XX:-UseCompressedClassPointers, and JDK 25 offers 8-byte compact headers (the default since JDK 27)." },
+    { text: "Yes, but only for classes compiled with a recent javac", why: "javac doesn't decide layout at all; the class file has no offsets. The JVM computes the layout when it loads the class." }
+  ]}
+>
+
+Is "every Java object has a 12-byte header" guaranteed by the Java Virtual Machine Specification?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What's in a Java object's header on HotSpot, and how big is it?" level="Mid" followUp="Why can't the identity hash code just be the object's address?">
+
+The JVM specification doesn't define it (JVMS §2.7), so this is HotSpot behavior. On 64-bit HotSpot 21 the header has an 8-byte **mark word** and a **class word**. The mark word holds, for an unlocked object, the identity hash code (31 bits, filled in lazily), the GC age (4 bits) and two lock bits; when the object is locked, HotSpot can replace it with a pointer to a lock record or monitor. The class word points to the class's `Klass` metadata in Metaspace; with compressed class pointers (the default) it's 4 bytes, so the header is 12 bytes and the smallest object, `new Object()`, is 16 bytes after alignment. Without compressed class pointers the header is 16 bytes. JDK 24/25 add compact object headers (JEP 450/519) that fit both in 8 bytes, and JDK 27 makes them the default (JEP 534).
+
+For the follow-up: the hash must stay the same for the object's whole life, but garbage collectors move objects. HotSpot generates a pseudo-random value on the first request and stores it in the mark word, so it moves with the object.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What are compressed oops, and what happens when the heap grows past 32 GB?" level="Senior" followUp="How could you keep compressed references with a 48 GB heap, and what does it cost?">
+
+Compressed oops store references as 32-bit values instead of 64-bit addresses. Because objects are 8-byte aligned, HotSpot stores the address shifted right by 3 and shifts back when using it, so 2³² values cover 32 GB. Depending on where the heap is placed, decoding is a pure shift (zero-based) or a shift plus a base. HotSpot enables them ergonomically when the maximum heap fits; at, say, `-Xmx40g` it disables them, so every reference field and every element of a reference array doubles to 8 bytes. That can cancel out much of the extra heap. Compressed class pointers are a separate flag and stay on.
+
+For the follow-up: `-XX:ObjectAlignmentInBytes=16` doubles the reachable range to 64 GB (the man page's 4 GB × alignment) and keeps 4-byte references, but every object's size is rounded to 16 bytes, so small objects get more padding. You measure both options with your real data.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How does HotSpot order an object's fields? Should developers reorder fields for memory?" level="Mid" followUp="Where do inherited fields go?">
+
+HotSpot computes a class's layout once, at class loading. Since JDK 15 its `FieldLayoutBuilder` places primitives first, from biggest to smallest, each aligned to its own size, using a best-fit search for the smallest free slot (so an `int` can fill the 4-byte hole after a 12-byte header); reference fields come after, in remaining gaps or at the end; the instance size is rounded up to 8 bytes. Declaration order is irrelevant, so reordering fields in source code doesn't save anything. What saves memory is fewer fields, narrower types, primitives instead of wrappers, and fewer objects.
+
+For the follow-up: superclass fields come first and keep the offsets they have in the superclass, so code compiled against the superclass works on subclass instances. With `UseEmptySlotsInSupers` (default on), subclass fields can fill gaps the superclass left.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict a layout, then check it">
+
+Bookshelf's `Review` class has these fields, declared in this order:
+
+```java
+static class Review {
+    byte stars;
+    String text;
+    long postedAt;
+    int bookId;
+    boolean verified;
+}
+```
+
+On 64-bit HotSpot 21 with default settings: (1) at which offset does each field go? (2) What's the instance size, and how many bytes are padding or gaps?
+
+<Hint n={1}>Start with the 12-byte header. Which field is biggest, and can it start at offset 12?</Hint>
+
+<Hint n={2}>The `long` leaves a 4-byte hole at 12. Which field fits exactly there? Then append the 1-byte fields, then the reference (aligned to 4).</Hint>
+
+<Solution>
+
+The real layout, measured with JOL:
+
+<CodeExample src="jvm/objects-inside-the-jvm/object-memory-layout/ReviewLayout.java" output />
+
+(1) `postedAt` (long) can't start at 12, so it goes at **16**. `bookId` (int) fills the hole at **12**. Then the 1-byte fields: `stars` at **24**, `verified` at **25**. The reference `text` needs a multiple of 4, so it goes at **28**, after a 2-byte gap.
+
+(2) The fields end at 32, already a multiple of 8, so the instance size is **32 bytes**, with 2 bytes lost to the internal gap and none at the end. Declaration order played no part: `stars` was declared first and is placed fourth.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Book dune = new Book("Dune", 412);`}>
+
+1. **Developer view:** create a `Book` and keep a reference to it. In this lesson's terms: what is the shape of the memory that `new` allocates?
+2. **Class loading (once):** when HotSpot loaded `Book`, its `FieldLayoutBuilder` computed the layout: 12-byte header, `pages` at 12, `title` at 16, size 24 (padded). The layout is stored in `Book`'s `Klass` in Metaspace and shared by every instance.
+3. **Allocation:** `new` reserves 24 bytes on the heap (the size from the layout), sets the fields to their default values and writes the header: mark word `0x…01` (unlocked, age 0, no hash) and a 4-byte compressed class word pointing to `Book`'s `Klass`. (The <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does">What new really does</LessonLink> lesson follows these steps in order; it calls the class word the *class pointer*, which is the same thing.)
+4. **Constructor:** `Book`'s constructor stores `412` at offset 12 and a 4-byte compressed reference to the `"Dune"` `String` at offset 16. That `String` is a separate 24-byte object whose `value` field refers to a separate 20-byte (24 with padding) `byte[]`.
+5. **Specification vs implementation:** the JVMS mandates none of these numbers (§2.7). They're HotSpot 21, 64-bit, compressed oops and compressed class pointers, 8-byte alignment.
+6. **Later in its life:** the first `dune.hashCode()` writes a pseudo-random identity hash into the mark word; each GC it survives raises the age bits; a `synchronized (dune)` block temporarily swaps the mark word for a pointer. The class word never changes.
+
+</TraceThisLine>
+
+<Summary>
+
+- The JVMS *"does not mandate any particular internal structure for objects"*: all layout facts are implementation behavior, here **HotSpot 21, 64-bit**.
+- A HotSpot object is a **header** (8-byte **mark word** + **class word**, 4 bytes compressed by default: 12 bytes) followed by **fields**, rounded up to the **8-byte alignment**. `new Object()` is 16 bytes; Meera's `Book` is 24.
+- The mark word holds the **identity hash** (installed lazily on first request), the **GC age** and the **lock bits**; locking can temporarily replace it with a pointer.
+- HotSpot places fields itself: primitives biggest first by best fit, references after, superclass fields first. Declaration order doesn't matter.
+- **Compressed oops** keep references at 4 bytes up to about 32 GB of heap; turning off compressed oops or compressed class pointers, or raising the alignment, made `Book` 33% bigger.
+- **Compact object headers** (JEP 450, JDK 24; JEP 519, JDK 25) shrink headers to 8 bytes, and are the default since JDK 27 (JEP 534); upstream OpenJDK 21 doesn't have them.
+- Real memory cost = object count × (header + fields + padding), plus everything referenced: measure **shallow** and **retained** sizes with JOL or a heap dump instead of adding field sizes.
+
+</Summary>
+
+</Layer>

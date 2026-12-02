@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/stack-vs-heap-with-real-code/PrimitiveField.java",
+  "command": "java PrimitiveField.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:32.226Z",
+  "exitCode": 0,
+  "stdout": "counter.value = 1\nplain         = 0\n",
+  "stderr": "",
+  "nondeterministic": false
+}

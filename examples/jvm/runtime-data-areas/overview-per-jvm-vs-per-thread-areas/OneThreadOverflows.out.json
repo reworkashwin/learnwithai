@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/OneThreadOverflows.java",
+  "command": "javac OneThreadOverflows.java   (JDK 21.0.11)\n$ java -cp <classes> OneThreadOverflows   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:48.698Z",
+  "exitCode": 0,
+  "stdout": "thread importer died with java.lang.StackOverflowError\nthread main is still running\nthe shared catalog still holds [Dune, Emma, Ulysses]\n",
+  "stderr": "",
+  "nondeterministic": false
+}

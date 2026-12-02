@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/why-automatic-memory-management/NoDanglingReferences.java",
+  "command": "javac NoDanglingReferences.java   (JDK 21.0.11)\n$ java -Xmx32m -cp <classes> NoDanglingReferences   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:48.559Z",
+  "exitCode": 0,
+  "stdout": "garbage collections meanwhile: at least one\nthe cart's Book is intact:     Dune, stock 3\na brand-new int[6]:            [0, 0, 0, 0, 0, 0]   (...but never with old contents)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,23 @@
+{
+  "file": "_fixtures/spring-ioc/SpringIocFixture.java",
+  "command": "java -cp <spring-context jars> SpringIocFixture.java",
+  "deps": [
+    "org.springframework:spring-context:7.1.0",
+    "org.springframework:spring-aop:7.1.0",
+    "org.springframework:spring-beans:7.1.0",
+    "org.springframework:spring-core:7.1.0",
+    "org.springframework:spring-expression:7.1.0",
+    "io.micrometer:micrometer-observation:1.18.0",
+    "io.micrometer:micrometer-commons:1.18.0",
+    "commons-logging:commons-logging:1.3.5",
+    "org.jspecify:jspecify:1.0.1",
+    "jakarta.annotation:jakarta.annotation-api:3.0.0"
+  ],
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T02:47:45.880Z",
+  "exitCode": 0,
+  "stdout": "refresh() starts\nBeanDefinition registered: springIocFixture.BookController\nBeanDefinition registered: springIocFixture.BookService\nBeanDefinition registered: springIocFixture.BookRepository\nBeanDefinition registered: springIocFixture.StandardPrice (primary)\nBeanDefinition registered: springIocFixture.DiscountPrice\nBeanDefinition registered: springIocFixture.ReportGenerator (lazy)\nnew LoggingPostProcessor()  (BeanPostProcessors are created before ordinary beans)\nnew BookRepository()\nBeanPostProcessor.before springIocFixture.BookRepository\n@PostConstruct BookRepository\nBeanPostProcessor.after springIocFixture.BookRepository\nnew StandardPrice()\nBeanPostProcessor.before springIocFixture.StandardPrice\nBeanPostProcessor.after springIocFixture.StandardPrice\nnew BookService(BookRepository, StandardPrice)\nBeanPostProcessor.before springIocFixture.BookService\n@PostConstruct BookService\nBeanPostProcessor.after springIocFixture.BookService\nnew BookController(BookService)\nBeanPostProcessor.before springIocFixture.BookController\nBeanPostProcessor.after springIocFixture.BookController\nnew DiscountPrice()\nBeanPostProcessor.before springIocFixture.DiscountPrice\nBeanPostProcessor.after springIocFixture.DiscountPrice\nrefresh() finished: context ready\ngetBean(BookController) returns the same instance: true\nBookService got StandardPrice (the @Primary candidate)\ngetBean(ReportGenerator) ...\nnew ReportGenerator()  (lazy: created on first use)\nBeanPostProcessor.before springIocFixture.ReportGenerator\nBeanPostProcessor.after springIocFixture.ReportGenerator\nclose() starts\n@PreDestroy BookController\n@PreDestroy BookService\n@PreDestroy BookRepository\nclose() finished\n",
+  "stderr": "",
+  "nondeterministic": false
+}

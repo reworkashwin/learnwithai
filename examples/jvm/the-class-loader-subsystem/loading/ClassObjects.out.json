@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/loading/ClassObjects.java",
+  "command": "javac ClassObjects.java   (JDK 21.0.11)\n$ java -cp <classes> ClassObjects   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:06:59.320Z",
+  "exitCode": 0,
+  "stdout": "String.class bytes come from: jrt:/java.base/java/lang/String.class\nBook.class bytes come from:   file:…/ClassObjects$Book.class\ngot Book.class: ClassObjects$Book\n  [Book is being initialized]\nsame Class object? true\nits loader: app\nfields: [java.lang.String ClassObjects$Book.title]\n",
+  "stderr": "",
+  "nondeterministic": false
+}

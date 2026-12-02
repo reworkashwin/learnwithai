@@ -1,0 +1,112 @@
+{
+  "id": "directbytebuffer-constructor",
+  "file": "java/nio/DirectByteBuffer.java",
+  "from": 105,
+  "to": 140,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/nio/Direct-X-Buffer.java.template#L105-L140",
+  "rows": [
+    {
+      "line": 105,
+      "text": "DirectByteBuffer(int cap) {                   // package-private"
+    },
+    {
+      "line": 106,
+      "text": "// …"
+    },
+    {
+      "line": 107,
+      "text": "    super(-1, 0, cap, cap, null);"
+    },
+    {
+      "line": 108,
+      "text": "    boolean pa = VM.isDirectMemoryPageAligned();"
+    },
+    {
+      "line": 109,
+      "text": "    int ps = Bits.pageSize();"
+    },
+    {
+      "line": 110,
+      "text": "    long size = Math.max(1L, (long)cap + (pa ? ps : 0));"
+    },
+    {
+      "line": 111,
+      "text": "    Bits.reserveMemory(size, cap);"
+    },
+    {
+      "line": 112,
+      "text": ""
+    },
+    {
+      "line": 113,
+      "text": "    long base = 0;"
+    },
+    {
+      "line": 114,
+      "text": "    try {"
+    },
+    {
+      "line": 115,
+      "text": "        base = UNSAFE.allocateMemory(size);"
+    },
+    {
+      "line": 116,
+      "text": "    } catch (OutOfMemoryError x) {"
+    },
+    {
+      "line": 117,
+      "text": "        Bits.unreserveMemory(size, cap);"
+    },
+    {
+      "line": 118,
+      "text": "        throw x;"
+    },
+    {
+      "line": 119,
+      "text": "    }"
+    },
+    {
+      "line": 120,
+      "text": "    UNSAFE.setMemory(base, size, (byte) 0);"
+    },
+    {
+      "line": 121,
+      "text": "    if (pa && (base % ps != 0)) {"
+    },
+    {
+      "line": 122,
+      "text": "// …"
+    },
+    {
+      "line": 127,
+      "text": "    try {"
+    },
+    {
+      "line": 128,
+      "text": "        cleaner = Cleaner.create(this, new Deallocator(base, size, cap));"
+    },
+    {
+      "line": 129,
+      "text": "    } catch (Throwable t) {"
+    },
+    {
+      "line": 130,
+      "text": "// …"
+    },
+    {
+      "line": 135,
+      "text": "    att = null;"
+    },
+    {
+      "line": 136,
+      "text": "// …"
+    },
+    {
+      "line": 140,
+      "text": "}"
+    }
+  ]
+}

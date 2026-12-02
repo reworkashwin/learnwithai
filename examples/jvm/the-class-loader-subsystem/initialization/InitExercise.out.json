@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization/InitExercise.java",
+  "command": "java InitExercise.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:43.884Z",
+  "exitCode": 0,
+  "stdout": "A\n1\nB\nhello\n2\n",
+  "stderr": "",
+  "nondeterministic": false
+}

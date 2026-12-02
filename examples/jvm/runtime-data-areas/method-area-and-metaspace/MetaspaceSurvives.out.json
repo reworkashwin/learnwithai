@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/method-area-and-metaspace/MetaspaceSurvives.java",
+  "command": "javac MetaspaceSurvives.java   (JDK 21.0.11)\n$ java -XX:MaxMetaspaceSize=32m -cp <classes> MetaspaceSurvives   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:17:14.209Z",
+  "exitCode": 0,
+  "stdout": "defined 100000 classes with a 32 MB Metaspace limit\nclasses unloaded along the way: 98974\nMetaspace peak used: 7646 KB, peak committed: 32768 KB\ntimes Metaspace usage dropped: 19\nGCs with cause \"Metadata GC Threshold\": 45\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the KB figures, the number of drops and the GC counts depend on GC timing and Metaspace chunk sizing"
+}

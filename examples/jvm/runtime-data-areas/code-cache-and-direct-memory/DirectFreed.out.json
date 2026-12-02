@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/DirectFreed.java",
+  "command": "javac DirectFreed.java   (JDK 21.0.11)\n$ java -XX:MaxDirectMemorySize=16m -cp <classes> DirectFreed   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:44.575Z",
+  "exitCode": 0,
+  "stdout": "allocated 200 MB of direct buffers in total, with a 16 MB limit\nfull GCs during the loop: more than 0? true\n",
+  "stderr": "",
+  "nondeterministic": false
+}

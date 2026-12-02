@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/TraceShape.java",
+  "command": "javac TraceShape.java   (JDK 21.0.11)\n$ java -cp <classes> TraceShape   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:59:34.838Z",
+  "exitCode": 0,
+  "stdout": "java.lang.IllegalStateException: no book with ISBN 978-0441013593\n\tat TraceShape.findBook(TraceShape.java:8)\n\tat TraceShape.reserve(TraceShape.java:5)\n\tat TraceShape.checkout(TraceShape.java:4)\n\tat TraceShape.main(TraceShape.java:13)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

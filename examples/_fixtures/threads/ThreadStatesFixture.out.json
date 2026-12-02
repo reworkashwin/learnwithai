@@ -1,0 +1,11 @@
+{
+  "file": "_fixtures/threads/ThreadStatesFixture.java",
+  "command": "java ThreadStatesFixture.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T02:50:49.870Z",
+  "exitCode": 0,
+  "stdout": "after new Thread(...) -> NEW\nstarted while main holds the lock -> BLOCKED\nmain released the lock; worker called lock.wait() -> WAITING\nnotified while main still holds the lock -> BLOCKED\nworker re-acquired the lock, left it, and called sleep(60000) -> TIMED_WAITING\ninterrupted, run() returned -> TERMINATED\nstart() again -> IllegalThreadStateException\n",
+  "stderr": "",
+  "nondeterministic": false
+}

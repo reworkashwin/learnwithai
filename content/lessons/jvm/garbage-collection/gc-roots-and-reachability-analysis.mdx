@@ -1,0 +1,573 @@
+<Layer n={1} title="Where does the collector start looking?">
+
+<Scenario title="Rahul's two questions">
+
+Rahul owns Bookshelf's recommendation service. It keeps about three million small `Score` objects in memory, all of them in use. One morning he reads its GC log and frowns: a full collection took tens of milliseconds, *and freed almost nothing*. "If there was no garbage, what was it doing all that time?"
+
+The same week, a colleague's heap dump of the admin server shows a 40 MB `byte[]` that should have been gone. Eclipse MAT says its *path to GC roots* starts at a **thread** called `report-worker`. "A thread? I thought only static fields kept things alive forever."
+
+Both questions have the same answer: how the collector *finds* what is alive.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The collector can't look at garbage directly: garbage is exactly the stuff nothing leads to. So it does the opposite. It starts from a fixed set of <strong>roots</strong> (everything a live thread can use without following a reference: its frames' variables, static fields, references held by native code and by the JVM itself) and <strong>follows every reference</strong>, marking what it finds. The cost of that walk depends on how many objects and references it <em>finds</em>, the live ones, not on how much garbage exists. Three million live objects means three million objects to visit. And a live thread is a root: whatever a running (or waiting) thread's frames refer to is alive, however long the thread lives.
+</>}>
+
+Before reading on: how would *you* find every object that's still in use, if you could only start from things the program can use directly? And does that cost more with lots of garbage or with lots of live objects?
+
+</ThinkFirst>
+
+### What you already know, and what this lesson adds
+
+You know what *reachable* means (JLS §12.6.1), that cycles don't keep objects alive, and you've seen a preview of the root list (<LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" />). The previous lesson showed why Java needs a collector at all (<LessonLink to="jvm/garbage-collection/why-automatic-memory-management" />). This lesson opens up the first half of every collection:
+
+- **What exactly the roots are** in HotSpot 21, checked against a real run and the source: thread stacks, class statics, JNI handles, VM-internal handles.
+- **How the mark phase works**, with tri-colour marking as the model and HotSpot's real marking loop as the artifact.
+- **Why tracing and not counting:** reference counting, and the cycle problem it can't solve on its own.
+- **What marking costs**, measured.
+
+</Layer>
+
+<Layer n={2} title="The idea: a search that starts at the doors">
+
+<Analogy
+  title="Checking which rooms are in use"
+  breaks={<>A building's corridors usually go both ways; references are one-way, so the search can only go from an object to what it refers to. The search also happens while the building is frozen in time: in the simplest collectors the application is paused, so no door opens or closes mid-search (concurrent collectors need extra tricks, Layer 8). And unlike rooms, objects that aren't found don't need to be visited at all, which is the whole point.</>}
+>
+
+Imagine a huge office building after hours, and you must find every room that's still in use, without visiting all rooms. You're given a list of **entrances that are definitely in use**: the reception desks of people still working. From each one, you follow every corridor marked "leads to a room someone needs". Each room you reach, you mark with chalk; a room with chalk is never searched twice. When no unexplored corridor is left, every room **without chalk** is unused, and the cleaners can have it.
+
+To keep track while you search, you use three kinds of marks:
+
+- **No chalk (white):** not reached yet. At the end, no chalk means unused.
+- **Chalk, but corridors not explored yet (grey):** you know it's in use; it's on your to-do list.
+- **Chalk, all corridors explored (black):** done.
+
+</Analogy>
+
+| In the building | In the JVM |
+|---|---|
+| The list of entrances in use | The <Term id="gc-root">GC roots</Term>: references the program can use without following another reference first |
+| A corridor to another room | A reference stored in an object's field or an array element |
+| Chalking a room | Marking an object as reachable |
+| The to-do list of chalked rooms | The mark stack (or queue) of grey objects |
+| Rooms without chalk at the end | Unreachable objects: garbage |
+
+This search has a name: <Term id="tracing-collection">tracing</Term>, deciding what's alive by following references from the roots. The three marks are the classic way to describe its progress: <Term id="tri-color-marking">tri-colour marking</Term>, a teaching model for every tracing collector's mark phase.
+
+There is another way to find garbage, and it's worth knowing because it's the obvious one: give every object a counter of how many references point at it, and free it when the counter hits zero. That's <Term id="reference-counting">reference counting</Term>. Hold that thought; Layer 3 runs it.
+
+<Recap>
+
+- The collector starts at the **roots** and follows references; everything it reaches is alive, everything else is garbage.
+- Tri-colour marking: white = not reached, grey = reached but fields not yet followed, black = reached and done.
+- The search visits only what's reachable. Garbage costs (almost) nothing to *find*.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What counts as a root: seven Books, one real run">
+
+Which places really count as roots? This program holds seven `Book`s, each in a different way, then asks for a full collection and checks each one with a `WeakReference` probe (a probe watches an object without keeping it alive; `refersTo(null)` tells whether it's been collected, as in the reachability lesson).
+
+Cases 5 and 6 need a word first. A **class loader** is the object that loaded a class (<LessonLink to="jvm/the-class-loader-subsystem/the-class-loader-hierarchy" />). The program loads its nested class `Shelf` a second and third time, through two brand-new loaders, so each copy of `Shelf` has its *own* static field `book`. The program keeps a reference to the first loader, and drops the second.
+
+<PredictOutput
+  id="gc2-roots"
+  src="jvm/garbage-collection/gc-roots-and-reachability-analysis/WhatIsARoot.java"
+  options={[
+    { text: "1, 2, 3, 5 kept; 4, 6, 7 collected", correct: true, why: "Locals of live threads' frames (1, 3) and static fields of classes whose loader is reachable (2, 5) are roots. A finished thread has no frames (4). A static field stops being a root once its class can be unloaded, which happens when its loader is unreachable (6). An object referenced only from garbage is garbage (7)." },
+    { text: "1, 2, 3, 4, 5, 6 kept; only 7 collected", why: "A finished thread's frames are gone, so its local variables refer to nothing. And a static field is only a root while its class's loader is reachable: JLS §12.6.2 and the real run agree." },
+    { text: "Only 1 and 2 kept", why: "Another thread's frames are roots too, as long as the thread is alive. The waiting reader thread keeps its Book." },
+    { text: "All seven kept: they were all created by main, which is still running", why: "Who created an object doesn't matter. Only whether a path from a root still leads to it." }
+  ]}
+>
+
+Which of the seven `Book`s survive the collection? Think about each holder: is it something a *live* thread can still use?
+
+</PredictOutput>
+
+One possible output (`System.gc()` is a request; on HotSpot 21 with G1 it runs a full collection). Case by case:
+
+1. **A local variable of a running method** (`main` is still running): a root.
+2. **A static field** of a class loaded by the application loader: a root.
+3. **A local variable of another live thread**, even one that's only waiting: a root. *Any* live thread's frames count, not just the current one. That was Rahul's `report-worker`.
+4. **A local variable of a thread that has finished:** the thread's frames are gone, so nothing refers to the `Book`. Collected.
+5. **A static field whose class loader is still referenced:** kept, like case 2.
+6. **The same kind of static field, but its loader is unreachable:** collected. The class, its loader and its statics all became garbage together, and the collector unloaded the class.
+7. **Referenced only from an array that is itself garbage:** collected. Being pointed at proves nothing; the pointer must come from something reachable.
+
+Case 6 is the subtle one, and it's the specification's rule, not an accident:
+
+<Spec source={{ label: "JLS (Java SE 21) §12.7 Unloading of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.7" }}>
+
+*"A class or interface may be unloaded if and only if its defining class loader may be reclaimed by the garbage collector as discussed in §12.6. Classes and interfaces loaded by the bootstrap loader may not be unloaded."*
+
+</Spec>
+
+So "static fields are roots" is shorthand. Precisely: the static fields of classes **whose loader is still reachable** are roots. For classes loaded by the JDK's built-in loaders that's always true, which is why static collections in ordinary application code live forever.
+
+### Why not count references instead?
+
+Reference counting looks simpler: no search at all. Here is a **toy reference counter written in Java** (a teaching model we wrote, not how any JVM works) next to the real JVM, on the same shape of graph: a shelf referring to a book, and the book and its author referring to each other.
+
+<CodeExample src="jvm/garbage-collection/gc-roots-and-reachability-analysis/CountingVsTracing.java" output />
+
+- **The toy:** when the shelf's last reference goes away, its count drops to 0 and it's freed, which takes one away from `dune`'s count. But `herbert` still points at `dune` and `dune` at `herbert`, so both counts stay at 1 forever. Nothing outside refers to them, and still they're never freed: a **leak by design**.
+- **The real JVM:** after `book = null; author = null`, no path from any root leads to the pair, so the tracing collector never finds them, and both are collected. Cycles are irrelevant to tracing.
+
+<WhatIf q="the cycle went through a long list of 10,000 objects?">
+
+Nothing changes for tracing: either some root leads into the loop, and all 10,000 are marked, or none does, and none is even visited. For the toy counter, every object in the loop keeps a count of at least 1, and all 10,000 leak. Reference-counting systems that must handle cycles add a separate cycle detector, which is itself a kind of tracing.
+
+</WhatIf>
+
+<Recap>
+
+- Roots: frames of **every live thread**, static fields of classes **whose loader is reachable**, plus references held by native code and the JVM (Layer 4).
+- A finished thread, an unreachable loader's statics, and objects referenced only from garbage don't keep anything alive.
+- Reference counting can't free cycles on its own; tracing ignores them. HotSpot's collectors all trace.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: HotSpot's full list of roots">
+
+Your Java code creates two kinds of roots (frames and statics). The JVM adds several of its own. G1 lists them, by name, in its trace-level log. This program triggers one young collection with `-Xlog:gc+phases=trace`, and the filter keeps the root-scanning lines of that first collection:
+
+<CodeExample src="jvm/garbage-collection/gc-roots-and-reachability-analysis/RootScanLog.java" output />
+
+One possible output: the timings vary on every run; the **names** are what matter. Each line is one category of roots that G1's worker threads scanned, inside *Ext Root Scanning* ("external roots"). Here is what each one is in HotSpot 21 <Fidelity level="impl" label="HotSpot 21" />, with the source that defines it (all links pinned to `jdk-21.0.11-ga`):
+
+| Log name | What it holds | Source |
+|---|---|---|
+| **Thread Roots** | For every thread: each stack frame's references (locals, operand-stack values, and in compiled frames the slots its oop map lists), its JNI local references, a pending exception | `JavaThread::oops_do_no_frames` and `oops_do_frames`, [javaThread.cpp L1321–1382](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/javaThread.cpp#L1321-L1382) |
+| **CLDG Roots** | The *class loader data graph*: per loader, its classes' `Class` objects (where static fields live), resolved constants such as string literals, and other handles | `ClassLoaderDataGraph::roots_cld_do`, [g1RootProcessor.cpp L187](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1RootProcessor.cpp#L187) |
+| **CM RefProcessor Roots** | Internal: the lists of `Reference` objects (weak, soft …) that G1's concurrent marking has discovered and not yet processed, kept alive until the end of marking | [g1RootProcessor.cpp L65–72](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1RootProcessor.cpp#L65-L72) |
+| **VM Global Roots** | Objects the VM itself keeps, for example the pre-allocated `OutOfMemoryError` objects and the `Class` objects of `int`, `long` … | `create_strong("VM Global", …)`, [universe.cpp L920](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/universe.cpp#L920); uses at [L256](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/universe.cpp#L256), [L697](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/universe.cpp#L697) |
+| **Thread OopStorage Roots** | Each running thread's own `java.lang.Thread` object, so a started thread stays alive even if your code drops every reference to it | `create_strong("Thread OopStorage", …)`, [threads.cpp L535](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/threads.cpp#L535); `_threadObj = OopHandle(_thread_oop_storage, p)`, [javaThread.cpp L159](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/javaThread.cpp#L159) |
+| **ThreadService OopStorage Roots** | Objects held while taking thread snapshots (thread dumps: locked monitors, blockers) | [threadService.cpp L113–115](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/services/threadService.cpp#L113-L115) |
+| **JVMTI OopStorage Roots** | Objects held for debuggers and agents (the JVM Tool Interface) | [jvmtiExport.cpp L709](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/prims/jvmtiExport.cpp#L709) |
+| **JNI Global Roots** | *Global references* created by native code with `NewGlobalRef` | `create_strong("JNI Global", …)`, [jniHandles.cpp L54](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/jniHandles.cpp#L54) |
+
+The five "OopStorage" lines are HotSpot's **strong OopStorages**: tables of handles (an *oop* is HotSpot's word for a reference) that the VM and native code use to hold objects outside any Java field. The source declares exactly how many there are, `static const uint strong_count = 4 JVMTI_ONLY(+ 1);` ([oopStorageSet.hpp L40](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/oopStorageSet.hpp#L40)): four, plus one when JVMTI is built in. That matches the five lines in the log.
+
+Native code needs those **JNI** handles for a reason the JNI specification spells out:
+
+<Spec source={{ label: "JNI Specification (Java SE 21), Design Overview: Global and Local References", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#global-and-local-references" }}>
+
+*"The VM must keep track of all objects that have been passed to the native code, so that these objects are not freed by the garbage collector. The native code, in turn, must have a way to inform the VM that it no longer needs the objects. In addition, the garbage collector must be able to move an object referred to by the native code."*
+
+*"Local references are valid for the duration of a native method call, and are automatically freed after the native method returns. Global references remain valid until they are explicitly freed."*
+
+</Spec>
+
+So a JNI **local** reference is a root only while its native method runs (it's part of *Thread Roots*), and a **global** reference is a root until native code calls `DeleteGlobalRef`. A forgotten `DeleteGlobalRef` is a leak that no Java heap dump path explains well: the path ends at "JNI Global".
+
+### Two more kinds of root, for partial collections
+
+The G1 tuning guide names three sources of roots for a collection that only covers part of the heap:
+
+<Spec source={{ label: "Java SE 21 HotSpot GC Tuning Guide: Garbage-First (G1) Garbage Collector", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html" }}>
+
+*"A root reference is a reference from outside the collection set, either from some VM internal data structure (external roots), code (code roots) or from the remainder of the Java heap (heap roots)."*
+
+</Spec>
+
+- **Code roots:** references embedded in JIT-compiled machine code (for example a constant `String` the compiled code loads directly).
+- **Heap roots:** when G1 collects only the young part of the heap, references *from* the old part *into* it act as roots. Finding them without scanning the whole old generation is what *remembered sets* are for; the G1 lesson explains them. In a full collection, the whole heap is collected and there are no heap roots.
+
+<Recap>
+
+- HotSpot's roots: thread stacks (frames, JNI locals), the class loader data graph (statics, resolved constants), and strong OopStorages (VM Global, Thread objects, ThreadService, JVMTI, JNI Global).
+- G1's log names them under *Ext Root Scanning*; code roots and, for partial collections, heap roots are scanned separately.
+- JNI global references are roots until native code deletes them.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: the mark phase">
+
+Now the walk itself. The simulator below shows it on a tiny heap of Bookshelf objects. The preset **"Mark: a live cycle and a garbage cycle"** has a static field `shelf` → `Library`, which refers to `Dune` and `Cart`; `Dune` and `Herbert` refer to each other (a live cycle); `Emma` and `Austen` refer to each other with nothing leading to them (a garbage cycle); `Tmp` is plain garbage; and a local variable `cart` also refers to `Cart`. Step through the marking part (up to **"Marking done"**) and watch the mark stack.
+
+<Viz id="gc-algorithms" preset="Mark: a live cycle and a garbage cycle" />
+
+What you see: each object is a block in the heap, labelled with its colour (white, grey, black; the words are shown too, so colour isn't the only signal), its address (`@5`) and where its fields point. The roots are the chips above the heap. *Mark stack* lists the grey objects waiting to be scanned, top on the right. (This is a **teaching model**: sizes are in words, addresses are illustrative, there's one GC thread and the application is paused. The objects each preset keeps are checked against a real JDK 21 run of the same graph.)
+
+<Steps>
+<Step title="1. Start from the roots">
+
+**What:** the root `shelf` refers to `Library`: shade it grey and push it on the mark stack. Then `cart` → `Cart`: grey, pushed. **Why:** roots are reachable by definition. **What changed:** two grey objects; stack `Library · Cart`. **Notice:** the roots are visited first, all of them; only then does the walk follow fields.
+
+</Step>
+<Step title="2. Pop Cart and scan it">
+
+**What:** pop the top of the stack, `Cart`. It has no reference fields; it becomes black. **Why:** an object is black once all its fields have been looked at. **What changed:** stack `Library`. **Notice:** a stack means the walk goes depth-first, in whatever order objects are popped. Order doesn't matter for correctness: the same set ends up black.
+
+</Step>
+<Step title="3. Pop Library and scan it">
+
+**What:** `Library`'s fields point to `Dune` (white: shade grey, push) and `Cart` (already black: skip). `Library` is black. **Why:** an already-marked object is never pushed twice. **What changed:** stack `Dune`. **Notice:** the skip is the whole trick that makes marking finish: each object is pushed at most once, so the work is bounded by the number of live objects and references.
+
+</Step>
+<Step title="4. Pop Dune, then Herbert: the cycle">
+
+**What:** `Dune` → `Herbert` (white: grey, push); `Dune` black. Pop `Herbert`: its field points back to `Dune`, already black: skip. `Herbert` black. **Why:** the cycle is just one more already-marked reference. **What changed:** the stack is empty. **Notice:** the live cycle cost nothing special, and it didn't loop forever.
+
+</Step>
+<Step title="5. Marking done">
+
+**What:** no grey object is left. Black: `Library`, `Cart`, `Dune`, `Herbert`. White: `Tmp`, `Emma`, `Austen`. **Why:** the stack empties only when everything reachable has been scanned. **What changed:** the collector now *knows* the live set. **Notice:** `Emma` and `Austen` point at each other, and it didn't matter; the walk never got to them. The real JDK 21 run of this exact graph kept the same four objects and collected the same three.
+
+</Step>
+</Steps>
+
+### The invariant that makes it correct
+
+At every moment of the walk, one rule holds: **no black object refers to a white object.** A black object's fields have all been looked at, and anything white they pointed to was shaded grey right then. So when no grey object is left, every object reachable from a black one is black too, and white means unreachable. (The simulator's tests check this rule at every single step, for every preset and for hundreds of generated graphs.)
+
+<WhatIf q="a root pointed at Emma?">
+
+Edit the program in the simulator: add the line `local reader -> Emma` and run it. Now `Emma` is grey from the start, `Austen` is found through `Emma`'s field, and both end black. One root into a cycle is enough to keep the whole cycle alive: the same rule as for a long chain.
+
+</WhatIf>
+
+<Recap>
+
+- Marking: shade every root's target grey; repeatedly take a grey object, shade its white targets grey, make it black; stop when nothing is grey.
+- Each object is pushed at most once, so marking work grows with live objects and references.
+- Invariant: no black → white reference. At the end, white = garbage.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Which Java constructs create roots">
+
+Map the roots back to code you write:
+
+- **Local variables and parameters** of every method that's currently running, in every live thread. Also values *in flight*: an argument just evaluated, a return value not yet stored, live on the operand stack of an interpreted frame (<LessonLink to="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables" />). In compiled code, only slots the oop map lists at that point, which is why a dead local may not keep its object alive (<LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" />).
+- **Static fields**, stored in the class's `java.lang.Class` object (<LessonLink to="jvm/runtime-data-areas/method-area-and-metaspace" />), roots while the class's loader is reachable.
+- **Threads themselves.** `new Thread(task).start()` without keeping the `Thread` anywhere is fine: the JVM holds the running thread's `Thread` object (Thread OopStorage), and through it the `Runnable`, and through that whatever the task captured.
+- **String literals and other resolved constants**, held through the class's constant pool (CLDG roots), so they live as long as the class.
+- **Native code's references** through JNI local and global references.
+
+Things that are **not** roots, though they're often mistaken for them:
+
+- **Lambdas and inner classes.** They're ordinary heap objects. A lambda that captures `this` keeps its enclosing object alive only if the lambda itself is reachable.
+- **Objects "owned" by a method that created them.** Ownership doesn't exist; only references do.
+- **Weak, soft and phantom references' targets.** The reference object is reachable, its target isn't kept by it (the reference-types lesson).
+
+<Mistake title="Thinking a waiting thread is harmless">
+
+A thread blocked in `queue.take()` or `latch.await()` is alive, so every object its frames refer to stays alive, possibly for the whole life of the application. In case 3 of the real run, a waiting thread kept its `Book`. Worker threads that keep a big buffer in a local variable across iterations of their loop keep that buffer forever. Rahul's 40 MB `byte[]` was exactly that.
+
+</Mistake>
+
+<Recap>
+
+- Your roots: live threads' locals and in-flight values, static fields (while the loader is reachable), running `Thread` objects, constants of loaded classes, JNI references.
+- Not roots: lambdas, inner-class instances, "the method that created it", weak/soft/phantom targets.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Spec versus HotSpot: reachability is defined, roots are implemented">
+
+<SpecVsImpl>
+<Spec source={{ label: "JLS (Java SE 21) §12.6.1 Implementing Finalization", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1" }}>
+
+The specification never says "root". It defines the goal: *"A reachable object is any object that can be accessed in any potential continuing computation from any live thread."* A collector must keep every such object. It may keep more (a safe over-approximation), but never fewer. For cycles, the JLS's own example says reclamation happens as a group: *"if a circularly linked group of unfinalized objects becomes unreachable (or finalizer-reachable), then all the objects may become finalizable together"*. §12.6.2 adds that static fields keep objects alive only through classes *"loaded by a reachable classloader"*, and §12.7 that classes may be unloaded only when their defining loader may be reclaimed.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "g1RootProcessor.cpp (jdk-21.0.11-ga), process_java_roots / process_vm_roots", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1RootProcessor.cpp#L145-L200" }}>
+
+HotSpot turns the goal into a concrete root set and traces from it. G1's `process_java_roots` walks every thread (`Threads::possibly_parallel_oops_do`, line 180) and the class loader data graph (`ClassLoaderDataGraph::roots_cld_do`, line 187); `process_vm_roots` walks each strong OopStorage (lines 191–200). Everything traced from there is treated as reachable. Because the root set is computed exactly (precise oop maps, typed fields), HotSpot keeps very little beyond the truly reachable set; the deliberate exceptions are policies such as G1's snapshot-at-the-beginning marking, which keeps objects that die *during* a concurrent mark until the next cycle (Layer 8).
+
+</Impl>
+</SpecVsImpl>
+
+Here is G1's Java-root walk as actual source (`g1RootProcessor.cpp`, [lines 177–189](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1RootProcessor.cpp#L177-L189)):
+
+```cpp
+  {
+    G1GCParPhaseTimesTracker x(phase_times, G1GCPhaseTimes::ThreadRoots, worker_id);
+    bool is_par = n_workers() > 1;
+    Threads::possibly_parallel_oops_do(is_par,
+                                       closures->strong_oops(),
+                                       closures->strong_codeblobs());
+  }
+
+  if (_process_strong_tasks.try_claim_task(G1RP_PS_ClassLoaderDataGraph_oops_do)) {
+    G1GCParPhaseTimesTracker x(phase_times, G1GCPhaseTimes::CLDGRoots, worker_id);
+    ClassLoaderDataGraph::roots_cld_do(closures->strong_clds(), closures->weak_clds());
+  }
+}
+```
+
+The `ThreadRoots` and `CLDGRoots` timers are the *Thread Roots* and *CLDG Roots* lines in the log above. The *closure* passed in decides what happens to each root: in a young collection it copies the object; in a full collection's mark phase it marks it. One root walk, many collectors.
+
+Notice `strong_clds()` and `weak_clds()`: class loader data reached **strongly** (the built-in loaders, which are never unloaded) is a root; data of other loaders is only followed **if** something reachable leads to the loader. That's case 6 of the real run, in the source.
+
+<Recap>
+
+- Spec: reachability is defined by what live threads could access; collectors may keep more, never less.
+- HotSpot: an exact root set (threads, CLDG, OopStorages, code) and a trace from it; the closure decides whether a root is marked, copied or adjusted.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: HotSpot's marking loop, and marking while the program runs">
+
+### Serial's mark phase, in the real source
+
+HotSpot's Serial full collection (the log calls it *"Phase 1: Mark live objects"*; you'll see the real log in the next lesson) marks with exactly the tri-colour scheme. Marking an object writes a "marked" pattern into its mark word (<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />) and pushes it on an explicit stack. Actual source, `markSweep.cpp` at `jdk-21.0.11-ga`, [lines 187–196](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/markSweep.cpp#L187-L196) and [lines 109–122](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/markSweep.cpp#L109-L122):
+
+```cpp
+template <class T> void MarkSweep::mark_and_push(T* p) {
+  T heap_oop = RawAccess<>::oop_load(p);
+  if (!CompressedOops::is_null(heap_oop)) {
+    oop obj = CompressedOops::decode_not_null(heap_oop);
+    if (!obj->mark().is_marked()) {
+      mark_object(obj);
+      _marking_stack.push(obj);
+    }
+  }
+}
+// …
+void MarkSweep::follow_stack() {
+  do {
+    while (!_marking_stack.is_empty()) {
+      oop obj = _marking_stack.pop();
+      assert (obj->is_gc_marked(), "p must be marked");
+      follow_object(obj);
+    }
+    // Process ObjArrays one at a time to avoid marking stack bloat.
+    if (!_objarray_stack.is_empty()) {
+      ObjArrayTask task = _objarray_stack.pop();
+      follow_array_chunk(objArrayOop(task.obj()), task.index());
+    }
+  } while (!_marking_stack.is_empty() || !_objarray_stack.is_empty());
+}
+```
+
+Map it to the colours: an object that is **not marked** is white. `mark_object` + `push` makes it **grey** (marked, on the stack, fields not yet followed). `pop` + `follow_object` (which calls `mark_and_push` on every reference field) makes it **black**. The mapping of white/grey/black onto these code paths is our teaching-model reading of the code; the code itself uses mark bits and a stack.
+
+Two engineering details worth noticing:
+
+- **An explicit stack, not recursion.** A linked list of a million nodes would overflow the C++ call stack if marking recursed; a heap-allocated `Stack` grows instead.
+- **Big arrays are scanned in chunks** (`follow_array_chunk`, 2048 elements at a time: `ObjArrayMarkingStride`, a development-only flag fixed in product builds, [gc_globals.hpp L281](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L281)), so one huge `Object[]` doesn't flood the stack.
+
+G1 marks differently in mechanics, same in idea: a separate **mark bitmap** (one bit per possible object start) instead of the mark word, parallel workers, and a "finger" sweeping the bitmap. Its code even uses the colour words: `G1CMTask::make_reference_grey` ([g1ConcurrentMark.inline.hpp L220](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1ConcurrentMark.inline.hpp#L220)) and `G1CMMarkStack _global_mark_stack; // Grey objects behind global finger` ([g1ConcurrentMark.hpp L305](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1ConcurrentMark.hpp#L305)).
+
+<DeepDive title="Marking while the application runs: the lost-object problem (teaching model)">
+
+Serial pauses the application for the whole mark. G1 does most of its old-generation marking **concurrently**, while application threads keep changing references. That can break the invariant. A two-move story, labelled teaching model:
+
+1. The collector has scanned `Library` (black) but not yet `Cart` (grey), and `Cart` refers to `Order` (white).
+2. The application runs `library.lastOrder = cart.order;` (black `Library` now refers to white `Order`) and then `cart.order = null;` (the only grey path to `Order` is gone).
+
+The collector will never scan `Library` again, and it will no longer find `Order` from `Cart`. `Order` stays white and would be freed **while `library.lastOrder` still refers to it**: a dangling reference, the one thing a collector must never create.
+
+Concurrent collectors prevent this with **write barriers**: a little extra code the JIT and interpreter run on reference writes. G1's approach is called *snapshot-at-the-beginning*:
+
+*"G1 marking uses an algorithm called Snapshot-At-The-Beginning (SATB) . It takes a virtual snapshot of the heap at the time of the Initial Mark pause, when all objects that were live at the start of marking are considered live for the remainder of marking. This means that objects that become dead (unreachable) during marking are still considered live for the purpose of space-reclamation (with some exceptions)."* ([JDK 21 GC tuning guide, Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html))
+
+In the story, `cart.order = null` would first record the old value, `Order`, for the marker, so it gets marked anyway. The G1 and ZGC lessons come back to barriers.
+
+</DeepDive>
+
+<Recap>
+
+- Serial's marking is tri-colour in code: mark bit in the mark word + explicit stack (`mark_and_push`, `follow_stack`), arrays in chunks.
+- G1 uses a mark bitmap and calls marked-but-unscanned objects "grey" in its source.
+- Concurrent marking needs write barriers (G1: SATB) so the application can't hide a live object from the marker.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What marking costs, and tracing versus counting">
+
+Back to Rahul's first question. This program measures Serial's mark phase three times: with almost nothing in the heap, with 2 million **dead** objects, and with 2 million **live** ones. `-Xlog:gc+phases` prints each phase's time; the filter keeps phase 1, the mark.
+
+<ThinkFirst answer={<>
+In this run: about <strong>0.3 ms</strong> almost empty, about <strong>0.7 ms</strong> with 2 million dead objects, and about <strong>14 ms</strong> with 2 million live ones. Garbage barely changes the mark time, because marking never visits garbage. Live objects are what it visits: each one popped, each field read. That's Rahul's slow, unproductive full GC: three million live <code>Score</code>s are three million objects to mark, every time.
+</>}>
+
+Rank the three cases by mark time. Is 2 million dead objects closer to "almost empty" or to "2 million live"?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/garbage-collection/gc-roots-and-reachability-analysis/MarkCost.java" output />
+
+One possible output (timings vary by machine and run; compare their sizes). Marking is **proportional to the live set** (live objects plus their references), not to the heap size or the amount of garbage. The tuning guide says the same about the naive approach: *"The time this approach takes is proportional to the number of live objects, which is prohibitive for large applications maintaining lots of live data."* ([JDK 21 GC tuning guide, Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html)). That observation is the starting point for generational collection (a later lesson in this chapter).
+
+### Tracing versus reference counting
+
+| | Tracing (HotSpot) | Reference counting (teaching contrast) |
+|---|---|---|
+| Cycles | Collected, never even visited | Leak unless a separate cycle detector runs |
+| Cost per reference write | None (or a cheap barrier in concurrent collectors) | Increment one count, decrement another, on *every* write |
+| When memory comes back | At the next collection | Immediately when a count hits 0 (but freeing a big structure can cascade) |
+| Work per collection | Proportional to live objects | No collection, but the counting cost is spread over the whole run |
+| Moving objects | Possible (and HotSpot does) | Not required, usually not done |
+
+<Mistake title="Expecting more garbage to mean slower marking">
+
+The real run says otherwise. A heap full of garbage is *cheap* to mark. What makes marking slow is lots of live, pointer-rich data: huge caches of small objects, big maps of boxed values. If full collections are slow, look at what's alive, not at how much you allocate.
+
+</Mistake>
+
+<Recap>
+
+- Marking cost grows with live objects and references, not with garbage (real run: ~0.3 / ~0.7 / ~14 ms).
+- Reference counting frees promptly but pays on every write and can't free cycles alone; tracing pays per collection, in proportion to what's alive.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Rahul's answers">
+
+For the slow full GC, Rahul now knows the cost is the three million live `Score`s. He replaces them with two primitive arrays (`long[] ids`, `float[] scores`): two objects instead of three million, and the mark phase drops to almost nothing. For the 40 MB `byte[]`, MAT's path to GC roots showed `report-worker` → frame of `ReportLoop.run` → local `buffer`. The worker kept its last report's buffer in a local variable while it waited in `queue.take()` for the next job. He moves the buffer into the loop body, so it goes out of use when each report is done, and the 40 MB is collected at the next GC.
+
+</Scenario>
+
+- **Heap dumps:** "path to GC roots" in Eclipse MAT or VisualVM ends at one of this lesson's roots: a thread's frame, a class's static field, a JNI global, a system class. Knowing which tells you where to fix it.
+- **Performance:** big live object graphs make every full mark slower. Fewer, larger objects (arrays of primitives) mark faster.
+- **Native code:** pair every `NewGlobalRef` with `DeleteGlobalRef`.
+- **Connections:** the next lesson takes the marked heap and reclaims it three ways; the G1 lesson adds remembered sets (heap roots) and concurrent marking.
+
+### Check your understanding
+
+<Quiz
+  id="gc2-cost"
+  options={[
+    { text: "The 2 GB of garbage: the collector has to free every dead object one by one", why: "Marking never visits garbage. The real run showed 2 million dead objects adding well under a millisecond to the mark." },
+    { text: "The 3 million live objects: marking visits every reachable object and reads its references", correct: true, why: "Mark work is proportional to the live set. Fewer, larger live objects (or primitive arrays) make it cheaper." },
+    { text: "The number of threads: each thread's stack is scanned slowly", why: "Thread stacks are scanned, but a few dozen stacks are tiny compared with millions of live objects." },
+    { text: "Nothing: a full GC that frees nothing should take no time", why: "Proving that nothing can be freed requires visiting everything that's alive." }
+  ]}
+>
+
+A service has 3 million small live objects and allocates 2 GB of short-lived garbage per minute. Its full collections each take tens of milliseconds and free very little. What dominates the mark phase?
+
+</Quiz>
+
+<Quiz
+  id="gc2-spot-the-bug"
+  options={[
+    { text: "The lambda keeps the ImportJob alive, so the ExecutorService leaks", why: "The executor's thread does keep the task alive while it runs, but that isn't the leak described." },
+    { text: "buffer is a local variable of a thread that never ends: while the worker waits in take(), its frame still refers to the last 50 MB buffer", correct: true, why: "A waiting thread is a live thread, and its frame's locals are roots. Declare buffer inside the loop (or set it to null after use) so nothing refers to the old buffer while the thread waits." },
+    { text: "queue.take() copies the buffer onto the heap twice", why: "take() returns a reference to an object; nothing is copied." },
+    { text: "Nothing: local variables are never GC roots", why: "Local variables of live threads' frames are the most common roots of all." }
+  ]}
+>
+
+Spot the bug. Between imports, the heap stays 50 MB higher than expected:
+
+```java
+void run() throws InterruptedException {           // runs forever on a worker thread
+    byte[] buffer = null;
+    while (true) {
+        Job job = queue.take();                     // waits here, often for hours
+        buffer = job.loadFile();                    // ~50 MB
+        importRows(buffer);
+    }
+}
+```
+
+</Quiz>
+
+<Quiz
+  id="gc2-loader"
+  options={[
+    { text: "Kept: static fields are always roots", why: "Only static fields of classes whose loader is reachable. The real run collected case 6." },
+    { text: "Collected: once the loader is unreachable, the class and its static fields can be unloaded together", correct: true, why: "JLS §12.7: a class may be unloaded iff its defining loader may be reclaimed. HotSpot follows a custom loader's class data only if something reachable leads to the loader." },
+    { text: "Kept until the JVM exits, because Class objects are never collected", why: "Classes of built-in loaders are never unloaded; classes of custom loaders are, when the loader becomes unreachable." },
+    { text: "It depends on whether the field is final", why: "final has nothing to do with reachability." }
+  ]}
+>
+
+A plugin is loaded through its own `URLClassLoader`. One of its classes has a static field holding a big cache. The application drops every reference to the loader, the plugin's classes and their objects. What happens to the cache at the next full GC?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What are GC roots in HotSpot?" level="Mid" followUp="Why can't a reference-counting collector free two objects that refer to each other?">
+
+GC roots are the references a collector starts tracing from: references the program or the VM can use without following another heap reference first. In HotSpot 21: every live thread's stack frames (locals, operand-stack values in interpreted frames, the slots listed in compiled frames' oop maps), its JNI local references and pending exception; the class loader data graph (each class's `Class` object holding static fields, and resolved constants such as string literals) for loaders that are reachable (built-in loaders always are); and strong OopStorages: VM-internal handles, each running thread's `Thread` object, thread-service and JVMTI handles, and JNI global references. JIT-compiled code can embed references too (code roots), and a young-only collection also treats old-to-young references as roots (remembered sets). G1 shows each category under *Ext Root Scanning* with `-Xlog:gc+phases=trace`. For the follow-up: each holds a reference to the other, so neither count can reach zero even after nothing else refers to them; reference counting needs a separate cycle detector, while a tracing collector never reaches them from the roots and frees them both.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Explain tri-colour marking and its invariant." level="Senior" followUp="What goes wrong if the application changes references during marking, and how does G1 prevent it?">
+
+Objects are white (not yet reached), grey (reached, fields not yet scanned) or black (reached and scanned). Marking shades the roots' targets grey, then repeatedly takes a grey object, shades its white targets grey and turns it black, until no grey object remains; white objects are then garbage. The invariant is that no black object refers to a white one, because a black object's targets were shaded when it was scanned. So when grey runs out, everything reachable is black. HotSpot's Serial full GC implements it with a mark bit in the mark word and an explicit stack (`MarkSweep::mark_and_push`, `follow_stack`); G1 uses a mark bitmap and its source calls marked-but-unscanned objects grey. Work is proportional to live objects and references. For the follow-up: if the application stores a reference to a white object into a black one and removes the last grey path to it, the marker never finds it and would free a live object. Concurrent collectors use write barriers; G1 uses snapshot-at-the-beginning, recording the old value of overwritten references so everything live at the start of marking is marked (objects that die during marking survive until the next cycle).
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the survivors, then check in the simulator">
+
+Here is the simulator's preset **"Roots of every kind"**:
+
+```text
+new Library 2
+new Dune 2
+new Emma 2
+new Ulysses 1
+new Tmp 2
+new Hamlet 1
+Library -> Dune
+Tmp -> Hamlet
+static shelf -> Library
+local book -> Emma
+thread reading -> Ulysses
+```
+
+(1) Which objects survive? (2) In what order are the objects scanned in the simulator, given that roots are pushed in the order listed and the mark stack pops the most recently pushed object? (3) `Hamlet` is referenced by `Tmp`. Why is that not enough?
+
+<Hint n={1}>List the roots' targets first, then follow fields from each.</Hint>
+
+<Hint n={2}>After the three roots, the stack is `Library · Emma · Ulysses`. Which comes off first?</Hint>
+
+<Solution>
+
+(1) `Library`, `Dune`, `Emma`, `Ulysses` survive; `Tmp` and `Hamlet` are collected. The real JDK 21 run of this exact graph (the simulator's fixture builds it with a static field, a local of `main` and a local of a waiting thread) printed `kept: Dune Emma Library Ulysses` and `collected: Hamlet Tmp`. (2) `Ulysses`, then `Emma`, then `Library` (which greys `Dune`), then `Dune`: a stack is last-in, first-out. Any order gives the same black set; only the order of the steps differs. (3) The reference from `Tmp` comes from an object nothing reachable leads to. A reference keeps its target alive only if its *holder* is reachable.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Book reading = new Book("Ulysses");   // inside a worker thread that then waits`}>
+
+1. **Language:** a local variable of a method running in the worker thread receives a reference to a new `Book`.
+2. **Frame:** the reference sits in a local-variable slot of the worker's frame on the worker's stack (for a compiled frame, the oop map at the waiting call lists that slot as long as `reading` is used later).
+3. **Roots:** when a collection starts, the collector walks *every* live thread's frames (*Thread Roots* in G1's log). The worker is alive while it waits, so the slot is a root.
+4. **Mark:** the `Book` is shaded grey, then scanned (its `title` String greyed), then black.
+5. **Result:** the `Book` survives every collection for as long as the thread is alive and the slot still holds it, as case 3 of the real run showed. When the thread finishes, its frames are gone, and the next collection frees the `Book` (case 4).
+
+</TraceThisLine>
+
+<Summary>
+
+- A tracing collector finds live objects by starting at **GC roots** and following references; whatever it doesn't reach is garbage. Cycles without a path from a root are never even visited.
+- HotSpot 21's roots: **thread stacks** (frames, JNI locals), the **class loader data graph** (statics and constants of classes whose loader is reachable), and **strong OopStorages** (VM Global, Thread objects, ThreadService, JVMTI, JNI Global), plus code roots and, for partial collections, heap roots. G1 names them in `-Xlog:gc+phases=trace`.
+- A real run: locals of live (even waiting) threads and statics of reachable loaders kept their objects; a finished thread, an unreachable loader's statics and objects referenced only from garbage did not.
+- **Tri-colour marking:** white → grey → black, invariant "no black → white". Serial implements it with mark bits and an explicit stack; G1 with a bitmap; concurrent marking needs write barriers (SATB).
+- Marking cost grows with the **live** set, not with garbage (real run: ~0.7 ms for 2 million dead objects, ~14 ms for 2 million live). **Reference counting** pays on every write and can't free cycles on its own.
+
+</Summary>
+
+</Layer>

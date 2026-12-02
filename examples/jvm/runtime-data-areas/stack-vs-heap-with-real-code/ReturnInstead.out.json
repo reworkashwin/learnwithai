@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/stack-vs-heap-with-real-code/ReturnInstead.java",
+  "command": "java ReturnInstead.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:32.713Z",
+  "exitCode": 0,
+  "stdout": "412 vs 500\nUntitled\n",
+  "stderr": "",
+  "nondeterministic": false
+}

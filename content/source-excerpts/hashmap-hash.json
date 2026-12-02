@@ -1,0 +1,92 @@
+{
+  "id": "hashmap-hash",
+  "file": "java/util/HashMap.java",
+  "from": 320,
+  "to": 339,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java#L320-L339",
+  "rows": [
+    {
+      "line": 320,
+      "text": "/**"
+    },
+    {
+      "line": 321,
+      "text": " * Computes key.hashCode() and spreads (XORs) higher bits of hash"
+    },
+    {
+      "line": 322,
+      "text": " * to lower.  Because the table uses power-of-two masking, sets of"
+    },
+    {
+      "line": 323,
+      "text": " * hashes that vary only in bits above the current mask will"
+    },
+    {
+      "line": 324,
+      "text": " * always collide. (Among known examples are sets of Float keys"
+    },
+    {
+      "line": 325,
+      "text": " * holding consecutive whole numbers in small tables.)  So we"
+    },
+    {
+      "line": 326,
+      "text": " * apply a transform that spreads the impact of higher bits"
+    },
+    {
+      "line": 327,
+      "text": " * downward. There is a tradeoff between speed, utility, and"
+    },
+    {
+      "line": 328,
+      "text": " * quality of bit-spreading. Because many common sets of hashes"
+    },
+    {
+      "line": 329,
+      "text": " * are already reasonably distributed (so don't benefit from"
+    },
+    {
+      "line": 330,
+      "text": " * spreading), and because we use trees to handle large sets of"
+    },
+    {
+      "line": 331,
+      "text": " * collisions in bins, we just XOR some shifted bits in the"
+    },
+    {
+      "line": 332,
+      "text": " * cheapest possible way to reduce systematic lossage, as well as"
+    },
+    {
+      "line": 333,
+      "text": " * to incorporate impact of the highest bits that would otherwise"
+    },
+    {
+      "line": 334,
+      "text": " * never be used in index calculations because of table bounds."
+    },
+    {
+      "line": 335,
+      "text": " */"
+    },
+    {
+      "line": 336,
+      "text": "static final int hash(Object key) {"
+    },
+    {
+      "line": 337,
+      "text": "    int h;"
+    },
+    {
+      "line": 338,
+      "text": "    return (key == null) ? 0 : (h = key.hashCode()) ^ (h >>> 16);"
+    },
+    {
+      "line": 339,
+      "text": "}"
+    }
+  ]
+}

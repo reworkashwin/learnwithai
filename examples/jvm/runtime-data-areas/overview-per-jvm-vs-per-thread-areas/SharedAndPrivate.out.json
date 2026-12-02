@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/SharedAndPrivate.java",
+  "command": "javac SharedAndPrivate.java   (JDK 21.0.11)\n$ java -cp <classes> SharedAndPrivate   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:11:52.019Z",
+  "exitCode": 0,
+  "stdout": "thread-A: my local = 3\nthread-B: my local = 3\nshared heap object count = 6 (both threads added to it)\nstatic field visits = 2\n",
+  "stderr": "",
+  "nondeterministic": false
+}

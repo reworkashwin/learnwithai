@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/EmployeeSearch.java",
+  "command": "java EmployeeSearch.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:04.908Z",
+  "exitCode": 0,
+  "stdout": "Looking for ID      3: checked      3 employees -> Employee 3\nLooking for ID  5,000: checked  5,000 employees -> Employee 5000\nLooking for ID 10,000: checked 10,000 employees -> Employee 10000\nLooking for ID 12,345: checked 10,000 employees -> not found\n",
+  "stderr": "",
+  "nondeterministic": false
+}

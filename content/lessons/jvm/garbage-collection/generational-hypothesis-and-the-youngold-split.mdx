@@ -1,0 +1,673 @@
+<Layer n={1} title="Why look at the whole catalog to throw away one search result?">
+
+<Scenario title="Rahul's catalog and its million tiny leftovers">
+
+Rahul runs **Bookshelf**'s catalog service. At startup it loads every book into memory: about 2 GB of `Book` objects that stay there until the service shuts down. Then requests arrive. Each search builds a `SearchResult` for every match, a list to hold them, a few strings for snippets, and throws all of it away a few microseconds later, when the response has been written.
+
+From the previous lessons Rahul knows how the garbage collector finds garbage: start at the roots and follow every reference; whatever isn't reached is garbage (<LessonLink to="jvm/garbage-collection/gc-roots-and-reachability-analysis" />). He does the maths. If every collection had to follow references through all 2 GB of catalog just to discover that the last few megabytes of search results are dead, the collector would spend nearly all its time re-checking books that haven't changed since startup. *"Most of my heap never changes, and most of my garbage is only a few microseconds old. Surely the collector doesn't re-read the whole catalog every time?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+It doesn't. HotSpot's collectors split the heap by <strong>age</strong>. New objects go into a small area of their own, the <strong>young generation</strong>, and most collections look only there. Because almost all young objects are already dead, such a collection finds the few live ones, moves them out of the way and wipes the whole area in one go, without ever touching the 2 GB catalog, which lives in the <strong>old generation</strong>. Objects that keep surviving young collections are moved ("promoted") to the old generation. The old generation is collected rarely, and that collection is the expensive one.
+</>}>
+
+Before reading on: if you knew that almost every object dies very young, and that the few survivors tend to live a long time, how would you organize the heap so that a typical collection is cheap?
+
+</ThinkFirst>
+
+### The questions this lesson answers
+
+- What is the *generational hypothesis*, and is it a rule of Java or an observation about programs?
+- What are **eden**, the two **survivor spaces** and the **old generation**, and how does an object travel between them?
+- What is an object's **age**, where is it stored, and what decides when the object is **promoted**?
+- What is the difference between a **minor (young)** collection and a **major/full** collection, and why is one so much cheaper?
+- If a young collection doesn't look at the old generation, how does it notice an old object pointing at a young one? (The **card table**.)
+
+Everything from Layer 3 down is about **HotSpot**, the JVM in OpenJDK, version 21. The examples use the **Serial** collector (`-XX:+UseSerialGC`), because its young generation is the textbook layout: one eden and two survivor spaces in a fixed place. The default collector, **G1**, uses the same ideas on top of regions; <LessonLink to="jvm/garbage-collection/g1" /> shows how.
+
+</Layer>
+
+<Layer n={2} title="The idea: a receiving dock, two sorting tables and the long-term stacks">
+
+Start with an observation about programs rather than about Java. Count how long objects live, measured in "bytes allocated by the program since this object was created". For most programs you get the same shape: a huge spike of objects that die almost immediately (an iterator used for one loop, a `SearchResult` for one response), a long thin tail of objects that live for the rest of the run (the catalog, caches, configuration), and not much in between.
+
+That observation has a name. Oracle's HotSpot tuning guide calls it the <Term id="generational-hypothesis">weak generational hypothesis</Term>, which *"states that most objects survive for only a short period of time"* ([HotSpot GC Tuning Guide, JDK 21, ch. 3](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html)). It's called a *hypothesis* because nothing forces a program to behave this way. It's an empirical bet that HotSpot's collectors make, and they're tuned for programs where it holds.
+
+<Analogy
+  title="The Bookshelf warehouse"
+  breaks={<>Real objects don't get "stamped" by a person who looks at them: a young collection only ever touches the <em>live</em> objects, and the dead ones are reclaimed by declaring the whole area empty, without visiting them at all. Moving a crate is a byte-for-byte copy that also updates every reference to it, which no forklift does. And the long-term stacks aren't safe forever: they do get cleaned, just rarely and at much greater cost.</>}
+>
+
+Every delivery to Bookshelf's warehouse lands on the **receiving dock**. Most of it is packaging that gets thrown away within minutes. A little is real stock.
+
+- The dock fills up quickly. When it's full, a worker walks over, picks out the few crates that are still wanted, and puts them on a **sorting table**. Then the whole dock is swept clean in one go: nobody inspects each piece of packaging.
+- There are **two sorting tables**, and one is always empty. At the next sweep, the wanted crates from the dock *and* from the full table go onto the empty table, and the full one is cleared. The tables swap roles every time.
+- Each time a crate moves to a table, it gets a **stamp**. A crate with enough stamps has clearly proven it's long-term stock, so instead of the table it goes to the **long-term stacks** at the back.
+- If a sorting table is too small for all the wanted crates, the extras go straight to the long-term stacks, stamps or not.
+- The long-term stacks are cleaned only when they fill up. That means walking every aisle, which takes far longer than sweeping the dock.
+
+</Analogy>
+
+| In the warehouse | In HotSpot (Serial collector) |
+|---|---|
+| Receiving dock | <Term id="eden">Eden</Term>: where new objects are allocated |
+| The two sorting tables | The two <Term id="survivor-space">survivor spaces</Term>, "from" (holds survivors) and "to" (empty) |
+| Dock + tables | The <Term id="young-generation">young generation</Term> |
+| Long-term stacks | The <Term id="old-generation">old generation</Term> (Serial calls it "tenured") |
+| Sweeping the dock | A <Term id="minor-gc">minor (young) GC</Term> |
+| A stamp | One unit of the object's **age**, kept in its header |
+| Enough stamps | The <Term id="tenuring-threshold">tenuring threshold</Term> |
+| Moving to the back | <Term id="promotion">Promotion</Term> |
+| Walking every aisle | A <Term id="full-gc">full (major) GC</Term> |
+
+<Figure caption="Teaching model of the Serial collector's heap in HotSpot 21, with the sizes of this lesson's runs (-Xmx64m -Xmn8m: an 8 MB young generation split 8:1:1, and a 56 MB old generation). Arrows show where objects go: allocated in eden, copied to the empty survivor space at each young GC, promoted to old when old enough or when the survivor space is full.">
+
+```text
+ young generation (8 MB)                                   old generation (56 MB)
+┌───────────────────────────────┬─────────┬─────────┐    ┌───────────────────────────────┐
+│ eden  6.5 MB                  │ S0 768K │ S1 768K │    │ tenured                       │
+│ new objects land here         │ "from"  │ "to"    │    │ promoted objects              │
+│                               │survivors│ (empty) │    │                               │
+└──────────────┬────────────────┴────┬────┴────▲────┘    └───────────────▲───────────────┘
+               │  young GC: live ones│copied ──┘ age+1                    │
+               └─────────────────────┴──── old enough, or "to" full ──────┘
+```
+
+</Figure>
+
+Here is the hypothesis at work in a real run. `MostDieYoung` serves 200,000 fake search requests; each builds 20 `SearchResult`s in a list and drops them, and one request in a thousand adds a `Book` to a long-lived "bestsellers" list:
+
+<CodeExample src="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/MostDieYoung.java" output />
+
+One possible output. Read it like this:
+
+- **About 233 MB allocated**, in a heap of 64 MB. Without reclaiming memory, the program couldn't have run at all.
+- **`Copy` ran 36 times, taking 2 ms in total.** `Copy` is the name of the Serial collector's young-generation collector (it *copies* survivors). Each run swept about 6.5 MB of eden, and the 36 of them together took a couple of milliseconds: tens of microseconds each.
+- **`MarkSweepCompact` ran 0 times.** That's the old-generation (full) collector. It was never needed.
+- **The old generation holds about 1.2 MB, a survivor space 4 KB.** Of 233 MB allocated, almost nothing survived. (Part of that 1.2 MB is there before `main` even starts: on Serial, the JDK objects archived in the class data sharing archive are loaded into the old generation at startup, by `SerialHeap::allocate_loaded_archive_space`, [serialHeap.cpp, lines 119–122](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/serialHeap.cpp#L119-L122).)
+
+That's the bet paying off: the work of a young collection depends on how much *survives*, and almost nothing does.
+
+<Recap>
+
+- **Weak generational hypothesis:** most objects die young. It's an observation about typical programs, not a Java rule.
+- HotSpot's generational collectors put new objects in a small **young generation** (eden + two survivor spaces) and collect it often; long-lived objects move to the **old generation**, collected rarely.
+- In a real run, 233 MB of short-lived objects cost 36 young collections and about 2 ms, and no full collection.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, what you can set, and what you can see">
+
+As with allocation, **you write nothing**. Generations are entirely the collector's business: your code says `new`, drops references, and the JVM does the rest. What a developer can do is choose the collector, size the generations, and look at what happens. These are HotSpot 21's defaults for the flags this lesson uses, printed by the JVM itself:
+
+<CodeExample src="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/GenerationFlags.java" output />
+
+| Flag | JDK 21 default | Meaning |
+|---|---|---|
+| `NewRatio` | `2` | Old generation : young generation = 2 : 1, unless you set the young size (`-Xmn`) yourself. |
+| `SurvivorRatio` | `8` | Eden : one survivor space = 8 : 1. With `-Xmn8m` that's 6.5 MB of eden and two 768 KB survivor spaces, as in the picture. |
+| `MaxTenuringThreshold` | `15` | The most young GCs an object can survive in the survivor spaces before it's promoted. |
+| `InitialTenuringThreshold` | `7` | The threshold the **Parallel** collector starts with. Serial and G1 start at `MaxTenuringThreshold` (Layer 8 shows where). |
+| `TargetSurvivorRatio` | `50` | Aim to keep a survivor space at most 50% full after a young GC; the threshold is lowered to achieve that (Layer 5). |
+| `GCCardSizeInBytes` | `512` | The granularity of the card table (Layer 7). |
+| `AlwaysTenure` / `NeverTenure` | `false` | Extremes: promote every survivor at once, or never promote by age. |
+| `UseCountedLoopSafepoints`, `LoopStripMiningIter` | `false`, `0` (Serial) | Not about generations: they decide how quickly a thread in a long loop can be stopped for a GC (next lesson). |
+
+### Watching objects age: -Xlog:gc+age
+
+HotSpot's unified logging can print the **age table** after every young GC: how many bytes of surviving objects have each age. This fixture keeps 100 long-lived `Book`s (1,040 bytes each, with their 1,000-byte text arrays) on a shelf, sets `-XX:MaxTenuringThreshold=3`, and allocates short-lived `Book`s until five young GCs have happened. It first calls `System.gc()`, which on Serial is a full GC, so that the young generation starts empty:
+
+<CodeExample src="_fixtures/gc-generational/TenuringFixture.java" output />
+
+<ThinkFirst answer={<>
+GC(1) through GC(3) show the shelf's ~104 KB at age 1, then 2, then 3, sitting in the survivor space (<code>From: …-&gt;104K</code>). At GC(4) the shelf disappears from the age table and <code>Tenured</code> grows by about 100 KB (1267K → 1370K): with a threshold of 3, objects that have survived three young GCs are promoted at the fourth. Short-lived garbage never shows up at all, apart from the one <code>Book</code> that happened to be alive at each GC (the 1,064 bytes at age 1).
+</>}>
+
+Before reading the output: the shelf's Books survive every collection, because the `shelf` list keeps them reachable. In which young GC will they leave the survivor space for the old generation? What will the age table say just before that?
+
+</ThinkFirst>
+
+One possible output (pause times and the JVM's own few-kilobyte objects vary; the Books' ages don't). The line types:
+
+- **`Desired survivor size 393216 bytes, new threshold 3 (max threshold 3)`**: half of a 768 KB survivor space (the `TargetSurvivorRatio` of 50%), and the threshold the *next* young GC will use.
+- **`- age   2:     105776 bytes,     106840 total`**: after this GC, 105,776 bytes of survivors have age 2; the running total includes younger ages.
+- **`DefNew: 6760K(7424K)->104K(7424K) Eden: 6656K(6656K)->0K(6656K) From: 104K(768K)->104K(768K)`**: the young generation ("DefNew", Serial's young collector) before → after. Eden is always emptied; `From` is the survivor space holding survivors after the GC.
+- **`Tenured: 1267K(57344K)->1370K(57344K)`**: the old generation before → after. A jump here is a promotion.
+- **`Pause Young (Allocation Failure) 7M->1M(63M) 0.045ms`**: a young GC, caused by an allocation that didn't fit in eden, taking about 45 µs here.
+
+So the shelf's journey, in a real JVM: allocated in eden → GC(1): survivor, age 1 → GC(2): the other survivor space, age 2 → GC(3): back again, age 3 → GC(4): promoted to the old generation.
+
+<Recap>
+
+- No code changes: generations are the collector's job. Flags size them (`-Xmn`, `NewRatio`, `SurvivorRatio`) and control promotion (`MaxTenuringThreshold`, `TargetSurvivorRatio`).
+- `-Xlog:gc+age=trace` prints the age table after each young GC; `-Xlog:gc+heap` prints each space before and after.
+- With threshold 3, a real long-lived cohort aged 1 → 2 → 3 in the survivor spaces and was promoted at the 4th young GC.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: what the specification asks for, and what HotSpot builds">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+The specification requires a garbage collector and nothing more about it: *"Heap storage for objects is reclaimed by an automatic storage management system (known as a garbage collector); objects are never explicitly deallocated. The Java Virtual Machine assumes no particular type of automatic storage management system, and the storage management technique may be chosen according to the implementor's system requirements."*
+
+There are no generations, no eden, no ages and no promotion in the JVMS or the JLS. A JVM with a single, non-generational heap is perfectly legal (HotSpot's own ZGC was non-generational until JDK 21 added a generational mode).
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21), Serial collector" source={{ label: "defNewGeneration.cpp / ageTable.cpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L921-L965" }}>
+
+The Serial heap has two generation objects. **`DefNewGeneration`** is the young generation: three contiguous spaces (`eden()`, `from()`, `to()`), a copying collector, an `AgeTable` and a `_tenuring_threshold`. **`TenuredGeneration`** is the old generation: one contiguous space, collected by a mark-compact full GC. After each successful young GC the two survivor spaces **swap** (`swap_spaces()`), so "from" and "to" are roles, not fixed places.
+
+</Impl>
+</SpecVsImpl>
+
+### Where an object's age lives
+
+You met the **mark word** in <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />: the first 8 bytes of every object, holding the lock bits, the identity hash and **4 bits of GC age**. Those 4 bits are the warehouse stamps. Four bits can count from 0 to 15, which is why `MaxTenuringThreshold` defaults to 15. From [markWord.hpp, lines 104 and 131](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L104-L131) and [line 239](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L239) (actual source, trimmed):
+
+```cpp
+  static const int age_bits                       = 4;
+  // …
+  static const uint max_age                       = age_mask;
+  // …
+  markWord incr_age()      const { return age() == max_age ? markWord(_value) : set_age(age() + 1); }
+```
+
+`incr_age()` **saturates**: at 15 it stays 15. A new object starts at age 0 (the mark word JOL printed in the layout lesson ended in `age: 0`). The age goes up by one each time a young GC copies the object into a survivor space, and only then.
+
+### The age table and the threshold
+
+During a young GC, every object copied into the to-space is also added to the **age table**: an array of 16 counters, "bytes of survivors with age *n*". After the GC, HotSpot uses it to choose the threshold for the next GC: the smallest age at which the survivors, counted from age 1 upwards, would fill more than half the survivor space (`TargetSurvivorRatio`=50), capped at `MaxTenuringThreshold`. In the guide's words: *"This threshold is chosen to keep the survivors half full"* ([HotSpot GC Tuning Guide, JDK 21, ch. 4](https://docs.oracle.com/en/java/javase/21/gctuning/factors-affecting-garbage-collection-performance1.html)). So the threshold printed in the log is **dynamic**: 15 is only the upper limit.
+
+### The card table: remembering old→young references
+
+A young GC must find every live young object. Some young objects are reachable only through an **old** object: a cached `Book` in the old generation gets a new `Review` stored into a field. But the whole point of a young GC is *not* to walk the old generation. So HotSpot keeps a summary of "which parts of the old generation might point into the young generation": the <Term id="card-table">card table</Term>.
+
+- The heap is divided into **cards** of 512 bytes (`GCCardSizeInBytes`). The card table has one byte per card.
+- Whenever compiled or interpreted code stores a reference into an object's field, a few extra instructions run right after the store: the <Term id="write-barrier">write barrier</Term>. For Serial and Parallel it unconditionally marks the field's card **dirty**.
+- A young GC treats the references found in **dirty cards of the old generation** as extra roots, scans only those cards, and leaves the rest of the old generation alone.
+
+The barrier is two lines of C++. [cardTableBarrierSet.inline.hpp, lines 34–37](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/cardTableBarrierSet.inline.hpp#L34-L37) (actual source):
+
+```cpp
+inline void CardTableBarrierSet::write_ref_field_post(T* field) {
+  volatile CardValue* byte = _card_table->byte_for(field);
+  *byte = CardTable::dirty_card_val();
+}
+```
+
+`byte_for(field)` is the field's address shifted right by 9 (512 = 2⁹) and added to the table's base: one shift, one add, one byte store, on every reference store. That's the price the program pays, all the time, so that young GCs can skip the old generation. (The JIT emits the same few instructions inline; this C++ version is the runtime's.)
+
+<Recap>
+
+- The JVMS requires *a* garbage collector and leaves the technique to the implementor. Generations are HotSpot's design.
+- Serial = `DefNewGeneration` (eden + from + to, copying) + `TenuredGeneration` (mark-compact). Survivor spaces swap roles after each young GC.
+- **Age** = 4 bits in the mark word (0–15, saturating), incremented each time the object is copied into a survivor space. The **threshold** is recomputed after every young GC to keep survivors about half full.
+- The **card table** (one byte per 512-byte card) plus a **write barrier** on every reference store lets young GCs find old→young references without scanning the old generation.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: one long-lived shelf through five young GCs">
+
+Follow the `TenuringFixture` run from Layer 3, collection by collection. Everything is HotSpot 21 with `-XX:+UseSerialGC -Xmn8m -XX:MaxTenuringThreshold=3`; the function names are the real ones (Layer 8 shows the source).
+
+<Steps>
+<Step title="1. Allocation: 100 Books go into eden, then thousands of short-lived ones">
+
+**What:** after the full GC, `main` creates the `shelf` list and 100 `Book`s with their arrays (~104 KB), then loops creating `Book("Temp", …)` objects, each replacing the previous one in `sink`. All of them are bump-the-pointer allocations in eden, through the thread's TLAB (<LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" />). **Why:** eden is where *every* ordinary new object starts. **What changed:** eden fills up, 6.5 MB of it; every object in it has age 0. **Notice:** eden doesn't know which objects are long-lived. The shelf's Books and the temporary ones sit side by side.
+
+</Step>
+<Step title="2. GC(1): eden is full, the application stops, survivors are copied">
+
+**What:** an allocation doesn't fit (`Allocation Failure`), so HotSpot stops the Java threads and runs a young GC. It starts from the roots (thread stacks, static fields) and the dirty cards, and **copies** every live young object it reaches into the empty survivor space: `shelf`'s array and the 100 Books, plus the one temporary Book that `sink` points to right now. Each copy gets `incr_age()`: age 1. **Why:** copying only the live objects makes the cost proportional to what survives (~104 KB), not to eden's size; the guide puts it as *"a young generation full of dead objects is collected very quickly"* ([ch. 3](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html)). **What changed:** eden and the old from-space are declared empty in one step, and the survivor spaces swap: the one holding the Books is now "from". **Notice:** the thousands of dead Books were never visited. Their memory is reclaimed by resetting eden's `top` pointer.
+
+</Step>
+<Step title="3. After GC(1): the age table and the new threshold">
+
+**What:** the age table says 106,840 bytes at age 1. HotSpot compares it with the desired survivor size, 393,216 bytes (half of 768 KB). 106,840 isn't more than that, and nor is anything older (there's nothing older), so the threshold stays at the maximum, 3. **Why:** a survivor space that's less than half full means there's no pressure to promote early. **What changed:** `_tenuring_threshold` = 3 for the next GC. **Notice:** the log line `new threshold 3` is the threshold for the *next* collection, computed at the end of this one.
+
+</Step>
+<Step title="4. GC(2) and GC(3): the shelf moves between the survivor spaces">
+
+**What:** each young GC copies the shelf from "from" to "to" (age 1 → 2, then 2 → 3) and swaps the roles again. **Why:** age 1 and age 2 are both below the threshold 3, so `copy_to_survivor_space` keeps them young. **What changed:** the shelf's Books have now been copied three times; their mark words say age 3. `Tenured` hasn't changed: 1267K. **Notice:** copying the same 104 KB again and again isn't free. That repeated cost is exactly what promotion stops, once an object has proven it's long-lived.
+
+</Step>
+<Step title="5. GC(4): age 3 is not below the threshold, so the Books are promoted">
+
+**What:** this time `old->age() < tenuring_threshold()` is false (3 < 3), so HotSpot doesn't even try the to-space: it calls `_old_gen->promote()`, which copies the Books into the old generation. **Why:** they've survived `MaxTenuringThreshold` young GCs; HotSpot now treats them as long-lived. **What changed:** `Tenured: 1267K → 1370K`; the age table no longer contains them; `From: 104K → 1K`. Promoted objects keep their age bits, but the old generation doesn't use them. **Notice:** from now on, young GCs don't copy the shelf at all, and the shelf will be reclaimed only by a full GC, if it ever becomes garbage.
+
+</Step>
+</Steps>
+
+Now try it yourself. The simulation below models the same layout in **slots** instead of bytes (eden 32 slots, survivor spaces 4 each). Each square is an object; the small number is its age; hatched squares are garbage that hasn't been collected yet. The presets reproduce the three real runs of this lesson (the tests compare the simulation's thresholds, ages and promotions with the real logs, GC by GC), the old→young case of Layer 7 and a full GC.
+
+<Viz id="gc-generational" />
+
+Every element of the picture: **Roots** are the program's variables (the long-lived groups you named); **Eden**, **S0/S1** (labelled "from" and "to") and **Old** are the spaces, with their capacity in slots; **tenuring threshold** is the value the next young GC will use; a **red dot** marks an old object whose card is dirty. The Advanced view adds the age table, the desired survivor size, and the simulated log (counted in slots, not bytes).
+
+<WhatIf q="the long-lived cohort fills more than half of a survivor space?">
+
+The fixture `DynamicThresholdFixture` keeps 500 Books (520,000 bytes) instead, with the default `MaxTenuringThreshold` of 15:
+
+<CodeExample src="_fixtures/gc-generational/DynamicThresholdFixture.java" output />
+
+After GC(1) the age table says 524,456 bytes at age 1: more than the 393,216-byte target. Adding up the table from age 1, the target is passed **at age 1**, so the new threshold is **1**, even though the maximum is 15. At GC(2) the Books (age 1, not below 1) are promoted: `Tenured: 1267K → 1778K`. Then the survivor space is nearly empty again and the threshold goes back to 15. That is `TargetSurvivorRatio` at work: rather than let survivors fill the space, HotSpot promotes them sooner.
+
+</WhatIf>
+
+<WhatIf q="the cohort doesn't even fit in a survivor space?">
+
+`SurvivorOverflowFixture` keeps 1,500 Books (1,560,000 bytes, twice a survivor space):
+
+<CodeExample src="_fixtures/gc-generational/SurvivorOverflowFixture.java" output />
+
+At GC(1) the to-space fills up completely (`From: 0K → 767K` of 768K, and 786,136 bytes at age 1), and every Book that didn't fit is promoted **immediately**, at age 0: `Tenured: 1267K → 2031K`. This is <Term id="premature-promotion">premature promotion</Term>: objects reach the old generation not because they've proven they're long-lived, but because there was no room. The guide warns about it: *"If survivor spaces are too small, then the copying collection overflows directly into the old generation"* ([ch. 4](https://docs.oracle.com/en/java/javase/21/gctuning/factors-affecting-garbage-collection-performance1.html)). The rest follow at GC(2), because the threshold dropped to 1.
+
+</WhatIf>
+
+<Recap>
+
+- A young GC copies live young objects, never visits dead ones, empties eden and the from-space, swaps the survivor spaces, and recomputes the threshold.
+- An object is promoted when its age is **not below** the threshold (survived *threshold* young GCs), or earlier if the to-space is full (**premature promotion**).
+- The threshold drops automatically when survivors would fill more than half a survivor space. Real runs: threshold 3 → promoted at the 4th GC; 520 KB cohort → threshold 1, promoted at the 2nd; 1.5 MB cohort → overflow at the 1st.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What Java code can rely on, and what it must not assume">
+
+Nothing in this lesson is visible to Java code through the language. You can't ask an object its age, its generation, or whether it has been promoted, and correct code must never depend on those things. What the language does guarantee is about reachability: an object that's reachable is never reclaimed (<LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" />). Generations only change **when** an unreachable object's memory is reused, not **whether** a reachable one survives.
+
+**Misconception 1: "An object in the old generation will never be collected."** It will, by a full GC (or, in G1, by a mixed collection). It just won't be collected by the cheap, frequent young GCs. In the `OldGenFills` run in Layer 7, a full GC frees about two thirds of the heap, almost all of it promoted objects that died later.
+
+**Misconception 2: "Age means time."** Age counts **young GCs survived**, not seconds. An object allocated right before a GC and one allocated 50 ms earlier both get age 1 at that GC. A program that allocates faster triggers young GCs more often, so the same object "ages" faster in wall-clock terms.
+
+**Misconception 3: "Promotion means a memory leak."** Promotion is normal for anything long-lived: caches, sessions, connection pools, the catalog. A leak is objects that stay **reachable** when they're no longer needed (<LessonLink to="jvm/garbage-collection/memory-leaks-in-a-gcd-language" />). The symptom of a leak is the old generation's usage *after full GCs* rising over time, not promotion as such.
+
+**Misconception 4: "`System.gc()` runs a young GC."** In the fixtures, `System.gc()` on Serial was logged as `Pause Full (System.gc())`: a full collection of both generations. Its Javadoc promises only a *"best effort to reclaim space from all unused objects"*, and adds that *"There is no guarantee that this effort will recycle any particular number of unused objects"* ([System.gc, Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#gc())); what that means is the collector's choice. Which is why production code shouldn't call it.
+
+<Recap>
+
+- Java code can't see generations or ages, and must not depend on them. The language's promise is only "reachable objects are never reclaimed".
+- Old objects are collected too, just rarely. Age is young GCs survived, not time. Promotion isn't a leak.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="JVM and memory: minor vs full collections, and old→young references">
+
+### Minor vs major (full) collections
+
+The tuning guide defines the two kinds: when the young generation fills up, *"it causes a minor collection in which only the young generation is collected"*; when the old generation fills up, the result is *"a major collection, in which the entire heap is collected"*, and *"Major collections usually last much longer than minor collections because a significantly larger number of objects are involved"* ([ch. 3](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html)). In HotSpot's logs a major collection appears as `Pause Full`.
+
+`OldGenFills` builds the situation that leads there: a "recently viewed" cache that keeps the last 6,000 Books (about 6 MB). Each entry lives long enough to be promoted, then gets evicted, so it dies **in the old generation**, where young GCs can't reclaim it. The heap is small (24 MB, 4 MB young) to make it happen quickly:
+
+<CodeExample src="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/OldGenFills.java" output />
+
+One possible output. Read it as a cycle:
+
+- **`Pause Young … 7M->7M`, `10M->10M`, …**: the heap total barely drops at each young GC. Eden is emptied, but every cache entry alive at that moment is promoted (the cache is larger than a survivor space), so the old generation grows by about 3 MB per young GC.
+- **`22M->22M(23M) 0.006ms`**: a "young GC" that freed nothing in 6 µs. HotSpot checked whether the old generation could take the survivors in the worst case, decided it couldn't, and didn't even start (Layer 8).
+- **`Pause Full (Allocation Failure) 22M->7M(23M) 2.776ms`**: the full GC marks through the entire heap and compacts it. It frees about 15 MB of dead cache entries, and takes several times longer than a young GC.
+- Then the cycle repeats.
+
+In this toy heap the full GC takes only a few milliseconds. With a 2 GB catalog in the old generation, a full collection must mark and move gigabytes, and pauses grow accordingly. Avoiding full GCs is one of the main reasons G1 exists (<LessonLink to="jvm/garbage-collection/g1" />).
+
+### Old→young references, observed: the dead parent problem
+
+The card table has a consequence you can observe. A young GC treats every reference from a dirty card of the old generation as a root, **without checking whether the old object is itself still alive**: it never marks the old generation. So a dead old object can keep a young object alive.
+
+`Nepotism` moves a `Shelf` object to the old generation, stores a young `Book("Dune")` into it (an old→young reference: the card goes dirty), then drops every variable pointing to either of them. A second young `Book("Emma")` gets no such reference. `WeakReference`s let the program check, without keeping them alive, whether the two Books still exist (the weak reference is cleared once the collector reclaims its referent; <LessonLink to="jvm/garbage-collection/reference-types" /> covers how):
+
+<CodeExample src="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/Nepotism.java" output />
+
+<ThinkFirst answer={<>
+After the first young GC, <strong>Emma is gone and Dune is still alive</strong>, although both are unreachable. Dune's only referrer is the dead <code>Shelf</code> in the old generation, and young GCs don't decide whether old objects are dead: they use the dirty card as a root. It survives the second young GC too (it's now in a survivor space and the card stays dirty). Only the full GC, which marks the whole heap, sees that the <code>Shelf</code> is unreachable and frees both.
+</>}>
+
+`linked` (Dune) and `loner` (Emma) are both unreachable before the first young GC. Will they both be collected by it? If not, which one survives, and until when?
+
+</ThinkFirst>
+
+This is HotSpot behavior, not a Java rule, and it's harmless for correctness (an unreachable object surviving longer is always allowed). It matters for memory: a dead old object pointing into the young generation drags its young referents through survivor spaces and eventually into the old generation, where they also wait for a full GC. `NepotismEverywhere` runs the same program in three fresh JVMs, one per generational collector:
+
+<CodeExample src="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/NepotismEverywhere.java" output />
+
+Serial, Parallel and G1 give the same answers on JDK 21: none of their young collections marks the old generation.
+
+### G1 differs in layout, not in the idea
+
+The default collector, G1, is generational too, with eden, survivor and old **regions** instead of three fixed spaces (<LessonLink to="jvm/runtime-data-areas/the-heap" />), and a per-region **remembered set** fed by a more selective write barrier instead of a single card scan. Its age table and threshold rule are the same (`G1Policy::update_survivors_policy` calls the same `compute_tenuring_threshold`).
+
+<Preview to="jvm/garbage-collection/g1">
+
+How G1 sizes eden to meet a pause-time goal, what it remembers about cross-region references, and how it collects the old generation a few regions at a time ("mixed" collections) instead of in one full GC.
+
+</Preview>
+
+<Recap>
+
+- **Minor GC:** young generation only, frequent, cost ≈ survivors. **Full (major) GC:** the whole heap, rare, cost ≈ live data in the whole heap. Objects that die *old* can only be reclaimed by the latter (or by G1's mixed collections).
+- A young GC treats dirty old cards as roots without checking that the old objects are alive, so a dead old object can keep young objects alive until a full GC (measured on Serial, Parallel and G1).
+- G1 keeps the generational idea on top of regions and remembered sets.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the real source of a young GC">
+
+All source below is **actual source** from OpenJDK at tag `jdk-21.0.11-ga`, trimmed where marked.
+
+### Copy or promote: copy_to_survivor_space
+
+Every live young object found by a young GC goes through this function. [defNewGeneration.cpp, lines 921–965](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L921-L965), trimmed:
+
+```cpp
+oop DefNewGeneration::copy_to_survivor_space(oop old) {
+  // …
+  size_t s = old->size();
+  oop obj = nullptr;
+
+  // Try allocating obj in to-space (unless too old)
+  if (old->age() < tenuring_threshold()) {
+    obj = cast_to_oop(to()->allocate(s));
+  }
+
+  bool new_obj_is_tenured = false;
+  // Otherwise try allocating obj tenured
+  if (obj == nullptr) {
+    obj = _old_gen->promote(old, s);
+    if (obj == nullptr) {
+      handle_promotion_failure(old);
+      return old;
+    }
+    new_obj_is_tenured = true;
+  } else {
+    // …
+    // Copy obj
+    Copy::aligned_disjoint_words(cast_from_oop<HeapWord*>(old), cast_from_oop<HeapWord*>(obj), s);
+    // …
+    // Increment age if obj still in new generation
+    obj->incr_age();
+    age_table()->add(obj, s);
+  }
+
+  // Done, insert forward pointer to obj in this header
+  old->forward_to(obj);
+  // …
+  return obj;
+}
+```
+
+Every rule from Layer 5 is in these lines:
+
+- **`age() < tenuring_threshold()`**: strictly less. An object of age 3 with threshold 3 is promoted, which is why the shelf left at the 4th GC.
+- **`to()->allocate(s)` returns `nullptr` when the to-space is full**, and the code falls through to `promote()`: that's premature promotion, with no special case at all.
+- **Only objects that stay young are aged and counted** in the age table. Promoted objects aren't.
+- **`forward_to(obj)`** overwrites the old copy's mark word with the new address, so any other reference to the same object, found later in the GC, is redirected to the copy instead of copying it twice. (<LessonLink to="jvm/garbage-collection/core-algorithms" /> explains forwarding pointers in copying collectors.)
+- **`handle_promotion_failure`**: if even the old generation is full, the object stays where it is and the young GC is marked as failed; a full GC follows.
+
+### Choosing the next threshold
+
+After the copying, `adjust_desired_tenuring_threshold` computes half the survivor space ([defNewGeneration.cpp, lines 711–725](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L711-L725), trimmed):
+
+```cpp
+void DefNewGeneration::adjust_desired_tenuring_threshold() {
+  // Set the desired survivor size to half the real survivor space
+  size_t const survivor_capacity = to()->capacity() / HeapWordSize;
+  size_t const desired_survivor_size = (size_t)((((double)survivor_capacity) * TargetSurvivorRatio) / 100);
+
+  _tenuring_threshold = age_table()->compute_tenuring_threshold(desired_survivor_size);
+  // …
+  age_table()->print_age_table(_tenuring_threshold);
+}
+```
+
+and the age table does the rest ([ageTable.cpp, lines 80–106](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/ageTable.cpp#L80-L106), trimmed):
+
+```cpp
+uint AgeTable::compute_tenuring_threshold(size_t desired_survivor_size) {
+  uint result;
+
+  if (AlwaysTenure || NeverTenure) {
+    // …
+    result = MaxTenuringThreshold;
+  } else {
+    size_t total = 0;
+    uint age = 1;
+    assert(sizes[0] == 0, "no objects with age zero should be recorded");
+    while (age < table_size) {
+      total += sizes[age];
+      // check if including objects of age 'age' made us pass the desired
+      // size, if so 'age' is the new threshold
+      if (total > desired_survivor_size) break;
+      age++;
+    }
+    result = age < MaxTenuringThreshold ? age : MaxTenuringThreshold;
+  }
+
+  log_debug(gc, age)("Desired survivor size " SIZE_FORMAT " bytes, new threshold " UINTX_FORMAT " (max threshold " UINTX_FORMAT ")",
+                     desired_survivor_size * oopSize, (uintx) result, MaxTenuringThreshold);
+
+  return result;
+}
+```
+
+The `log_debug` line is the `Desired survivor size … new threshold …` line in every fixture. Check it against the `DynamicThresholdFixture` run: `sizes[1]` = 524,456 bytes > 393,216, so the loop stops at age 1 and the result is 1. With 100 Books, `total` never exceeds the target, the loop runs to `table_size` (16), and the result is capped at `MaxTenuringThreshold`. Note `total > desired`, strictly: survivors that fill *exactly* half don't lower the threshold.
+
+Where does the threshold start? Serial sets `_tenuring_threshold = MaxTenuringThreshold` in its constructor ([defNewGeneration.cpp, line 372](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L372)); G1 does the same ([g1Policy.cpp, line 82](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Policy.cpp#L82)). Parallel starts from `InitialTenuringThreshold` (7) when its adaptive size policy is on, as it is by default ([psScavenge.cpp, lines 748–749](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psScavenge.cpp#L748-L749)). And `MaxTenuringThreshold` accepts 0 to 16 (`range(0, markWord::max_age + 1)` in [gc_globals.hpp, lines 649–652](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L649-L652)): 16 is larger than any age a 4-bit field can hold, so it means "never promote by age".
+
+### The roots of a young GC, and the "is it safe?" check
+
+The roots are the usual ones plus the old generation's dirty cards ([serialHeap.cpp, lines 96–105](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/serialHeap.cpp#L96-L105)):
+
+```cpp
+void SerialHeap::young_process_roots(OopClosure* root_closure,
+                                     OopIterateClosure* old_gen_closure,
+                                     CLDClosure* cld_closure) {
+  MarkingCodeBlobClosure mark_code_closure(root_closure, CodeBlobToOopClosure::FixRelocations, false /* keepalive nmethods */);
+
+  process_roots(SO_ScavengeCodeCache, root_closure,
+                cld_closure, cld_closure, &mark_code_closure);
+
+  old_gen()->younger_refs_iterate(old_gen_closure);
+}
+```
+
+`younger_refs_iterate` walks the old generation's dirty cards; nothing here asks whether the old objects on them are alive, which is the `Nepotism` result. And before a young GC starts, `DefNewGeneration::collect` checks `collection_attempt_is_safe()` and returns at once if it isn't ([defNewGeneration.cpp, lines 735–742](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L735-L742)). The old generation's side of that check ([tenuredGeneration.cpp, lines 423–426](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/tenuredGeneration.cpp#L423-L426)):
+
+```cpp
+bool TenuredGeneration::promotion_attempt_is_safe(size_t max_promotion_in_bytes) const {
+  size_t available = max_contiguous_available();
+  size_t av_promo  = (size_t)gc_stats()->avg_promoted()->padded_average();
+  bool   res = (available >= av_promo) || (available >= max_promotion_in_bytes);
+```
+
+"Safe" means the old generation has room for the (padded) average amount promoted so far, or for everything in the young generation. In `OldGenFills`, neither held at `GC(6)`, so the young collection returned after 6 µs and `GenCollectedHeap::do_collection` went on to the full collection: the `Pause Young … 0.006ms` line followed by `Pause Full`.
+
+<Recap>
+
+- `copy_to_survivor_space`: to-space if `age < threshold` and it fits; otherwise promote; promotion failure → full GC. Only objects that stay young age, and only they fill the age table.
+- `compute_tenuring_threshold`: the first age whose running total **exceeds** half the survivor space, capped at `MaxTenuringThreshold` (0–16; 16 = never by age). Serial and G1 start at the max, Parallel at 7.
+- Young GC roots = normal roots + dirty old cards, unchecked. A young GC is skipped in favor of a full GC when the old generation might not hold the survivors.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, trade-offs and common mistakes">
+
+**What generational collection buys.** Young GC cost depends on what survives, not on eden's size or on the old generation's size. In `MostDieYoung`, 233 MB of allocation cost 36 young GCs and about 2 ms in total. That's why allocation-heavy Java code is fine as long as the objects die young.
+
+**What it costs.**
+
+- **A write barrier on every reference store**, all the time, even when no GC is running: a shift, an add and a byte store for Serial and Parallel (G1's is longer, see its lesson).
+- **Copying survivors repeatedly.** A medium-lived object (a session that lasts a few seconds) may be copied up to 15 times before promotion. Each copy costs time proportional to its size.
+- **Floating garbage in the old generation.** Objects that die after promotion stay until a full GC (or G1 mixed collection), and so does anything they point to (`Nepotism`).
+- **Full GCs are expensive** because they work on the whole heap.
+
+**The sizing trade-off.** The guide says it directly: *"a very large young generation may maximize throughput, but does so at the expense of footprint, promptness, and pause times. Young generation pauses can be minimized by using a small young generation at the expense of throughput"* ([ch. 3](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html)). A bigger eden means fewer young GCs, so more objects have time to die before the next one. Too-small survivor spaces cause premature promotion (the overflow fixture), which fills the old generation with objects that die soon after, which brings full GCs sooner.
+
+**Common mistakes.**
+
+- **Setting `-XX:MaxTenuringThreshold=0` "to avoid copying".** Every survivor is then promoted at its first GC, including objects that would have died a millisecond later. They become old garbage.
+- **Fixing the young generation size with `-Xmn` on G1.** For Serial and Parallel, `-Xmn` is an ordinary knob. For G1 it disables pause-time control (the G1 lesson explains why).
+- **Reading "the old generation is growing" as a leak.** Look at old-generation usage **after full GCs** over time; growth between them is normal promotion.
+- **Calling `System.gc()` to "help".** On Serial, Parallel and G1 it runs a full GC by default.
+
+<Recap>
+
+- Benefits: young GC cost ≈ survivors, so short-lived allocation is cheap.
+- Costs: a write barrier on every reference store, repeated copying of medium-lived objects, old garbage that waits for full GCs, and expensive full GCs.
+- Tuning is a trade-off between young-generation size, survivor size, promotion and full-GC frequency, and measuring beats guessing.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Rahul's promotion storm">
+
+After a release, Rahul's catalog service starts doing a full GC every few minutes instead of a few times a day. Request code hasn't changed much, but a new "recommendations" feature keeps each user's last 200 viewed books for about 30 seconds. He turns on `-Xlog:gc+age=trace` in staging and sees the threshold printed as `new threshold 1 (max threshold 15)` at almost every young GC, with the age-1 row far above the desired survivor size. The recommendation lists are medium-lived: they survive one young GC, overflow the survivor spaces, get promoted prematurely, and die in the old generation a few seconds later. That's old garbage only a full GC can reclaim. Making the recommendation lists smaller (book ids instead of whole `Book` copies) brings the survivors under half a survivor space; the threshold climbs back towards 15, the lists die young, and full GCs become rare again.
+
+</Scenario>
+
+- **Diagnosing:** `-Xlog:gc+age=trace` (threshold and age table), `-Xlog:gc+heap` (each space before and after), `-Xlog:gc` (pause types). A threshold that keeps dropping to 1 or 2 signals survivor pressure; frequent `Pause Full (Allocation Failure)` signals old-generation pressure. <LessonLink to="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector" /> covers reading these logs in depth.
+- **Designing:** prefer objects that die young (per-request data) or live forever (caches sized up front); medium lifetimes are the expensive case.
+- **Connections:** this builds on <LessonLink to="jvm/garbage-collection/core-algorithms" /> (a young GC is a copying collector; a full GC is mark-compact), <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" /> (the age bits) and <LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" /> (eden is empty after every young GC, so bump-the-pointer works). Next, <LessonLink to="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency" /> explains what "the application stops" really involves, and <LessonLink to="jvm/garbage-collection/g1" /> how the default collector applies all this to regions.
+
+### Check your understanding
+
+<Quiz
+  id="gen-when-promoted"
+  options={[
+    { text: "At the 3rd young GC", why: "At the 3rd GC the objects have age 2 when they're examined, and 2 < 3, so they're copied once more and reach age 3." },
+    { text: "At the 4th young GC", correct: true, why: "They reach age 3 at the 3rd GC. At the 4th, age() < tenuring_threshold() is 3 < 3, false, so they're promoted. That's TenuringFixture's GC(4), where Tenured grew by ~100 KB." },
+    { text: "At the 15th young GC, because the age field holds up to 15", why: "15 is the default maximum; here MaxTenuringThreshold=3 and the survivors stay well under half full, so the threshold is 3." },
+    { text: "Never: they're still reachable", why: "Promotion isn't collection. Reachable objects are kept; promotion only moves them to the old generation." }
+  ]}
+>
+
+With `-XX:MaxTenuringThreshold=3`, a cohort of reachable objects is far smaller than half a survivor space. At which young GC (counting from the first one after they were allocated) are they promoted?
+
+</Quiz>
+
+<Quiz
+  id="gen-threshold-drop"
+  options={[
+    { text: "The Books are promoted at once, during GC(1)", why: "At GC(1) the Books fit in the 768 KB survivor space (they're 520 KB), so they're copied, not promoted." },
+    { text: "Threshold 1: after GC(1) the age-1 survivors exceed half the survivor space, so they're promoted at GC(2)", correct: true, why: "524,456 > 393,216, so compute_tenuring_threshold stops at age 1. Real log: new threshold 1, then Tenured 1267K → 1778K at GC(2)." },
+    { text: "Threshold 15: the maximum always applies", why: "15 is only the cap. The threshold is recomputed after every young GC from the age table." },
+    { text: "Threshold 0: nothing may stay young", why: "compute_tenuring_threshold starts at age 1 and returns at least 1 unless MaxTenuringThreshold is 0." }
+  ]}
+>
+
+Serial GC, 768 KB survivor spaces, default flags. A young GC leaves 520 KB of long-lived Books at age 1 in the survivor space. What threshold does HotSpot print, and what happens next?
+
+</Quiz>
+
+<Quiz
+  id="gen-spot-the-bug"
+  options={[
+    { text: "Nothing: setting the threshold to 0 means fewer copies, so pauses get shorter and nothing else changes", why: "That's the reasoning behind the bug. With threshold 0 every survivor is promoted at its first young GC, including the many objects that would have died a few milliseconds later." },
+    { text: "Medium-lived objects are promoted at their first young GC and die in the old generation, so the old generation fills with garbage and full GCs become frequent", correct: true, why: "Young GCs get a little cheaper, but old garbage accumulates that only a full GC can reclaim, and full GCs are far more expensive." },
+    { text: "The JVM refuses to start: 0 is outside the allowed range", why: "MaxTenuringThreshold accepts 0 to 16 (gc_globals.hpp). 0 is allowed; it means \"promote every survivor\"." },
+    { text: "The 4-bit age field overflows", why: "With threshold 0 nothing is ever aged in a survivor space; the age bits don't matter." }
+  ]}
+>
+
+Spot the bug. A team adds this to a service whose requests keep session data for 2–3 seconds:
+
+```text
+java -XX:+UseSerialGC -XX:MaxTenuringThreshold=0 -jar bookshelf.jar
+# "copying survivors back and forth is wasted work; promote them immediately"
+```
+
+What goes wrong?
+
+</Quiz>
+
+<Quiz
+  id="gen-nepotism-scenario"
+  options={[
+    { text: "A young GC treats dirty old cards as roots without checking whether the old object is alive", correct: true, why: "That's what Nepotism measured: Dune, referenced only by a dead old Shelf, survived two young GCs and was freed only by the full GC." },
+    { text: "The WeakReference keeps the object alive", why: "Weak references don't keep their referent alive; Emma, watched the same way, was collected at the first young GC." },
+    { text: "Young GCs never collect objects that are in a survivor space", why: "They do: anything unreachable from the roots and dirty cards is left behind in from-space and reclaimed." },
+    { text: "Dune was promoted, so it's safe until the JVM exits", why: "It was freed by the full GC. Old objects are collected, just not by young GCs." }
+  ]}
+>
+
+In a test, a young object referenced only by an old object that is itself unreachable survives several young GCs and disappears only after a full GC. Which mechanism explains it?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is the generational hypothesis, and how does HotSpot exploit it?" level="Mid" followUp="When does an object get promoted to the old generation?">
+
+The weak generational hypothesis is the empirical observation that most objects die young: in typical programs, the vast majority of objects become unreachable shortly after allocation, and the survivors tend to live long. It's not a language rule; it's a bet HotSpot's collectors make. They split the heap into a young generation (eden plus two survivor spaces in Serial and Parallel; eden and survivor regions in G1) and an old generation. New objects are allocated in eden. When eden fills, a young (minor) GC copies only the live young objects into the empty survivor space (or to old) and reclaims eden and the other survivor space wholesale, so its cost is proportional to the survivors, not to eden's size, and it doesn't touch the old generation at all. Old→young references are found through the card table, maintained by a write barrier on reference stores. For the follow-up: each copy into a survivor space increments the object's age, 4 bits in the mark word. It's promoted when its age is not below the tenuring threshold, at most MaxTenuringThreshold (default 15) but recomputed after every young GC so that survivors fill at most about half a survivor space (TargetSurvivorRatio 50); or earlier, if the to-space is full (premature promotion).
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why is a full GC so much more expensive than a young GC, and what causes them?" level="Senior" followUp="How can an unreachable young object survive a young GC?">
+
+A young GC works only on the young generation and only on what's live there: it follows references from the roots and from dirty old cards, copies the survivors, and resets eden. A full GC (in Serial a mark-compact of the whole heap) must mark every live object in both generations and move them, so its cost grows with the total live data, which in a server is mostly old: caches, catalogs, sessions. Full GCs happen when the old generation can't take more promotions: objects that die after being promoted accumulate as old garbage, often because of premature promotion (survivor spaces too small, medium-lived objects), or because the live set itself grows. Explicit System.gc() also triggers one. In Serial you can even see HotSpot give up on a young GC before starting it, when promotion_attempt_is_safe says the old generation might not hold the survivors, and go straight to a full GC. For the follow-up: a young GC uses references from dirty cards in the old generation as roots without checking whether the old object is alive, because it never marks the old generation. So a dead old object that points to a young one keeps it alive (and may get it promoted) until a full GC, or a G1 marking cycle, discovers the old object is garbage.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Over or under half full?">
+
+Serial GC, `-Xmx64m -Xmn8m` (768 KB survivor spaces, so the desired survivor size is 393,216 bytes), default `MaxTenuringThreshold`. A program keeps a cohort of long-lived `Book`s of 1,040 bytes each and lets one young GC happen. Predict the threshold HotSpot prints after that GC for a cohort of **370** Books and for one of **390** Books, and say when each cohort will be promoted.
+
+<Hint n={1}>Multiply: what's 370 × 1,040 and 390 × 1,040? Then add a little: the `ArrayList`'s backing array and a temporary `Book` are alive too, a few KB.</Hint>
+
+<Hint n={2}>`compute_tenuring_threshold` adds up the age table from age 1 and stops at the first age where the total is **greater than** 393,216 bytes. If it never gets there, the result is `MaxTenuringThreshold`.</Hint>
+
+<Solution>
+
+370 Books = 384,800 bytes, plus a few KB of other survivors: about 388 KB, still **under** 393,216. The total never exceeds the target, so the threshold stays at **15**: the cohort will keep moving between the survivor spaces and be promoted at the 16th young GC. 390 Books = 405,600 bytes: **over** the target at age 1, so the threshold drops to **1** and the cohort is promoted at the next young GC. The real run confirms both (the log lines are the JVM's own):
+
+<CodeExample src="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/ThresholdBoundary.java" output />
+
+For 370 Books, 388,160 bytes at age 1 → `new threshold 15`, and at GC(2) the cohort is at age 2, still young. For 390 Books, 409,040 bytes → `new threshold 1`, and at GC(2) the age-1 row is only the JVM's own 1,064 bytes: the Books have been promoted. A 5% difference in the size of a long-lived cohort decides whether it stays young for 15 GCs or leaves after one.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`shelf.add(new Book("Keeper", new byte[1000]));   // shelf is a long-lived list; then the program keeps allocating`}>
+
+1. **Allocation:** `new byte[1000]` and `new Book(…)` are bump-the-pointer allocations in the thread's TLAB, inside **eden**; both have age 0 in their mark words. `shelf.add` stores a reference into the list's array (a write barrier marks that card; the array is young, so a young GC doesn't need the card).
+2. **Eden fills:** an allocation fails, the Java threads are stopped, and a **young GC** starts from the roots (the local variable `shelf`) and the old generation's dirty cards.
+3. **Copy:** the list, its array, the `Book` and its `byte[]` are live; `copy_to_survivor_space` copies each into the to-space (age 0 < threshold), increments its age to 1, records it in the age table and leaves a forwarding pointer behind. Dead objects in eden are never visited.
+4. **Swap and threshold:** eden and the from-space are emptied; the survivor spaces swap roles; `compute_tenuring_threshold` picks the next threshold so survivors stay under half full.
+5. **Later young GCs** copy the Book back and forth, age 2, 3, … until its age is not below the threshold (or the to-space is full): then `_old_gen->promote()` copies it into the **old generation**.
+6. **From then on** young GCs ignore it. If `shelf` drops it, its memory is reclaimed only by a **full GC** (or, in G1, by a mixed collection). All of this is HotSpot 21 behavior; the JVMS requires only that a garbage collector exists.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Weak generational hypothesis:** most objects die young. HotSpot's generational collectors bet on it: new objects go into **eden**; a **young (minor) GC** copies only the survivors into a **survivor space** and reclaims the rest wholesale, so its cost is about what survives.
+- An object's **age** (4 bits in the mark word, 0–15) counts young GCs survived in a survivor space. It's **promoted** to the **old generation** when its age is not below the **tenuring threshold**, which HotSpot recomputes after every young GC to keep survivors at most about half a survivor space (`TargetSurvivorRatio`=50, max `MaxTenuringThreshold`=15), or earlier when the to-space overflows (**premature promotion**). Real Serial runs showed all three cases.
+- The old generation is collected by a **full (major) GC**: the whole heap, much more expensive. Objects that die old wait for it.
+- Young GCs find old→young references through the **card table** (512-byte cards, a **write barrier** on every reference store). Dirty cards are used as roots unchecked, so a dead old object can keep young objects alive until a full GC.
+- All of this is HotSpot design (JDK 21), not the JVM specification. G1 applies it to regions with remembered sets.
+
+</Summary>
+
+</Layer>

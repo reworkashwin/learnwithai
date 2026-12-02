@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/CategoryTree.java",
+  "command": "javac CategoryTree.java   (JDK 21.0.11)\n$ java -cp <classes> CategoryTree   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:54.875Z",
+  "exitCode": 0,
+  "stdout": "enter Books   (frames on the stack: 2)\n  enter Fiction   (frames on the stack: 3)\n    enter Sci-Fi   (frames on the stack: 4)\n    leave Sci-Fi -> returns 1\n  leave Fiction -> returns 2\n  enter History   (frames on the stack: 3)\n  leave History -> returns 1\nleave Books -> returns 4\ntotal shelves: 4\n",
+  "stderr": "",
+  "nondeterministic": false
+}

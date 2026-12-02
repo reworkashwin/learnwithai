@@ -1,0 +1,64 @@
+{
+  "id": "outofmemoryerror-class",
+  "file": "java/lang/OutOfMemoryError.java",
+  "from": 28,
+  "to": 40,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/OutOfMemoryError.java#L28-L40",
+  "rows": [
+    {
+      "line": 28,
+      "text": "/**"
+    },
+    {
+      "line": 29,
+      "text": " * Thrown when the Java Virtual Machine cannot allocate an object"
+    },
+    {
+      "line": 30,
+      "text": " * because it is out of memory, and no more memory could be made"
+    },
+    {
+      "line": 31,
+      "text": " * available by the garbage collector."
+    },
+    {
+      "line": 32,
+      "text": " *"
+    },
+    {
+      "line": 33,
+      "text": " * {@code OutOfMemoryError} objects may be constructed by the virtual"
+    },
+    {
+      "line": 34,
+      "text": " * machine as if {@linkplain Throwable#Throwable(String, Throwable,"
+    },
+    {
+      "line": 35,
+      "text": " * boolean, boolean) suppression were disabled and/or the stack trace was not"
+    },
+    {
+      "line": 36,
+      "text": " * writable}."
+    },
+    {
+      "line": 37,
+      "text": " *"
+    },
+    {
+      "line": 38,
+      "text": " * @since   1.0"
+    },
+    {
+      "line": 39,
+      "text": " */"
+    },
+    {
+      "line": 40,
+      "text": "public class OutOfMemoryError extends VirtualMachineError {"
+    }
+  ]
+}

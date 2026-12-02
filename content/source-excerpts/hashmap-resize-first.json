@@ -1,0 +1,128 @@
+{
+  "id": "hashmap-resize-first",
+  "file": "java/util/HashMap.java",
+  "from": 683,
+  "to": 711,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java#L683-L711",
+  "rows": [
+    {
+      "line": 683,
+      "text": "final Node<K,V>[] resize() {"
+    },
+    {
+      "line": 684,
+      "text": "    Node<K,V>[] oldTab = table;"
+    },
+    {
+      "line": 685,
+      "text": "    int oldCap = (oldTab == null) ? 0 : oldTab.length;"
+    },
+    {
+      "line": 686,
+      "text": "    int oldThr = threshold;"
+    },
+    {
+      "line": 687,
+      "text": "    int newCap, newThr = 0;"
+    },
+    {
+      "line": 688,
+      "text": "    if (oldCap > 0) {"
+    },
+    {
+      "line": 689,
+      "text": "        if (oldCap >= MAXIMUM_CAPACITY) {"
+    },
+    {
+      "line": 690,
+      "text": "            threshold = Integer.MAX_VALUE;"
+    },
+    {
+      "line": 691,
+      "text": "            return oldTab;"
+    },
+    {
+      "line": 692,
+      "text": "        }"
+    },
+    {
+      "line": 693,
+      "text": "        else if ((newCap = oldCap << 1) < MAXIMUM_CAPACITY &&"
+    },
+    {
+      "line": 694,
+      "text": "                 oldCap >= DEFAULT_INITIAL_CAPACITY)"
+    },
+    {
+      "line": 695,
+      "text": "            newThr = oldThr << 1; // double threshold"
+    },
+    {
+      "line": 696,
+      "text": "    }"
+    },
+    {
+      "line": 697,
+      "text": "    else if (oldThr > 0) // initial capacity was placed in threshold"
+    },
+    {
+      "line": 698,
+      "text": "        newCap = oldThr;"
+    },
+    {
+      "line": 699,
+      "text": "    else {               // zero initial threshold signifies using defaults"
+    },
+    {
+      "line": 700,
+      "text": "        newCap = DEFAULT_INITIAL_CAPACITY;"
+    },
+    {
+      "line": 701,
+      "text": "        newThr = (int)(DEFAULT_LOAD_FACTOR * DEFAULT_INITIAL_CAPACITY);"
+    },
+    {
+      "line": 702,
+      "text": "    }"
+    },
+    {
+      "line": 703,
+      "text": "    if (newThr == 0) {"
+    },
+    {
+      "line": 704,
+      "text": "        float ft = (float)newCap * loadFactor;"
+    },
+    {
+      "line": 705,
+      "text": "        newThr = (newCap < MAXIMUM_CAPACITY && ft < (float)MAXIMUM_CAPACITY ?"
+    },
+    {
+      "line": 706,
+      "text": "                  (int)ft : Integer.MAX_VALUE);"
+    },
+    {
+      "line": 707,
+      "text": "    }"
+    },
+    {
+      "line": 708,
+      "text": "    threshold = newThr;"
+    },
+    {
+      "line": 709,
+      "text": "    @SuppressWarnings({\"rawtypes\",\"unchecked\"})"
+    },
+    {
+      "line": 710,
+      "text": "    Node<K,V>[] newTab = (Node<K,V>[])new Node[newCap];"
+    },
+    {
+      "line": 711,
+      "text": "    table = newTab;"
+    }
+  ]
+}

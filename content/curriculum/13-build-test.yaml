@@ -1,0 +1,143 @@
+code: M13
+slug: build-test
+order: 13
+title: Build, Test & Code-Level Production Practices
+shortTitle: Build, Test & Diagnostics
+evolutionStage: 5
+why: Professional code must be built reproducibly, tested automatically and diagnosable in production.
+requires: M10, M11. (Light testing is introduced from M02 onward through exercises. This module provides the depth.)
+chapters:
+  - code: C1
+    slug: maven-in-depth
+    title: Maven in depth
+    lessons:
+      - code: L1
+        slug: build-lifecycle-and-phases
+        title: Build lifecycle and phases
+        status: planned
+      - code: L2
+        slug: dependency-management
+        title: Dependency management
+        status: planned
+        outline:
+          - scopes, transitive dependencies, conflict resolution ("nearest wins"), BOMs, mvn dependency:tree
+        visualizations:
+          - dependency-resolution-tree
+      - code: L3
+        slug: plugins-and-goals
+        title: Plugins and goals
+        status: planned
+      - code: L4
+        slug: multi-module-projects
+        title: Multi-module projects
+        status: planned
+      - code: L5
+        slug: packaging-jar-fat-jar-war
+        title: "Packaging: JAR, fat JAR, WAR"
+        status: planned
+  - code: C2
+    slug: gradle
+    title: Gradle
+    lessons:
+      - code: L1
+        slug: gradle-concepts
+        title: Gradle concepts
+        status: planned
+        outline:
+          - tasks, build scripts (Kotlin DSL), dependency configurations
+      - code: L2
+        slug: maven-vs-gradle
+        title: Maven vs Gradle
+        status: planned
+        outline:
+          - Honest comparison
+  - code: C3
+    slug: testing
+    title: Testing
+    lessons:
+      - code: L1
+        slug: why-tests-and-the-test-pyramid
+        title: Why tests and the test pyramid
+        status: planned
+      - code: L2
+        slug: junit-5
+        title: JUnit 5 (Jupiter)
+        status: planned
+        outline:
+          - lifecycle, assertions, parameterized tests
+          - How the platform discovers tests
+      - code: L3
+        slug: mockito
+        title: Mockito
+        status: planned
+        outline:
+          - mocks, stubs, verification
+          - How mocks are created
+        prerequisites:
+          - language/annotations-reflection-and-dynamic-proxies/bytecode-generation-libraries
+      - code: L4
+        slug: testing-spring-components
+        title: Testing Spring components
+        status: planned
+        outline:
+          - Slices (@WebMvcTest, @DataJpaTest), @SpringBootTest
+          - Context caching
+      - code: L5
+        slug: mockmvc
+        title: MockMvc
+        status: planned
+        outline:
+          - And testing REST controllers
+      - code: L6
+        slug: integration-tests-with-testcontainers
+        title: Integration tests with Testcontainers
+        status: planned
+        outline:
+          - Real PostgreSQL/Kafka in Docker
+      - code: L7
+        slug: code-coverage
+        title: Code coverage
+        status: planned
+        outline:
+          - JaCoCo
+          - What coverage does and doesn't mean
+  - code: C4
+    slug: logging-and-diagnostics-in-code
+    title: Logging and diagnostics in code
+    lessons:
+      - code: L1
+        slug: logging-architecture
+        title: Logging architecture
+        status: planned
+        outline:
+          - SLF4J facade, Logback/Log4j2 backends
+          - Levels
+          - Appenders
+      - code: L2
+        slug: structured-logging-and-mdc
+        title: Structured logging and MDC
+        status: planned
+        outline:
+          - Correlation IDs
+        related:
+          - distributed
+      - code: L3
+        slug: debugging-techniques
+        title: Debugging techniques
+        status: planned
+        outline:
+          - Remote debugging a JVM
+          - Conditional breakpoints
+      - code: L4
+        slug: profiling
+        title: Profiling
+        status: planned
+        outline:
+          - JFR + JMC, async-profiler
+          - CPU vs allocation profiling
+      - code: L5
+        slug: code-quality-tooling
+        title: Code quality tooling
+        status: planned
+        outline:
+          - Static analysis, formatting, null-safety annotations (JSpecify, used by Spring 7)

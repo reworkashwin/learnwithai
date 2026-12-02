@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/RawHttpExchange.java",
+  "command": "java RawHttpExchange.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:17.385Z",
+  "exitCode": 0,
+  "stdout": "----- SERVER RECEIVED (88 bytes) -----\nGET /books/42 HTTP/1.1\\r\\n\nHost: bookshelf.local\\r\\n\nAccept: text/plain\\r\\n\nConnection: close\\r\\n\n\\r\\n\n----- CLIENT RECEIVED (131 bytes) -----\nHTTP/1.1 200 OK\\r\\n\nContent-Type: text/plain; charset=UTF-8\\r\\n\nContent-Length: 32\\r\\n\nConnection: close\\r\\n\n\\r\\n\nDune by Frank Herbert, 412 pages\n",
+  "stderr": "",
+  "nondeterministic": false
+}

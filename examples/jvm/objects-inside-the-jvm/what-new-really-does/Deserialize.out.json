@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/Deserialize.java",
+  "command": "java Deserialize.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T08:00:15.575Z",
+  "exitCode": 0,
+  "stdout": "new Book(\"Dune\"):\n  Item() runs\n  Book(String) runs\n  original: sku=SKU-42 title=Dune pages=412 views=7\nreadObject():\n  Item() runs\n  copy:     sku=SKU-unset title=Dune pages=412 views=0\n",
+  "stderr": "",
+  "nondeterministic": false
+}

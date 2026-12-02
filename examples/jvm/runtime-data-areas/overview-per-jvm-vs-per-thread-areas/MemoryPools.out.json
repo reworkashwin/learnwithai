@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/MemoryPools.java",
+  "command": "javac MemoryPools.java   (JDK 21.0.11)\n$ java -cp <classes> MemoryPools   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:47.790Z",
+  "exitCode": 0,
+  "stdout": "Non-heap memory  CodeHeap 'non-nmethods'\nNon-heap memory  Metaspace\nNon-heap memory  CodeHeap 'profiled nmethods'\nNon-heap memory  Compressed Class Space\nHeap memory      G1 Eden Space\nHeap memory      G1 Old Gen\nHeap memory      G1 Survivor Space\nNon-heap memory  CodeHeap 'non-profiled nmethods'\n",
+  "stderr": "",
+  "nondeterministic": false
+}

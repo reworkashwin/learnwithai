@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/NoHashCode.java",
+  "command": "java NoHashCode.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:06.088Z",
+  "exitCode": 0,
+  "stdout": "size = 2\nlookup = null\n",
+  "stderr": "",
+  "nondeterministic": false
+}

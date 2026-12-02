@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/OneCodeHeap.java",
+  "command": "javac OneCodeHeap.java   (JDK 21.0.11)\n$ java -XX:ReservedCodeCacheSize=200m -cp <classes> OneCodeHeap   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:47.585Z",
+  "exitCode": 0,
+  "stdout": "CodeCache: max 204800 KB\n",
+  "stderr": "",
+  "nondeterministic": false
+}

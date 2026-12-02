@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/ExerciseOrder.java",
+  "command": "java ExerciseOrder.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T08:07:15.793Z",
+  "exitCode": 0,
+  "stdout": "Shelf(): null shelf of 10\nSciFiShelf(int): sci-fi shelf of 10\nSciFiShelf(): sci-fi shelf of 25\n",
+  "stderr": "",
+  "nondeterministic": false
+}

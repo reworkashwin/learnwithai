@@ -1,0 +1,829 @@
+<Layer n={1} title="The method finished. Why is its object still here?">
+
+<Scenario title="Gowtham's cover cache">
+
+Gowtham speeds up **Bookshelf**'s book pages with a small cache: the first time a book's cover image is requested, his method loads it as a `byte[]` and puts it in a `static` map, so the next request can reuse it. Each request's method finishes in a few milliseconds.
+
+After six hours in production, every request starts failing with:
+
+```text
+java.lang.OutOfMemoryError: Java heap space
+```
+
+Gowtham is confused. *"My method returns after a few milliseconds. In the last lesson we saw that its frame is thrown away when it returns, with all its local variables. How can memory from a method that finished hours ago still be in use?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The <code>byte[]</code> objects were never in the method's frame. Only a <em>reference</em> to each one was. The objects themselves were created on the <strong>heap</strong>, a memory area that doesn't belong to any method or thread. When the method returned, its frame and its reference disappeared, but the <code>static</code> map still held references to every cover. An object stays on the heap as long as something can still reach it, and the cache could reach all of them. So the heap filled up, one cover at a time, until there was no room left.
+</>}>
+
+Where do the `byte[]` objects live, if not in the method's frame? And what decides when their memory can be reused?
+
+</ThinkFirst>
+
+### The questions this lesson answers
+
+The stack has a simple rule: a frame lives exactly as long as its method call. Objects don't follow that rule, and you've already relied on that every time a method returned an object to its caller. This lesson answers:
+
+- Where do objects live, and why can't they live in frames?
+- What's the difference between an object and a variable that "holds" it?
+- Who frees an object's memory, and when? What happens when nothing can be freed?
+- What does a real heap look like inside HotSpot, and why can a 64 MB heap hold only 31 MB of some arrays?
+
+</Layer>
+
+<Layer n={2} title="The idea: a warehouse with shelf numbers">
+
+<Analogy
+  title="The Bookshelf warehouse"
+  breaks={<>A real warehouse clerk can read the shelf number on a slip and do arithmetic with it ("the next shelf"). Java never shows you the number inside a reference or lets you compute with it, and HotSpot may even move objects to other shelves during garbage collection, quietly updating every slip that points to them. Also, the warehouse here is cleaned by a crew that walks from the slips you still hold; in a real warehouse, someone would have to decide what to throw away.</>}
+>
+
+All the books Bookshelf sells sit in **one big warehouse**. Clerks don't carry books around between tasks. They carry **slips** with a **shelf number** on them.
+
+- A new book arriving is put **on a free shelf**. The clerk who received it gets a slip with that shelf number.
+- A clerk can **copy** a slip and hand the copy to another clerk. Now two slips lead to **one** book.
+- When a clerk finishes a task, their desk is cleared and their slips go in the bin. The **books stay** on their shelves.
+- A **cleaning crew** comes by from time to time. It looks at every slip that's still in use, follows them, and removes any book that no remaining slip leads to.
+- If the warehouse is full and the crew can't find anything to remove, a new delivery can't be stored: **the warehouse is full**.
+
+</Analogy>
+
+| In the warehouse | In the JVM |
+|---|---|
+| The warehouse | The <Term id="heap">heap</Term> |
+| A book on a shelf | An **object** (or an array) |
+| A slip with a shelf number | A <Term id="reference">reference</Term> |
+| A clerk's desk, cleared after each task | A <Term id="stack-frame">stack frame</Term>, popped when the method returns |
+| Copying a slip | Copying a reference: `Book b = a;` |
+| The cleaning crew | The **garbage collector** |
+| "Warehouse full" | <Term id="out-of-memory-error">`OutOfMemoryError`</Term>`: Java heap space` |
+
+Gowtham's bug in these words: each request's clerk received a cover, wrote its shelf number into the shared cache binder (the `static` map), and went home. The binder kept every slip forever, so the cleaning crew could never remove any cover, and the warehouse eventually filled up.
+
+### Why objects can't live in frames
+
+You might ask: why not keep each object in the frame of the method that created it? Because an object often has to **outlive** that method:
+
+- A method creates a `Book` and **returns** it. Its frame is popped at that exact moment, but the caller needs the book.
+- A request thread puts an order on a queue, and a **different thread** processes it later. Another thread's code can never reach into this thread's frames.
+
+So objects need a place that isn't tied to any method or thread. That's the heap: one area for the whole JVM, shared by every thread, where objects stay as long as anyone can still reach them.
+
+<Recap>
+
+- Objects and arrays live on the **heap**, one per JVM, shared by all threads.
+- A variable of a class or array type holds a **reference** (a "shelf number"), never the object itself.
+- Objects outlive frames. The **garbage collector** reclaims an object only when nothing can reach it anymore.
+- If live objects fill the heap, allocation fails with `OutOfMemoryError: Java heap space`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and what happens on the heap">
+
+| You write | What happens on the heap |
+|---|---|
+| `new Book("Dune", 412)` | A new object is allocated on the heap; the expression's value is a reference to it. |
+| `new byte[1024 * 1024]` | A new array object of 1 MB is allocated on the heap. |
+| `Book b = a;` | Nothing on the heap. A reference is copied between two variables. |
+| `a == b` | Nothing on the heap. Asks whether two references lead to the **same** object. |
+| `a = null;` | Nothing on the heap, directly. One reference to the object is gone; if it was the last one, the object becomes garbage. |
+| *(nothing: Java has no `delete`)* | Freeing memory is the garbage collector's job, never yours. |
+
+### Example 1: an object outlives the method that made it
+
+<PredictOutput
+  id="rda-heap-outlives"
+  src="jvm/runtime-data-areas/the-heap/Outlives.java"
+  options={[
+    { text: "It fails: the Book objects were destroyed when receiveDelivery returned", why: "Only receiveDelivery's frame was destroyed, with its local variable arrived. The Book objects are on the heap, and main and the shelf still hold references to them." },
+    { text: "main got back Dune; the shelf holds Dune and Emma; same object? true", correct: true, why: "Each call put a new Book on the heap. The shelf list kept references to both, and main kept the one that was returned. first and shelf.get(0) are two references to the same object, so == is true." },
+    { text: "main got back Dune; the shelf holds Dune and Emma; same object? false", why: "No Book is ever copied. return arrived returns a copy of the reference, so first and shelf.get(0) lead to the same object." },
+    { text: "The shelf holds only Dune, because Emma's return value was ignored", why: "Ignoring a return value doesn't undo anything. The Emma book was added to the shelf before the method returned." }
+  ]}
+>
+
+`receiveDelivery` creates a `Book`, adds it to a static list, and returns it. Its frame is gone after each call. What does `main` print?
+
+</PredictOutput>
+
+Three things to take away:
+
+- **The `Book` objects survived their creating frames.** `arrived` was a local variable; the objects were never inside it.
+- **"Emma" is still alive though `main` threw away the returned reference.** The shelf list still refers to it. That's Gowtham's cache in miniature.
+- **`first == shelf.get(0)` is `true`.** Two references, one object. `==` on references compares *which object*, not contents. (The next lesson, "Stack vs heap with real code", is all about the surprises this causes.)
+
+### Example 2: when does an object stop existing?
+
+This program watches one object as its references disappear. It uses a `WeakReference`: a special JDK object that lets you check whether an object still exists **without** keeping it alive itself (the reference types lesson in the GC chapter explains it). `System.gc()` asks the JVM to run the garbage collector now.
+
+<PredictOutput
+  id="rda-heap-garbage"
+  src="jvm/runtime-data-areas/the-heap/Garbage.java"
+>
+
+Predict the three lines. After `a = null`, is the book still alive? And after `b = null`?
+
+</PredictOutput>
+
+- **After `a = null`**, the book is **still reachable**, through `b`. Setting a variable to `null` removes *one* reference; it doesn't touch the object.
+- **After `b = null`**, no variable refers to it anymore. The next collection **reclaims** it, and the `WeakReference` reports it gone.
+- This output is marked *one possible output* for a reason: `System.gc()` is only a **request**, and the specification doesn't promise that it collects anything. On HotSpot 21 with the default G1 collector it does in practice.
+
+### Example 3: filling the heap
+
+What happens if objects stay reachable and keep coming? This program keeps a reference to every 1 MB array it creates, in a 64 MB heap (`-Xmx64m`):
+
+<CodeExample src="jvm/runtime-data-areas/the-heap/HeapFull.java" output />
+
+- **`max heap: 64 MB`**: `Runtime.maxMemory()` reports the `-Xmx` limit.
+- **`OutOfMemoryError: Java heap space`**: the list kept every array reachable, so the collector could free nothing, and the next `new byte[…]` failed. The error was thrown **from that `new` expression**, and the program caught it like any other `Throwable`.
+- **between 20 and 50 arrays fit, not 64.** A heap can't be filled to the last byte with your data. Part of it holds other objects, and the way HotSpot's G1 collector stores arrays this size wastes a lot of space. Layer 8 explains exactly why, and shows the number.
+- **`Requested array size exceeds VM limit`**: a different failure. `new long[Integer.MAX_VALUE]` asks for an array longer than HotSpot allows at all, so it's refused immediately with its own message.
+
+<Recap>
+
+- `new` allocates on the heap and gives you a reference; `=`, `==` and `null` only work on references.
+- An object lives as long as something can reach it, whatever happened to the frame that created it.
+- Java has no `delete`. The garbage collector reclaims unreachable objects, when it decides to.
+- When reachable objects fill the heap, `new` throws `OutOfMemoryError: Java heap space`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="What the specification guarantees about the heap">
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+*"The Java Virtual Machine has a heap that is shared among all Java Virtual Machine threads. The heap is the run-time data area from which memory for all class instances and arrays is allocated."*
+
+*"The heap is created on virtual machine start-up. Heap storage for objects is reclaimed by an automatic storage management system (known as a garbage collector); objects are never explicitly deallocated. The Java Virtual Machine assumes no particular type of automatic storage management system, and the storage management technique may be chosen according to the implementor's system requirements. The heap may be of a fixed size or may be expanded as required by the computation and may be contracted if a larger heap becomes unnecessary. The memory for the heap does not need to be contiguous."*
+
+*"If a computation requires more heap than can be made available by the automatic storage management system, the Java Virtual Machine throws an OutOfMemoryError."*
+
+</Spec>
+
+Every sentence carries a guarantee, or a freedom:
+
+- **"shared among all … threads"**: one heap per JVM. Any thread with a reference can use any object.
+- **"all class instances and arrays"**: no exceptions in the specification's model. Every `new` is a heap allocation.
+- **"objects are never explicitly deallocated"**: Java has no way for your code to free an object. A garbage collector does it.
+- **"assumes no particular type of automatic storage management"**: the spec doesn't say *how* garbage is collected. G1, ZGC, Parallel, Serial and Shenandoah are all legal (the GC chapter compares them).
+- **"fixed size or … expanded … contracted"**: the heap can grow and shrink while the program runs, within limits the implementation lets you set.
+- **"more heap than can be made available by the automatic storage management system"**: `OutOfMemoryError` means *even after the garbage collector did what it could*.
+
+### What `new` promises
+
+The Java Language Specification describes the same moment from the language side:
+
+<Spec source={{ label: "JLS (Java SE 21) §12.5 Creation of New Class Instances", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.5" }}>
+
+*"If there is not sufficient space available to allocate memory for the object, then creation of the class instance completes abruptly with an OutOfMemoryError. Otherwise, all the instance variables in the new object, including those declared in superclasses, are initialized to their default values (§4.12.5)."*
+
+</Spec>
+
+So an allocation either fails with `OutOfMemoryError` or gives you an object whose fields are all `0`, `false` or `null`, before the constructor runs. You can never see a half-allocated object or leftover garbage from a previous one. (The "What new really does" lesson in the next chapter follows every step.)
+
+### What lives on the heap, and what doesn't
+
+| On the heap | Not on the heap |
+|---|---|
+| Every object: `Book`, `String`, `ArrayList`, a lambda object… | Local variables and parameters: in frames, on a thread's stack |
+| Every array, including arrays of primitives (`int[]`, `byte[]`) | The bytecode and descriptions of classes: in the method area |
+| Every field of every object, primitive or reference | The current instruction of each thread: in its pc register |
+| Static fields (in heap memory, per JLS §17.4.1; in HotSpot, inside the `Class` object) | |
+
+An object is the unit of the heap. It holds **all** of its fields, whatever their type: an `int pages` field is on the heap, inside its `Book`. A reference field holds a reference to *another* heap object. So objects point to each other and form a **graph** on the heap, with references from frames (and static fields) pointing into it.
+
+<Figure caption="Outlives just before main prints. Frames on the left hold references into the heap on the right; heap objects refer to each other. Strings are left out. Teaching model: real references are addresses the JVM doesn't show you, and the static field shelf is drawn as part of the Outlives class object, which is where HotSpot keeps statics.">
+
+```text
+  main thread's stack                 HEAP (shared by all threads)
+ ┌───────────────────────┐          ┌──────────────────────────────────────────┐
+ │ main()                │          │  Outlives.class   static shelf ●──┐      │
+ │   args  ●─────────────┼───────►  │  String[0]                        │      │
+ │   first ●─────────────┼──────┐   │                                   ▼      │
+ └───────────────────────┘      │   │                     ArrayList  [0] ● [1] ●│
+                                │   │                                │      │  │
+                                └──►│  Book "Dune" 412  ◄────────────┘      │  │
+                                    │  Book "Emma" 474  ◄───────────────────┘  │
+                                    └──────────────────────────────────────────┘
+```
+
+</Figure>
+
+"Dune" has two incoming references (from `first` and from the list); "Emma" has one (from the list). Neither has a reference from a `receiveDelivery` frame anymore, because those frames are gone.
+
+<Recap>
+
+- The spec guarantees one shared heap for all instances and arrays, garbage-collected, never freed by your code, with `OutOfMemoryError` when the collector can't make enough room.
+- It leaves the collection technique, the sizing policy and the memory layout to the implementation.
+- `new` either fails with `OutOfMemoryError` or returns an object with all fields at default values.
+- Objects hold all their fields; references between objects form a graph, entered from frames and static fields.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: the life of two Book objects">
+
+Let's run `Outlives` slowly and watch the heap. In the diagrams, the strings are drawn inline as `"Dune"` to keep them small (they're objects on the heap too), and the static field `shelf` is drawn inside the `Outlives` class object.
+
+<StepThrough title="Executing Outlives" src="jvm/runtime-data-areas/the-heap/Outlives.java">
+
+<Frame title="Before main: the shelf list exists" lines="9,17">
+
+**What happens:** when `Outlives` is initialized, its static initializer creates an empty `ArrayList` on the heap and stores a reference to it in the static field `shelf`. Then the JVM calls `main`.
+
+**Why:** static fields are initialized once, when the class is initialized (the class-loader chapter).
+
+**What changed:** heap: the class object holding `shelf`, and an empty list. Stack: `main`'s frame.
+
+**Notice:** the list isn't referenced from any frame. It's kept alive by the static field, and it will stay alive as long as the class does, which for a normal application class means until the JVM exits.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "first", type: "Book" }] }]}
+  heap={[{ id: "0", type: "class Outlives (statics)", fields: [{ name: "shelf", ref: "1" }] }, { id: "1", type: "ArrayList (size 0)", isNew: true }]}
+  fidelityNote="Strings are drawn inline. Object ids (#0, #1…) stand in for real addresses. Drawing statics inside the class object follows HotSpot (impl); the spec only says static fields are heap memory."
+/>
+
+</Frame>
+
+<Frame title="receiveDelivery(&quot;Dune&quot;): new puts a Book on the heap" lines="18,11-12">
+
+**What happens:** `main` calls `receiveDelivery("Dune", 412)`. A frame is pushed. `new Book(title, pages)` allocates a `Book` object on the heap (fields at defaults first, then the record's constructor sets them), and the local variable `arrived` receives a reference to it.
+
+**Why:** every `new` allocates on the heap (JVMS §2.5.3).
+
+**What changed:** heap: a new `Book` (#2). Stack: `receiveDelivery`'s frame, whose `arrived` slot points to #2.
+
+**Notice:** the frame holds one reference (in HotSpot's 64-bit interpreter, one 8-byte slot), not the book. However big the object, the variable is the same small size.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", slots: [{ name: "first", type: "Book" }] }, { method: "receiveDelivery(\"Dune\", 412)", current: true, slots: [{ name: "pages", type: "int", value: "412" }, { name: "arrived", type: "Book", ref: "2", changed: true }] }]}
+  heap={[{ id: "0", type: "class Outlives (statics)", fields: [{ name: "shelf", ref: "1" }] }, { id: "1", type: "ArrayList (size 0)" }, { id: "2", type: "Book", isNew: true, fields: [{ name: "title", value: "\"Dune\"" }, { name: "pages", value: "412" }] }]}
+  fidelityNote="Strings are drawn inline. Object ids (#0, #1…) stand in for real addresses. Drawing statics inside the class object follows HotSpot (impl); the spec only says static fields are heap memory."
+/>
+
+</Frame>
+
+<Frame title="shelf.add(arrived): a second reference, from the heap" lines="13">
+
+**What happens:** the reference in `arrived` is copied into the list's internal array.
+
+**Why:** a list holds references to its elements, not the elements themselves.
+
+**What changed:** #2 now has **two** incoming references: one from a frame (`arrived`) and one from another heap object (the list).
+
+**Notice:** this is the moment the book's survival is secured. Even when the frame goes away, a path from the static field `shelf` still leads to it.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", slots: [{ name: "first", type: "Book" }] }, { method: "receiveDelivery(\"Dune\", 412)", current: true, slots: [{ name: "pages", type: "int", value: "412" }, { name: "arrived", type: "Book", ref: "2" }] }]}
+  heap={[{ id: "0", type: "class Outlives (statics)", fields: [{ name: "shelf", ref: "1" }] }, { id: "1", type: "ArrayList (size 1)", fields: [{ name: "[0]", ref: "2", changed: true }] }, { id: "2", type: "Book", fields: [{ name: "title", value: "\"Dune\"" }, { name: "pages", value: "412" }] }]}
+  fidelityNote="Strings are drawn inline. Object ids (#0, #1…) stand in for real addresses. Drawing statics inside the class object follows HotSpot (impl); the spec only says static fields are heap memory."
+/>
+
+</Frame>
+
+<Frame title="return arrived: the frame goes, the object stays" lines="14,18">
+
+**What happens:** `return arrived` hands a **copy of the reference** back to `main`, which stores it in `first`. `receiveDelivery`'s frame is popped.
+
+**Why:** a return passes back a value; for a `Book` the value is a reference.
+
+**What changed:** `arrived` and `pages` no longer exist. The `Book` is untouched. Its incoming references are now `first` (from `main`'s frame) and the list.
+
+**Notice:** this is the asymmetry of the whole lesson. The **frame's** lifetime ended; the **object's** lifetime didn't, because it was never in the frame.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "first", type: "Book", ref: "2", changed: true }] }]}
+  heap={[{ id: "0", type: "class Outlives (statics)", fields: [{ name: "shelf", ref: "1" }] }, { id: "1", type: "ArrayList (size 1)", fields: [{ name: "[0]", ref: "2" }] }, { id: "2", type: "Book", fields: [{ name: "title", value: "\"Dune\"" }, { name: "pages", value: "412" }] }]}
+  fidelityNote="Strings are drawn inline. Object ids (#0, #1…) stand in for real addresses. Drawing statics inside the class object follows HotSpot (impl); the spec only says static fields are heap memory."
+/>
+
+</Frame>
+
+<Frame title="receiveDelivery(&quot;Emma&quot;): kept alive only by the shelf" lines="19,11-15">
+
+**What happens:** the same steps for "Emma": a new `Book` (#3) on the heap, added to the list, returned. But `main` ignores the return value.
+
+**Why:** an expression statement can discard its value; the reference is simply dropped.
+
+**What changed:** #3's only incoming reference is from the list. No frame refers to it.
+
+**Notice:** that's enough. Reachability doesn't care whether the path starts at a frame or at a static field. If Gowtham's cache works like this shelf, every cover stays alive for the life of the JVM.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "first", type: "Book", ref: "2" }] }]}
+  heap={[{ id: "0", type: "class Outlives (statics)", fields: [{ name: "shelf", ref: "1" }] }, { id: "1", type: "ArrayList (size 2)", fields: [{ name: "[0]", ref: "2" }, { name: "[1]", ref: "3", changed: true }] }, { id: "2", type: "Book", fields: [{ name: "title", value: "\"Dune\"" }, { name: "pages", value: "412" }] }, { id: "3", type: "Book", isNew: true, fields: [{ name: "title", value: "\"Emma\"" }, { name: "pages", value: "474" }] }]}
+  fidelityNote="Strings are drawn inline. Object ids (#0, #1…) stand in for real addresses. Drawing statics inside the class object follows HotSpot (impl); the spec only says static fields are heap memory."
+/>
+
+</Frame>
+
+<Frame title="What if the shelf were cleared?" lines="22-23">
+
+**What happens:** this step is a *what if*: imagine `shelf.clear()` ran after the last `println`. The list's references to #2 and #3 would be removed.
+
+**Why:** to see when objects become garbage.
+
+**What changed:** #2 would still be reachable through `first`. #3 would have **no** incoming reference from anything reachable: it becomes **unreachable**, garbage, and its memory can be reused at the collector's next opportunity.
+
+**Notice:** nothing happens to #3 at the moment it becomes unreachable. No code runs, no memory is freed yet. It's simply no longer *needed*, and the garbage collector reclaims it later, when it decides to run.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "first", type: "Book", ref: "2" }] }]}
+  heap={[{ id: "0", type: "class Outlives (statics)", fields: [{ name: "shelf", ref: "1" }] }, { id: "1", type: "ArrayList (size 0)" }, { id: "2", type: "Book", fields: [{ name: "title", value: "\"Dune\"" }, { name: "pages", value: "412" }] }, { id: "3", type: "Book", unreachable: true, fields: [{ name: "title", value: "\"Emma\"" }, { name: "pages", value: "474" }] }]}
+  fidelityNote="A what-if state: Outlives doesn't call shelf.clear(). Strings are drawn inline. Drawing statics inside the class object follows HotSpot (impl)."
+/>
+
+</Frame>
+
+</StepThrough>
+
+### Make garbage yourself
+
+In the simulator, pick the preset **"Making garbage"**. Watch the heap column: after `a = b;` the first book has no references left and is drawn faded and hatched, as unreachable. Then `b = null;` removes one reference to the second book, but `a` still holds it, so it stays. Try adding your own lines, for example `Book c = a;` before `a = b;`, and see that the first book survives.
+
+<Viz id="jvm-memory" preset="Making garbage" />
+
+<Recap>
+
+- `new` puts the object on the heap and returns a reference; frames, lists and fields hold copies of that reference.
+- When a frame is popped, its references disappear, but the objects stay if any other reachable reference leads to them.
+- An object with no path to it from frames or static fields is unreachable: garbage, reclaimed later by the collector.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="References, reachability and errors in the Java language">
+
+### A reference is a value, and `null` is a reference too
+
+The JLS (§4.3.1) puts it plainly: *"The reference values (often just references) are pointers to these objects, and a special null reference, which refers to no object."* A reference is one more kind of value a variable can hold, alongside `int`, `double` and the other primitives. Everything you do with a variable of a class type (assign it, pass it, return it, compare it with `==`) works on the reference. Only operations that use the object follow the reference to it: `.` (`b.title`, `b.toString()`), `[ ]` on an array, `synchronized (b)`, `throw b`. On `null` they throw `NullPointerException`, because there's no object to follow it to.
+
+### Reachable means "some live thread could still use it"
+
+The JLS defines when an object is still needed, in its section on finalization:
+
+<Spec source={{ label: "JLS (Java SE 21) §12.6.1 Implementing Finalization", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1" }}>
+
+*"A reachable object is any object that can be accessed in any potential continuing computation from any live thread."*
+
+</Spec>
+
+In practice, an object is reachable if you can get to it by following references starting from something a live thread can use directly: a local variable in a frame on its stack, or a static field. (That's a teaching simplification: frames and static fields are where most paths start, and the GC chapter's lesson on GC roots lists the others.) In `Outlives`, "Emma" is reachable because `main`'s thread can do `shelf.get(1)`. When no such path exists, no code can ever use the object again, so its memory can be reused. That's all the garbage collector needs to know.
+
+<WhatIf q="two objects refer to each other, but nothing else refers to either?">
+
+They're **both unreachable**, even though each has an incoming reference. Reachability is about paths from a live thread, not about counting incoming references. That's why Java has no problem collecting cycles, like the `Author` ↔ `Book` pair from the stack lesson, once the program lets go of both.
+
+</WhatIf>
+
+<Preview to="jvm/objects-inside-the-jvm/references-and-reachability">
+
+Object graphs, strong references and the precise meaning of "reachable" get a lesson of their own in the next chapter; how the collector actually finds every reachable object is the GC chapter's subject.
+
+</Preview>
+
+### OutOfMemoryError is an `Error`, thrown where the allocation failed
+
+`OutOfMemoryError` is an ordinary class in `java.lang`. Its documentation says exactly when it's thrown:
+
+<SourceExcerpt id="outofmemoryerror-class" title="java.lang.OutOfMemoryError (actual source)" />
+
+Two details in that excerpt matter in practice:
+
+- **"no more memory could be made available by the garbage collector"**: the JVM tries collecting first. The error means the live data really doesn't fit.
+- **"may be constructed by the virtual machine as if … the stack trace was not writable"**: when the JVM is out of memory, it may not be able to build a normal exception object with a full stack trace, so it can use pre-made error objects. Don't be surprised by an `OutOfMemoryError` with a missing or short trace.
+
+The error is thrown in **the thread whose allocation failed**, at the `new` expression that couldn't be satisfied. That thread is often not the one that filled the heap: in Gowtham's case, the cache filled it slowly, but whichever request happened to allocate next got the error.
+
+<Mistake title="Catching OutOfMemoryError to keep going">
+
+`HeapFull` catches it, but only after dropping all its references (`covers = null`), so that the program can continue. A real application usually can't do that: the memory is held by data it still needs, and after the error any half-finished operation, in any thread, may have left objects in an inconsistent state. The professional response is to let the process fail and restart cleanly, with a heap dump for diagnosis (Layer 9).
+
+</Mistake>
+
+<Recap>
+
+- References are values; `.` follows them, and `null` refers to no object.
+- An object is reachable if a live thread could still get to it by following references; unreachable objects can be reclaimed.
+- `OutOfMemoryError` is an `Error`, thrown at the failing allocation, in whatever thread was allocating, after the GC has tried to make room.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="The heap in HotSpot: sizes, the G1 collector and its regions">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+The spec requires a shared, garbage-collected heap for all instances and arrays, and an `OutOfMemoryError` when the collector can't make enough room. It says nothing about generations, regions, sizes or how objects are placed. It allows (but doesn't require) user control: *"A Java Virtual Machine implementation may provide the programmer or the user control over the initial size of the heap, as well as, if the heap can be dynamically expanded or contracted, control over the maximum and minimum heap size."*
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "JDK 21 java launcher reference: -Xms, -Xmx, -XX:MaxRAMPercentage, -XX:G1HeapRegionSize", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html" }}>
+
+- **Sizes:** `-Xmx` is the maximum heap size, `-Xms` the initial (and minimum) size. Without `-Xmx`, the maximum is chosen from the machine's memory: by default 25% of it (`-XX:MaxRAMPercentage`). The reference notes: *"For server deployments, -Xms and -Xmx are often set to the same value."*
+- **Collector:** on a typical server-class machine the default is **G1** ("Garbage-First"), the default since JDK 9 ([JEP 248](https://openjdk.org/jeps/248)). You saw its pools in the overview lesson: `G1 Eden Space`, `G1 Survivor Space`, `G1 Old Gen`.
+- **Regions:** G1 *"partitions the heap into a set of equally sized heap regions, each a contiguous range of virtual memory"* ([G1 tuning guide, JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)). The region size is a power of two, chosen ergonomically between 1 MB and 32 MB *"with a goal of approximately 2048 regions"* ([java reference, `-XX:G1HeapRegionSize`](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)), unless you set `-XX:G1HeapRegionSize` yourself (HotSpot 21 accepts up to 512 MB, Layer 8).
+- **Where new objects go:** *"An application always allocates into a young generation, that is, eden regions, with the exception of humongous objects that are directly allocated as belonging to the old generation"* (same guide).
+
+</Impl>
+</SpecVsImpl>
+
+### Ask the running JVM how its heap is set up
+
+<CodeExample src="jvm/runtime-data-areas/the-heap/HeapFlags.java" output />
+
+- **`max heap: 64 MB`** and **`collector is G1? true`**: what `-Xmx64m` and the defaults give.
+- **`G1 region size: 1024 KB (chosen by: ERGONOMIC)`**: HotSpot picked the size itself ("ergonomics" is HotSpot's word for choosing settings automatically). 64 MB ÷ 2048 would be 32 KB, which is below the 1 MB minimum, so it rounded up to 1 MB.
+- **`number of regions: 64`**: the heap is 64 blocks of 1 MB.
+
+One reminder before the picture: G1 is *generational*. New objects start in the **young generation**; objects that survive a few collections are moved to the **old generation**. Eden and survivor regions make up the young generation; old and humongous regions belong to the old generation.
+
+<Figure caption="A G1 heap is a grid of equally sized regions. At any moment each region has a role: free, eden (new objects), survivor (objects that survived a young collection), old, or humongous (one big object spanning one or more whole regions). The roles change as the GC runs. Teaching model of the layout described in the JDK 21 G1 tuning guide; the real arrangement is whatever G1 decides.">
+
+```text
+ 64 MB heap = 64 regions of 1 MB (G1, -Xmx64m)
+ ┌───┬───┬───┬───┬───┬───┬───┬───┐
+ │ E │ E │ O │   │ S │ H │ H │   │   E = eden       new objects are allocated here
+ ├───┼───┼───┼───┼───┼───┼───┼───┤   S = survivor   survived one or more young GCs
+ │ O │   │ E │ O │   │ H │   │ E │   O = old        long-lived objects
+ ├───┼───┼───┼───┼───┼───┼───┼───┤   H = humongous  one object too big for a normal region
+ │   │ …                         │       (blank = free)
+ └───┴───────────────────────────┘
+```
+
+</Figure>
+
+Regions are why G1 can collect part of the heap at a time: it picks the regions with the most garbage first (hence "Garbage-First"). The GC chapter explains young and old collections and why most objects die young. For this lesson, two facts matter: new objects normally go into **eden** regions, and objects that are **too big** for a normal region are treated specially. That special case is the next layer.
+
+<Recap>
+
+- HotSpot sizes the heap with `-Xms` / `-Xmx` (default maximum: 25% of RAM).
+- The default collector G1 splits the heap into equally sized **regions** (1–32 MB, about 2048 of them), each currently eden, survivor, old, humongous or free.
+- New objects normally go into eden regions.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: regions, humongous objects and where OOM comes from">
+
+### How G1 chooses the region size: the real source
+
+Here's the code that chose the 1 MB region in `HeapFlags`, from HotSpot's [heapRegion.cpp, lines 68–82 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/heapRegion.cpp#L68-L82). It's an **actual source** excerpt, copied unchanged:
+
+```cpp
+void HeapRegion::setup_heap_region_size(size_t max_heap_size) {
+  size_t region_size = G1HeapRegionSize;
+  // G1HeapRegionSize = 0 means decide ergonomically.
+  if (region_size == 0) {
+    region_size = clamp(max_heap_size / HeapRegionBounds::target_number(),
+                        HeapRegionBounds::min_size(),
+                        HeapRegionBounds::max_ergonomics_size());
+  }
+
+  // Make sure region size is a power of 2. Rounding up since this
+  // is beneficial in most cases.
+  region_size = round_up_power_of_2(region_size);
+
+  // Now make sure that we don't go over or under our limits.
+  region_size = clamp(region_size, HeapRegionBounds::min_size(), HeapRegionBounds::max_size());
+```
+
+The constants are in [heapRegionBounds.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/heapRegionBounds.hpp#L36-L49): `MIN_REGION_SIZE = 1024 * 1024`, `MAX_ERGONOMICS_SIZE = 32 * 1024 * 1024`, `TARGET_REGION_NUMBER = 2048` (and a hard `MAX_REGION_SIZE` of 512 MB for sizes you set yourself). So for `-Xmx64m`: 64 MB / 2048 = 32 KB, clamped up to 1 MB. For a 6 GB heap: 6 GB / 2048 = 3 MB, rounded up to the next power of two, 4 MB.
+
+### Humongous objects
+
+An ordinary object must fit inside one region. G1 gives objects that are too big for that their own regions. The test is in [g1CollectedHeap.hpp, lines 1170–1182](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.hpp#L1170-L1182) (actual source):
+
+```cpp
+  static bool is_humongous(size_t word_size) {
+    // Note this has to be strictly greater-than as the TLABs
+    // are capped at the humongous threshold and we want to
+    // ensure that we don't try to allocate a TLAB as
+    // humongous and that we don't allocate a humongous
+    // object in a TLAB.
+    return word_size > _humongous_object_threshold_in_words;
+  }
+
+  // Returns the humongous threshold for a specific region size
+  static size_t humongous_threshold_for(size_t region_size) {
+    return (region_size / 2);
+  }
+```
+
+So a <Term id="humongous-object">humongous object</Term> is one **larger than half a** <Term id="heap-region">heap region</Term>. (The G1 tuning guide says *"larger or equal the size of half a region"*; the source code uses strictly greater. The source is authoritative: an object of exactly half a region is **not** humongous on HotSpot 21; one byte more and it is. You can watch it below.) A humongous object is placed in a run of **contiguous free regions**, as many as it needs, rounded up ([`humongous_obj_size_in_regions`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L335-L338)). The guide spells out the cost: *"Any leftover space in the last region of the sequence will be lost for allocation until the entire object is reclaimed."*
+
+### Watch G1 count humongous regions
+
+This program keeps four arrays alive in a 64 MB heap with 1 MB regions, asks for a GC after each one, and keeps only the GC log line that counts humongous regions:
+
+<CodeExample src="jvm/runtime-data-areas/the-heap/HumongousRegions.java" output />
+
+Line by line:
+
+- **256 KB → 0 humongous regions.** 256 KB is less than half a region (512 KB): an ordinary object, stored in a normal region.
+- **+ 600 KB → 1.** More than half a region, so humongous. It fits in one region, and the other ~424 KB of that region are wasted.
+- **+ (3 MB − 64 bytes) → 4.** Three more regions: just under 3 MB, including the array's header, fits exactly in 3 regions.
+- **+ exactly 3 MB → 8.** Four more regions, not three. The array's **data** is exactly 3 MB, but every array object also has a small header (its length and some JVM bookkeeping; the object-layout lesson measures it). Data plus header is a few bytes over 3 MB, so it needs a fourth region, which is almost completely wasted.
+
+### Exactly half a region: not humongous
+
+Is an object of *exactly* half a region humongous? The guide says yes ("larger or equal"), the source says no ("strictly greater"). On 64-bit HotSpot 21 with default settings a `byte[]` has a 16-byte header, so `new byte[512 * 1024 - 16]` is an object of exactly 512 KB, half of a 1 MB region. The second array has one more byte of data:
+
+<CodeExample src="jvm/runtime-data-areas/the-heap/HalfRegion.java" output />
+
+The exactly-half array leaves the humongous count at **0**; the one a byte bigger (rounded up to the next 8 bytes, 512 KB + 8 bytes) makes it **1**. The source wins.
+
+### Why a 64 MB heap held only 31 MB of 1 MB arrays
+
+Now the earlier puzzle has an explanation. This program fills the same 64 MB heap twice: once with 1 MB arrays, once with 256 KB arrays.
+
+<CodeExample src="jvm/runtime-data-areas/the-heap/Humongous.java" output />
+
+One possible output; the exact counts vary a little, but the gap is consistent:
+
+- **1 MB arrays: about 31 MB fit.** Each array is 1 MB of data plus a header, so it's humongous and needs **two** whole regions, the second almost empty. 64 regions hold about 32 such arrays at most, and a few regions are needed for other objects.
+- **256 KB arrays: about 47 MB fit.** They're ordinary objects packed into regions. Four of them plus their headers are slightly more than 1 MB, so a region holds three, which uses about 75% of the space. Tighter, but still not 100%.
+
+<WhatIf q="the small arrays were 64 bytes smaller, so four of them fit in a region?">
+
+Each `byte[256 * 1024 - 64]` object is 256 KB minus 48 bytes including its header, so four of them fit in a 1 MB region with room to spare. Same 64 MB heap:
+
+<CodeExample src="jvm/runtime-data-areas/the-heap/TightBuffers.java" output />
+
+One possible output: about 60 MB of data now fits, close to the whole heap, against about 47 MB for arrays only 64 bytes bigger. Sixty-four bytes per array decided whether a region held three arrays or four.
+
+</WhatIf>
+
+This is HotSpot G1 behavior, not Java behavior: another collector, or the same one with a different region size, gives different numbers. The lesson to keep: **on G1, objects just over half a region, or just over any whole number of regions, waste up to almost half of the regions they occupy** (`HumongousRegions`: a 600 KB array wastes about 424 KB of its region; `Humongous`: each 1 MB array takes 2 regions).
+
+### Where `"Java heap space"` comes from
+
+When an allocation fails, HotSpot's allocator decides the message. From [memAllocator.cpp, lines 115–140 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/memAllocator.cpp#L115-L140), actual source, trimmed:
+
+```cpp
+bool MemAllocator::Allocation::check_out_of_memory() {
+  // …
+  if (obj() != nullptr) {
+    return false;
+  }
+
+  const char* message = _overhead_limit_exceeded ? "GC overhead limit exceeded" : "Java heap space";
+  if (!_thread->in_retryable_allocation()) {
+    // -XX:+HeapDumpOnOutOfMemoryError and -XX:OnOutOfMemoryError support
+    report_java_out_of_memory(message);
+    // …
+    oop exception = _overhead_limit_exceeded ?
+        Universe::out_of_memory_error_gc_overhead_limit() :
+        Universe::out_of_memory_error_java_heap();
+    THROW_OOP_(exception, true);
+```
+
+Three things to read in it:
+
+- The error is thrown in `_thread`, **the thread doing the allocation**: the victim, not necessarily the culprit.
+- `report_java_out_of_memory(message)` is the hook behind **`-XX:+HeapDumpOnOutOfMemoryError`**: the heap dump is written right here, at the moment of failure.
+- `_overhead_limit_exceeded` and the message `"GC overhead limit exceeded"` belong to the **Parallel** collector's policy (only [`ParallelScavengeHeap::mem_allocate`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/parallelScavengeHeap.cpp#L355-L370) sets the flag). G1's `mem_allocate` [ignores that parameter](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L396-L406), so in this lesson's G1 runs the message is always `"Java heap space"`.
+- `Universe::out_of_memory_error_java_heap()` returns a **pre-allocated** error object (that's what the Javadoc's "may be constructed by the virtual machine…" was hinting at): you can't build a new object when there's no memory to build it in.
+
+The other message from `HeapFull`, `"Requested array size exceeds VM limit"`, is another of these pre-made errors, set up in [universe.cpp, line 713](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/universe.cpp#L713). It's used when the requested array length is beyond what HotSpot can represent at all, before the heap is even considered.
+
+<Preview to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer">
+
+The comment in `is_humongous` mentions **TLABs** (thread-local allocation buffers): small private chunks of eden that let each thread allocate objects without locking. They're why `new` is usually very fast, and they get their own lesson.
+
+</Preview>
+
+<Recap>
+
+- G1's region size: heap size ÷ 2048, rounded up to a power of two, between 1 MB and 32 MB (ergonomically).
+- Objects larger than half a region are **humongous**: they get whole contiguous regions in the old generation, and the rest of their last region is wasted.
+- `OutOfMemoryError: Java heap space` is thrown in the allocating thread, uses a pre-allocated error object, and triggers the heap-dump hook.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, limits and the mistakes they cause">
+
+### Heap size is a trade-off
+
+| Heap too small | Heap too large |
+|---|---|
+| `OutOfMemoryError` for legitimate peak loads | More memory per process; fewer instances per machine |
+| The GC runs very often, using CPU you wanted for requests | Some collections have more work to do, and a container limit may be exceeded |
+
+A heap needs room for the **live data** at peak plus space for garbage between collections. The GC chapter teaches how to size it from GC logs; for now, know that "as large as possible" is not automatically better.
+
+### Leaks in a garbage-collected language
+
+The garbage collector frees only **unreachable** objects. An object you'll never use again, but that is still reachable, is never freed. That's a **memory leak** in Java, and Gowtham's cache is the classic one:
+
+- static maps and lists that only grow (caches without a size limit or eviction);
+- listeners and callbacks registered but never removed;
+- `ThreadLocal` values on long-lived pool threads;
+- class loaders kept alive by one stray reference (the class-loader chapter's redeploy leak).
+
+The fix is always the same idea: break the path. Bound the cache (an LRU cache with a maximum size, or a caching library), remove listeners, clean up `ThreadLocal`s.
+
+<Preview to="jvm/garbage-collection/memory-leaks-in-a-gcd-language">
+
+Finding a real leak from a heap dump, step by step, is covered at the end of the GC chapter.
+
+</Preview>
+
+<Mistake title="&quot;Setting a variable to null frees memory&quot;">
+
+`a = null` removes **one** reference. If another reference exists (like `b` in `Garbage`), nothing changes. And even when it was the last one, nothing is freed at that moment: the object becomes *eligible* for collection. For local variables, setting them to `null` at the end of a method is almost always pointless, because the frame disappears anyway.
+
+</Mistake>
+
+<Mistake title="&quot;System.gc() will fix my memory problem&quot;">
+
+`System.gc()` is a request the JVM may ignore, and it can only free **unreachable** objects. If the heap is full of reachable data, it frees nothing and the next allocation still fails. In production it mostly causes unnecessary full collections.
+
+</Mistake>
+
+<Mistake title="Allocating many arrays just over half a region">
+
+On G1, arrays slightly bigger than half a region, or slightly bigger than a whole number of regions, waste up to about half of the regions they occupy: `HumongousRegions` showed a 600 KB array wasting about 424 KB of its region, and `Humongous` showed 1 MB arrays taking two regions each (about 31 MB versus 47 MB of data in the same heap). If an application handles many large buffers (images, file chunks, big batches), check the region size in a GC log, and either size buffers to stay below half a region or set `-XX:G1HeapRegionSize` larger.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Gowtham's fix, and what he adds to production">
+
+Gowtham replaces the static `HashMap` with a cache that holds at most 500 covers and evicts the least recently used ones. He also adds two JVM options to the service's start script:
+
+- `-XX:+HeapDumpOnOutOfMemoryError`, so that if the heap ever fills again, HotSpot writes a heap dump at the moment of failure (the hook you saw in `memAllocator.cpp`);
+- explicit `-Xms` and `-Xmx` values sized from the service's measured live data, instead of a default that depends on whatever machine it lands on.
+
+When a teammate later asks *"why is the heap 70% full right after startup?"*, Gowtham opens the heap dump in a heap analyzer, finds the cache's 500 covers, and knows that's intended.
+
+</Scenario>
+
+The heap in day-to-day engineering:
+
+- **Reading OOM messages.** `Java heap space` means reachable data outgrew the heap (a leak or a real peak). `Requested array size exceeds VM limit` means one absurd array length, usually a bug in size calculation. Other messages, such as `Metaspace`, point at other areas (the method area lesson).
+- **Heap dumps** are files containing every object on the heap and the references between them. Tools such as Eclipse MAT or VisualVM show which objects keep the most memory reachable ("retained size"). The Production module's heap dump lesson does it on a real leak.
+- **Monitoring.** Heap used after each GC is the number that matters. If it keeps rising across many collections, something is leaking. Micrometer's JVM metrics or JDK Flight Recorder report it per pool: eden, survivor, old.
+- **Containers.** `-Xmx` (or `-XX:MaxRAMPercentage`) must leave room for everything outside the heap: stacks, Metaspace, code cache, GC structures. The overview lesson's Native Memory Tracking report shows what that "everything else" is.
+
+### Check your understanding
+
+<Quiz
+  id="rda-heap-where-array"
+  options={[
+    { text: "In loadCover's frame, because covers are only used inside that method", why: "Frames hold only the local variable, a reference. Every array is allocated on the heap, whoever uses it." },
+    { text: "On the heap; the frame holds only a reference to it", correct: true, why: "new byte[...] allocates an array object on the heap (JVMS §2.5.3). The local variable bytes in the frame holds a reference, which disappears when the method returns." },
+    { text: "On the heap, but it is freed the moment loadCover returns", why: "The array becomes unreachable when the method returns (if nothing else refers to it), but it's freed only when the garbage collector next reclaims it." }
+  ]}
+>
+
+`static byte[] loadCover() { byte[] bytes = new byte[500_000]; return bytes; }`: where is the 500,000-byte array?
+
+</Quiz>
+
+<Quiz
+  id="rda-heap-reachable"
+  options={[
+    { text: "Both are garbage: they have no references from any frame", why: "Reachability can start from a static field, not only from frames. The list in the static field still refers to the order." },
+    { text: "The order is reachable (through the static list); the customer object is garbage", correct: true, why: "There's a path static field → list → order, so the order stays. Nothing leads to the customer anymore (the order doesn't refer to it), so it's unreachable." },
+    { text: "Neither is garbage until the method that created them is garbage-collected", why: "Methods aren't collected. Objects are collected when no path from a live thread leads to them." },
+    { text: "Both are reachable, because they were created by the same thread", why: "Objects don't belong to threads. Only paths of references matter." }
+  ]}
+>
+
+A method creates an `Order` and a `Customer` object, adds only the `Order` to a static list, and returns. The `Order` has no field referring to the `Customer`. After the method returns, which objects are still reachable?
+
+</Quiz>
+
+<Quiz
+  id="rda-heap-humongous"
+  options={[
+    { text: "The heap is too small: double it", why: "Doubling the heap to 8 GB also doubles the region size to 4 MB (8 GB ÷ 2048). Each 2 MB buffer is then still just over half a region: humongous, one region each, wasting about 2 MB per buffer. The waste stays at about half. First understand why the data doesn't fit." },
+    { text: "Each buffer is humongous and, with its header, needs 2 regions of 2 MB, wasting almost a whole region per buffer", correct: true, why: "With 2 MB regions, anything larger than 1 MB is humongous and is rounded up to whole regions. 2 MB of data plus the array header is a few bytes more than one region, so each buffer takes two regions, and the second is almost empty. Buffers slightly smaller than 2 MB (say 2 MB - 64 bytes) remove the waste. Bigger regions only reduce it: with 4 MB regions each buffer is still just over half a region and wastes about 2 MB; with 8 MB regions the buffers aren't humongous, but only three fit per region (about 25% waste, like the 256 KB arrays in 1 MB regions)." },
+    { text: "The garbage collector is broken", why: "It's working as designed. Humongous allocation rounds up to whole regions." }
+  ]}
+>
+
+A service on G1 with a 4 GB heap (2 MB regions) keeps many buffers of exactly `new byte[2 * 1024 * 1024]`. It runs out of heap with only about 2 GB of buffer data. What's the most likely explanation?
+
+</Quiz>
+
+<Quiz
+  id="rda-heap-null"
+  options={[
+    { text: "Yes: setting it to null frees the object immediately", why: "Nothing in Java frees an object immediately. And here another reference exists." },
+    { text: "No: report still refers to it through the field, so it stays reachable", correct: true, why: "data = null removes the local reference only. The Report object's field still leads to the list, and report itself is reachable, so the list stays." },
+    { text: "Yes, after the next System.gc()", why: "System.gc() only reclaims unreachable objects, and this list is still reachable through report.rows." }
+  ]}
+>
+
+```java
+List<Row> data = loadRows();          // 200 MB of rows
+report.rows = data;                    // report is a long-lived object
+data = null;
+```
+
+Does `data = null` let the 200 MB be reclaimed?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is the Java heap, and how is it different from the stack?" level="Junior" followUp="Why can a 64 MB heap hold only about 31 MB of 1 MB arrays on G1?">
+
+The heap is the runtime data area, shared by all threads, from which every object and array is allocated (JVMS §2.5.3). Objects live there as long as they're reachable and are reclaimed by the garbage collector; your code never frees them. The stack is per thread and holds frames, one per method call in progress, with local variables and parameters; a frame disappears when its call completes. A local variable of a class type holds a reference into the heap, never the object itself, which is why an object can outlive the method that created it.
+
+For the follow-up: with `-Xmx64m`, G1 uses 1 MB regions, so a 1 MB array (1 MB of data plus its header) is larger than half a region: humongous. It's rounded up to whole regions, two per array, and the second is almost empty. 64 regions hold about 32 such arrays at most, minus the regions other objects need. Arrays that fit four to a region pack far better.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What causes OutOfMemoryError: Java heap space, and how do you investigate it?" level="Mid" followUp="The stack trace of the OOM points at a method that allocates a 100-byte string. Is that method the problem?">
+
+The heap couldn't satisfy an allocation even after garbage collection: the **reachable** data, plus the new object, doesn't fit in `-Xmx`. Either the heap is too small for a legitimate peak, or something keeps objects reachable that should be released (a leak: unbounded caches, static collections, listeners, `ThreadLocal`s). Investigate with a heap dump (`-XX:+HeapDumpOnOutOfMemoryError`, or `jcmd <pid> GC.heap_dump`) and a heap analyzer: find the objects with the largest retained size and the reference path that keeps them alive. Watch heap-after-GC over time: a steady climb means a leak.
+
+For the follow-up: probably not. The error is thrown in whichever thread's allocation failed; in HotSpot it's raised in the allocating thread (`MemAllocator`). The memory is likely held by something else entirely. The heap dump, not the stack trace, shows the culprit.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is a humongous object in G1, and why does it matter?" level="Senior" followUp="How does G1 pick its region size if you don't set one?">
+
+In HotSpot's G1, an object larger than half a region (`is_humongous` in `g1CollectedHeap.hpp`). Instead of being allocated in eden, it gets a run of contiguous free regions in the old generation, rounded up to whole regions, and the leftover space in the last region is unusable until the object is freed. Many objects slightly above half a region, or slightly above a multiple of the region size, waste a large share of the heap (in this lesson's measurement, about 31 MB versus about 47 MB of data in a 64 MB heap) and can trigger GC cycles early, because G1 checks its marking threshold on every humongous allocation. Mitigations: size buffers below half a region, increase `-XX:G1HeapRegionSize`, or reuse buffers.
+
+For the follow-up: ergonomically, maximum heap size ÷ 2048, rounded up to a power of two and clamped to 1–32 MB (`HeapRegion::setup_heap_region_size`). A 64 MB heap gets 1 MB regions; a 6 GB heap gets 4 MB regions.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Find what keeps the covers alive">
+
+Here is a simplified version of Gowtham's cache. Without running it, answer: (1) After `handleRequest` returns, which objects are still reachable, and through which path? (2) Which line would you change so that covers can be collected, while keeping the cache useful?
+
+```java
+public class CoverService {
+    private static final Map<String, byte[]> CACHE = new HashMap<>();
+
+    static byte[] handleRequest(String isbn) {
+        byte[] cover = CACHE.get(isbn);
+        if (cover == null) {
+            cover = loadFromDisk(isbn);       // about 200 KB each
+            CACHE.put(isbn, cover);
+        }
+        return cover;
+    }
+}
+```
+
+<Hint n={1}>Start from the roots: which variables does a live thread still have once `handleRequest` has returned? Static fields are among them.</Hint>
+
+<Hint n={2}>The local `cover` disappears with the frame. Does anything else still lead to the array?</Hint>
+
+<Solution>
+
+(1) After the method returns, its frame is gone, so the local `cover` no longer refers to anything. But the path *static field `CACHE` → `HashMap` → its internal entry → the `byte[]`* still exists, for **every** ISBN ever requested. The `String` keys are reachable the same way. Nothing is ever removed, so the reachable data grows with every new ISBN until the heap is full: `OutOfMemoryError: Java heap space`, thrown in whichever request thread allocates next.
+
+(2) The `CACHE.put(isbn, cover)` line is where the problem is created, but the real fix is the cache's **type**: replace the unbounded `HashMap` with a bounded cache that evicts entries (for example a `LinkedHashMap` subclass that overrides `removeEldestEntry` to keep at most 500 entries, or a caching library with a maximum size). Evicted entries lose their last reference and become collectable. (Also note: each 200 KB cover is below half of a 1 MB region, so these arrays aren't humongous on a small heap; on a heap with 1 MB regions, covers over 512 KB would be.)
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Book arrived = new Book(title, pages);`}>
+
+1. **Developer view:** create a new `Book` and keep a reference to it in the local variable `arrived`.
+2. **Language rules:** `new` either throws `OutOfMemoryError` or produces a new object whose fields start at their default values (`null`, `0`) before the constructor sets them (JLS §12.5). The value of the expression is a **reference**.
+3. **Heap:** the object is allocated on the heap, shared by all threads (JVMS §2.5.3). In HotSpot with G1, a small object like this goes into an eden region, normally through the thread's own allocation buffer (TLAB). An object larger than half a region would instead get whole humongous regions.
+4. **Stack:** the constructor runs in a new frame on this thread's stack (with `this` in slot 0), then returns. The reference is stored into `arrived`'s slot in `receiveDelivery`'s frame.
+5. **If it fails:** if the collector can't free enough space, HotSpot's allocator throws a pre-allocated `OutOfMemoryError: Java heap space` in this thread, and writes a heap dump first if `-XX:+HeapDumpOnOutOfMemoryError` is set.
+6. **Afterwards:** the object lives as long as some path of references from a live thread leads to it. When `receiveDelivery` returns, `arrived` is gone, but the shelf list and `main`'s `first` keep the object reachable. Once no path remains, it becomes garbage and the collector reclaims it at some later point.
+
+</TraceThisLine>
+
+<Summary>
+
+- The **heap** is one runtime data area per JVM, shared by all threads, from which every object and array is allocated (JVMS §2.5.3). Objects are never freed by your code; a garbage collector reclaims them.
+- Variables hold **references** to objects, never the objects. Frames come and go, but an object lives as long as it's **reachable** by some path of references from a live thread (locals in frames, static fields).
+- `new` either gives you an object with default field values or throws **`OutOfMemoryError`**. `Java heap space` means reachable data no longer fits; leaks in Java are objects that stay reachable by mistake.
+- HotSpot sizes the heap with `-Xms`/`-Xmx` (default max: 25% of RAM) and uses **G1** by default, which divides the heap into ~2048 equally sized **regions** (1–32 MB) used as eden, survivor, old or humongous.
+- Objects larger than half a region are **humongous**: they take whole contiguous regions and waste the rest of the last one, which is why a 64 MB heap held only about 31 MB of 1 MB arrays.
+- The OOM is thrown in the allocating thread (the victim, not necessarily the culprit). Diagnose with a heap dump, not with the stack trace.
+
+</Summary>
+
+</Layer>

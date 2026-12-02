@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-big-picture/why-java-has-a-virtual-machine/ManagedChecks.java",
+  "command": "javac -g ManagedChecks.java   (JDK 21.0.11)\n$ java -cp <classes> ManagedChecks   (JDK 21.0.11)",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:51.938Z",
+  "exitCode": 0,
+  "stdout": "NullPointerException: Cannot invoke \"ManagedChecks$Book.title()\" because \"missing\" is null\nClassCastException: class java.lang.String cannot be cast to class ManagedChecks$Book (java.lang.String is in module java.base of loader 'bootstrap'; ManagedChecks$Book is in unnamed module of loader 'app')\n",
+  "stderr": "",
+  "nondeterministic": false
+}

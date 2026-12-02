@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/stack-vs-heap-with-real-code/SharedCart.java",
+  "command": "java SharedCart.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:32.962Z",
+  "exitCode": 0,
+  "stdout": "Priya: Dune, Ulysses\nRahul: Dune, Ulysses\nPriya: Dune, Ulysses\nFixed: Beloved, Ulysses\n",
+  "stderr": "",
+  "nondeterministic": false
+}

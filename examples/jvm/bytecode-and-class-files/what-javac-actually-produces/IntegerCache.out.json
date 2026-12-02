@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/what-javac-actually-produces/IntegerCache.java",
+  "command": "java IntegerCache.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:54:58.844Z",
+  "exitCode": 0,
+  "stdout": "true\nfalse\ntrue\n",
+  "stderr": "",
+  "nondeterministic": false
+}

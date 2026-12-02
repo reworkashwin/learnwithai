@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-big-picture/java-version-history-and-release-cadence/PreviewOnJdk27.java",
+  "command": "javac --enable-preview --release 21 PreviewOnJdk27.java   (JDK 21.0.11)\n$ java --enable-preview -cp <classes> PreviewOnJdk27   (JDK 27.0.1.0.3)",
+  "javaVersion": "27.0.1.0.3 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:39.863Z",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "Error: LinkageError occurred while loading main class PreviewOnJdk27\n\tjava.lang.UnsupportedClassVersionError: PreviewOnJdk27 (class file version 65.65535) was compiled with preview features that are unsupported. This version of the Java Runtime only recognizes preview features for class file version 71.65535\n",
+  "nondeterministic": false
+}

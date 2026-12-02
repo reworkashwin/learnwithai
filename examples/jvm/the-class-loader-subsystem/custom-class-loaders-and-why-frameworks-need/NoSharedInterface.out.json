@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/NoSharedInterface.java",
+  "command": "java NoSharedInterface.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:41.678Z",
+  "exitCode": 0,
+  "stdout": "reflection: Hello\nas a Supplier: ClassCastException, Greeter is not a Supplier\n",
+  "stderr": "",
+  "nondeterministic": false
+}

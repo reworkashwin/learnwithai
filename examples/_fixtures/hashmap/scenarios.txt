@@ -1,0 +1,103 @@
+# Scenarios shared by HashMapFixture.java (real JDK) and src/lib/sim/hashmap.test.ts (simulation).
+# Ops: put <int|str|key> <key> <value>   get <int|str|key> <key>
+# key-typed keys are written name#hash (a class with a fixed hashCode, not Comparable).
+scenario employees
+put int 101 Ashwin
+put int 102 Rahul
+put int 103 Gowtham
+put int 102 RahulK
+put int 117 Meera
+put int 104 E104
+put int 105 E105
+put int 106 E106
+put int 107 E107
+put int 108 E108
+put int 109 E109
+put int 110 E110
+put int 111 E111
+put int 112 E112
+get int 117
+get int 999
+scenario strings
+put str Dune A
+put str Emma B
+put str Aa C
+put str BB D
+get str BB
+scenario treeify
+put str AaAaAaAa v1
+put str AaAaAaBB v2
+put str AaAaBBAa v3
+put str AaAaBBBB v4
+put str AaBBAaAa v5
+put str AaBBAaBB v6
+put str AaBBBBAa v7
+put str AaBBBBBB v8
+put str BBAaAaAa v9
+put str BBAaAaBB v10
+put str BBAaBBAa v11
+put str AaAaBBAa v3b
+get str BBAaAaBB
+put int 0 n
+put int 1 n
+put int 2 n
+put int 3 n
+put int 4 n
+put int 5 n
+put int 6 n
+put int 7 n
+put int 8 n
+put int 9 n
+put int 10 n
+put int 11 n
+put int 12 n
+put int 13 n
+put int 14 n
+put int 15 n
+put int 16 n
+put int 17 n
+put int 18 n
+put int 19 n
+put int 20 n
+put int 21 n
+put int 22 n
+put int 23 n
+put int 24 n
+put int 25 n
+put int 26 n
+put int 27 n
+put int 28 n
+put int 29 n
+put int 30 n
+put int 31 n
+put int 32 n
+put int 33 n
+put int 34 n
+put int 35 n
+put int 36 n
+put int 37 n
+scenario fixed
+put key a#5 A
+put key b#5 B
+put key c#21 C
+put key d#-7 D
+get key b#5
+get key z#5
+scenario treeify-desc
+put str BBBBBBBB d
+put str BBBBBBAa d
+put str BBBBAaBB d
+put str BBBBAaAa d
+put str BBAaBBBB d
+put str BBAaBBAa d
+put str BBAaAaBB d
+put str BBAaAaAa d
+put str AaBBBBBB d
+put str AaBBBBAa d
+put str AaBBAaBB d
+put str AaBBAaAa d
+put str AaAaBBBB d
+put str AaAaBBAa d
+put str AaAaAaBB d
+put str AaAaAaAa d
+get str AaBBAaBB

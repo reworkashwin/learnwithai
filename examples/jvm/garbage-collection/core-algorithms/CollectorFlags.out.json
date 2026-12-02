@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/core-algorithms/CollectorFlags.java",
+  "command": "javac CollectorFlags.java   (JDK 21.0.11)\n$ java -XX:+PrintFlagsFinal -cp <classes> CollectorFlags | grep -E '\\b(Use(Serial|Parallel|G1|Z|Shenandoah)GC|MarkSweepDeadRatio|MarkSweepAlwaysCompactCount|G1HeapRegionSize)\\b'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:42.251Z",
+  "exitCode": 0,
+  "stdout": "   size_t G1HeapRegionSize                         = 4194304                                   {product} {ergonomic}\n     uint MarkSweepAlwaysCompactCount              = 4                                         {product} {default}\n    uintx MarkSweepDeadRatio                       = 5                                         {product} {default}\n     bool UseG1GC                                  = true                                      {product} {ergonomic}\n     bool UseParallelGC                            = false                                     {product} {default}\n     bool UseSerialGC                              = false                                     {product} {default}\n     bool UseShenandoahGC                          = false                                     {product} {default}\n     bool UseZGC                                   = false                                     {product} {default}\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "which collector is chosen and the region size are picked by ergonomics from this machine's CPUs and memory"
+}

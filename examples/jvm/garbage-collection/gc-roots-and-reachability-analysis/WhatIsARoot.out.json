@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/gc-roots-and-reachability-analysis/WhatIsARoot.java",
+  "command": "javac WhatIsARoot.java   (JDK 21.0.11)\n$ java -cp <classes> WhatIsARoot   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:46.437Z",
+  "exitCode": 0,
+  "stdout": "1. local variable in main's frame:             kept true\n2. static field:                               kept true\n3. local variable of a waiting thread:         kept true\n4. local variable of a finished thread:        kept false\n5. static field, class loader reachable:       kept true\n6. static field, class loader unreachable:     kept false\n7. only an unreachable array refers to it:     kept false\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "System.gc() is only a request; on HotSpot 21 (G1) it runs a full collection that also unloads classes, but the specification doesn't promise it"
+}

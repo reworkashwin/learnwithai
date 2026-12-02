@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/CodeCache.java",
+  "command": "javac CodeCache.java   (JDK 21.0.11)\n$ java -cp <classes> CodeCache   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:38.437Z",
+  "exitCode": 0,
+  "stdout": "result: 59940000\nCodeHeap 'non-nmethods'        used 1236 KB of max   5712 KB\nCodeHeap 'profiled nmethods'   used  353 KB of max 120016 KB\nCodeHeap 'non-profiled nmethods' used   91 KB of max 120032 KB\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "how much code the JIT compiles, and when, varies from run to run"
+}

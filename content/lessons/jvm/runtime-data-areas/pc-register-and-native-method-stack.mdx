@@ -1,0 +1,585 @@
+<Layer n={1} title="The thread dump with no line numbers">
+
+<Scenario title="Gowtham's frozen checkout">
+
+It's Friday evening and Bookshelf's checkout page has stopped responding. Gowtham, on call this week, does what experienced Java developers do first: he asks the JVM *"what is every thread doing right now?"* with a **thread dump** (`jcmd <pid> Thread.print`). For each thread, the JVM lists the methods currently in progress, from the newest call down to the oldest.
+
+Most lines look familiar: `OrderService.checkout`, line 88. `PaymentClient.charge`, line 41. But two lines don't look like the others:
+
+`at java.lang.Thread.sleep0(Native Method)`
+`at java.lang.Object.wait0(Native Method)`
+
+No file name and no line number, only "Native Method". Gowtham's questions: *"How does the JVM even know which line every thread is on, for hundreds of threads at the same moment? And what's a 'native method', and why can't the JVM tell me where it is inside one?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Each thread has its own small piece of state that says <strong>which instruction it is executing right now</strong>. The JVM specification calls it the <strong>pc register</strong> (pc = program counter). Line numbers are worked out from it. A <strong>native method</strong> is a method written in C or C++ instead of Java. While a thread is inside one, it isn't executing bytecode at all, so there is no bytecode instruction for the pc to point to, and the specification says its value is <strong>undefined</strong>. That's why the dump can only say "Native Method".
+</>}>
+
+Hundreds of threads can run the same method at the same moment, each at a different line. What must the JVM keep **per thread** so it can answer "where is this thread?" And what might make that question impossible to answer for some methods?
+
+</ThinkFirst>
+
+This lesson covers the two smallest run-time data areas: the **pc register**, which every thread has, and the **native method stack**, which holds the work of C and C++ code that Java calls. They're small, but you meet them in every thread dump, every stack trace, and every JVM crash report.
+
+</Layer>
+
+<Layer n={2} title="The idea: a bookmark per reader, and a second kind of stack">
+
+<Analogy
+  title="Readers sharing one cookbook"
+  breaks={<>A real bookmark marks one page; a thread has a pc only for its <em>current</em> method, and each paused caller remembers its own spot inside its frame (Layer 5). And while a thread is in native code, the JVM still knows a lot about the thread (its name, its Java frames, whether it is blocked). Only the "which bytecode instruction" part is missing.</>}
+>
+
+Five cooks in a restaurant follow the **same** printed recipe book. The book isn't copied for each cook: there is one book, shared. But every cook has their **own bookmark**, because each is at a different step. Ask any cook "where are you?" and the bookmark answers.
+
+Sometimes a recipe says *"call the supplier and order more flour"*. While a cook is on that phone call, the bookmark in the book doesn't move, and it can't tell you what's being said on the phone. The phone call happens in a different language, outside the book.
+
+</Analogy>
+
+Here's how the story maps to the JVM:
+
+- **The recipe book** is a method's **bytecode**: the compiled instructions, stored once, shared by every thread that runs the method.
+- **Each bookmark** is a thread's **<Term id="pc-register">pc register</Term>**: the position of the instruction this thread is executing right now in its current method. Every thread has its own.
+- **The phone call** is a **<Term id="native-method">native method</Term>**: a method declared in Java with the keyword `native`, but implemented in another language, usually C or C++. The bytecode has nothing to point at while the native code runs.
+- **The notes the cook scribbles during the call** are kept on a **<Term id="native-method-stack">native method stack</Term>**: native code needs a stack for its own local variables and calls, just as Java code needs the JVM stack.
+
+You already know the **<Term id="jvm-stack">JVM stack</Term>**: one per thread, holding a **<Term id="stack-frame">stack frame</Term>** for each Java method call in progress. The pc register and the native method stack are its two companions. All three are **per thread**: created with the thread, destroyed when it ends.
+
+<Recap>
+
+- The **pc register** says which bytecode instruction a thread is executing in its current method. One per thread, because every thread can be somewhere different.
+- A **native method** is declared in Java but implemented in C/C++. While it runs, there's no bytecode, so the pc has nothing to point at.
+- The **native method stack** holds native code's own frames. Like the JVM stack, it belongs to one thread.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Ask the JVM where you are">
+
+You can't read the pc register directly from Java. But the JDK lets you ask for the next best thing: for every frame on the current thread's stack, **which bytecode instruction is it at?** `StackWalker` (Java 9+) returns each frame with a `getByteCodeIndex()` method. A **bytecode index** is the position of an instruction inside a method's bytecode, counted in bytes from 0, exactly the numbers `javap` prints on the left.
+
+<PredictOutput id="pc-where-am-i" src="jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereAmI.java">
+
+`main` calls `shelve`, which calls `report`; then `main` calls `report` directly. `report` prints one line per frame, newest first. Before revealing: how many lines does each call of `report` print? Will `main`'s bytecode index be the same in both reports?
+
+</PredictOutput>
+
+Let's read the real output:
+
+- **The first report prints three frames:** `report`, `shelve`, `main`. That's the call chain at that moment, newest first. The second report prints only two, because `shelve` has already returned.
+- **Every frame has its own position.** `report` is at index 8, `shelve` at index 5, `main` at index 10. One thread, three methods in progress, three positions.
+- **`main`'s position changed between the reports**: 10 the first time, 21 the second. `main` moved on in between.
+- **Line numbers come from the bytecode index.** The frame doesn't store a line number. When asked, the JVM looks the frame's bytecode index (10) up in the `LineNumberTable`, a table javac wrote into the class file (Layer 8), and finds line 18.
+
+Here is `main`'s real bytecode. Find indexes 10 and 21:
+
+<Bytecode src="jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereAmI.java" method="void main(" highlight="7,11" />
+
+Index **10** is `invokestatic shelve` and index **21** is `invokestatic report`. So a *caller's* frame is always "at" the call instruction it's waiting on: `main` is paused in the middle of instruction 10 until `shelve` returns.
+
+### A second example: threads that are inside native code
+
+Now let's watch a situation like Gowtham's. Two worker threads wait in two different ways, and `main` prints all three threads' stacks. The program uses four concurrency tools you haven't met yet. You only need one sentence about each here; the Concurrency module teaches them properly:
+
+- **`CountDownLatch ready = new CountDownLatch(2)`** is a counter that starts at 2. Each worker calls `ready.countDown()` when it starts, and `ready.await()` makes `main` wait until the count reaches 0, so `main` doesn't look at the workers before they have started (<LessonLink to="concurrency/locks-and-coordination/synchronizers">synchronizers</LessonLink>).
+- **`synchronized (lock) { lock.wait(); }`** makes `printer` wait until some other thread calls `lock.notify()`. Nobody ever does, so it waits forever. `wait` must be called while holding the object's lock, which is what `synchronized` provides (<LessonLink to="concurrency/locks-and-coordination/waitnotifynotifyall">wait/notify</LessonLink>).
+- **`Thread.onSpinWait()`** in the `while` loop is a hint to the CPU that `main` is busy-waiting. The loop simply repeats until both workers have reached their waiting state.
+- **`setDaemon(true)`** marks a thread as a background thread: the JVM exits when only daemon threads are left, so the program ends without waiting 10 seconds for `packer` (<LessonLink to="concurrency/foundations/creating-and-running-threads">creating and running threads</LessonLink>).
+
+<CodeExample src="jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereIsEachThread.java" output />
+
+- **`packer` is in `Thread.sleep0`**, and `isNativeMethod()` says it's native: no line number, no bytecode position. Below it, the Java frames all have lines: `Thread.sleep` at line 509 (inside the JDK), then our own `packOrders` at line 10.
+- **`printer` is in `Object.wait0`**, also native, called from `Object.wait` (two frames, lines 366 and 339, because one `wait` overload calls the other).
+- **`main` is running Java code**: `Thread.getStackTrace` at line 2451, called from `main` at line 28.
+- **Each thread has its own answer** to "where am I?". That is the per-thread pc register in action.
+
+`sleep0` and `wait0` are where the JDK hands the work to the operating system: "put this thread to sleep" and "wait until notified" are things only the OS can do. You'll see the JDK's real source for this in Layer 6.
+
+<Recap>
+
+- `StackWalker.StackFrame.getByteCodeIndex()` shows each frame's position in its method's bytecode. The **top** frame's position is the JVM's "current instruction"; each caller sits at its call instruction.
+- Line numbers are looked up from that position.
+- A native frame has no bytecode position and no line: stack traces print it as `(Native Method)`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="What the specification says">
+
+The JVM specification defines both areas in a few sentences. Here's the pc register, word for word:
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.1 The pc Register", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.1" }}>
+
+*"The Java Virtual Machine can support many threads of execution at once (JLS §17). Each Java Virtual Machine thread has its own pc (program counter) register. At any point, each Java Virtual Machine thread is executing the code of a single method, namely the current method (§2.6) for that thread. If that method is not native, the pc register contains the address of the Java Virtual Machine instruction currently being executed. If the method currently being executed by the thread is native, the value of the Java Virtual Machine's pc register is undefined. The Java Virtual Machine's pc register is wide enough to hold a returnAddress or a native pointer on the specific platform."*
+
+</Spec>
+
+Let's take it one sentence at a time:
+
+- **"Each … thread has its own pc"**: one bookmark per thread, never shared. That's why `packer`, `printer` and `main` could each be somewhere different.
+- **"executing the code of a single method, namely the current method"**: a thread is only ever *executing* one method, the one whose frame is on top of its stack. The callers below it are paused.
+- **"the address of the … instruction currently being executed"**: the specification says *address*, not "line number" or "index". How an implementation represents it is up to the implementation (Layer 8 shows HotSpot's choice).
+- **"If … native, the value … is undefined"**: this is the rule behind Gowtham's "Native Method" lines. There is no JVM instruction being executed, so nothing meaningful can be stored.
+- **"wide enough to hold a `returnAddress` or a native pointer"**: the pc must be able to hold a machine address. (`returnAddress` is an old JVM type used by the retired `jsr`/`ret` instructions; you won't meet it in modern class files.)
+
+What does "current method" mean exactly? Section 2.6 defines it:
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.6 Frames", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6" }}>
+
+*"Only one frame, the frame for the executing method, is active at any point in a given thread of control. This frame is referred to as the current frame, and its method is known as the current method."*
+
+*"A frame ceases to be current if its method invokes another method or if its method completes."*
+
+</Spec>
+
+And here is the native method stack:
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.6 Native Method Stacks", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.6" }}>
+
+*"An implementation of the Java Virtual Machine may use conventional stacks, colloquially called "C stacks," to support native methods (methods written in a language other than the Java programming language). Native method stacks may also be used by the implementation of an interpreter for the Java Virtual Machine's instruction set in a language such as C. Java Virtual Machine implementations that cannot load native methods and that do not themselves rely on conventional stacks need not supply native method stacks. If supplied, native method stacks are typically allocated per thread when each thread is created."*
+
+</Spec>
+
+Notice how loose this is compared with the JVM stack:
+
+- **"may use"**: native method stacks are *optional*. A JVM that can't run native code and doesn't need C stacks itself doesn't have to provide them.
+- **"conventional stacks, colloquially called 'C stacks'"**: a native method stack is the ordinary stack that compiled C code uses on your operating system. The JVM doesn't invent a new structure for it.
+- **"may also be used by the implementation of an interpreter … in a language such as C"**: the JVM's *own* C/C++ code can use these stacks too.
+- **"typically allocated per thread"**: typically, not necessarily.
+
+The same section lists the two errors you know from the JVM stack: `StackOverflowError` if a thread needs a deeper native stack than permitted, and `OutOfMemoryError` if there isn't memory to grow one or create one for a new thread.
+
+<Recap>
+
+- **Spec:** every thread has its own pc; for a Java method it holds the address of the current instruction, for a native method it's **undefined** (§2.5.1).
+- **Spec:** the "current method" is the one whose frame is on top; invoking another method makes the new one current (§2.6).
+- **Spec:** native method stacks are ordinary C stacks, **optional**, usually per thread, with the same two errors as JVM stacks (§2.5.6).
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: watching one thread's pc">
+
+The specification describes the heart of a JVM interpreter as a loop, and the pc is in its very first line:
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.11 Instruction Set Summary", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.11" }}>
+
+*"Ignoring exceptions, the inner loop of a Java Virtual Machine interpreter is effectively"*
+
+```text
+do {
+    atomically calculate pc and fetch opcode at pc;
+    if (operands) fetch operands;
+    execute the action for the opcode;
+} while (there is more to do);
+```
+
+</Spec>
+
+Let's follow the `main` thread of `WhereAmI` through that loop, call by call. Here are `shelve` and `report`, the two other methods involved:
+
+<Bytecode src="jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereAmI.java" method="void shelve(" highlight="6" />
+
+<Bytecode src="jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereAmI.java" method="void report(" highlight="5" />
+
+<Steps>
+<Step title="main starts: the pc is at index 0 of main">
+
+**What:** the JVM creates `main`'s frame and makes it current. The pc points at `main`'s first instruction, `0: getstatic System.out`. **Why:** a new method always starts at the beginning of its bytecode. **What changed:** the thread's stack has one frame; the pc means "main, index 0". **Notice:** the pc always belongs to the *current* method. "Index 0" means nothing without knowing which method.
+
+</Step>
+<Step title="The loop advances: 0 → 3 → 5 → 8">
+
+**What:** the interpreter fetches the opcode at the pc, executes it, and moves the pc to the next instruction: `getstatic` (3 bytes long), `ldc` (2 bytes), `invokevirtual println` (3 bytes), `ldc "Dune"`. **Why:** instructions have different lengths, so the next pc is "this pc + this instruction's length". That's why the indexes jump 0, 3, 5, 8 instead of counting 0, 1, 2, 3. **What changed:** "called from shelve:" was printed; the string `"Dune"` is on the operand stack. **Notice:** `println` was itself a call. For a moment, `println` was the current method and had its own pc, then it returned and `main` continued.
+
+</Step>
+<Step title="Index 10: invokestatic shelve, and main pauses">
+
+**What:** at index 10, `main` invokes `shelve`. The JVM pushes a new frame for `shelve`, and that frame becomes current. The pc now means "shelve, index 0". **Why:** JVMS §2.6: *"A frame ceases to be current if its method invokes another method."* **What changed:** two frames on the stack. `main` is paused at index 10, and somewhere the JVM must remember to continue `main` at index 13 when `shelve` returns. **Notice:** there is still **one** pc per thread. The JVM keeps `main`'s resume point in `main`'s own frame. The specification doesn't say how; HotSpot's interpreter stores it in a slot of the frame (Layer 8).
+
+</Step>
+<Step title="Inside shelve: 0 → 1 → 4 → 5">
+
+**What:** `aload_0` loads `title`; `invokevirtual String.length` calls into the JDK (its own frame and pc while it runs); `istore_1` stores `copies`. At index 5, `invokestatic report` pushes a third frame. **Why:** the same fetch-execute loop runs in every method. **What changed:** three frames: `main` paused at 10, `shelve` paused at 5, `report` current at index 0. **Notice:** this is exactly what the first report printed: `shelve: bytecode index 5`, `main: bytecode index 10`.
+
+</Step>
+<Step title="report walks the stack">
+
+**What:** at index 8, `report` calls `StackWalker.forEach`. While the walk runs, `report` is paused at 8, and the walker reads every frame's position: 8, 5 and 10. **Why:** each paused frame keeps its own resume point, so the walker can read them all. **What changed:** three lines printed. **Notice:** the `forEach` Javadoc promises the walk starts *"from the top frame of the stack, which is the method calling this `forEach` method"*. That's why the first line is `report` and not a method of `StackWalker` itself.
+
+</Step>
+<Step title="Returns: the frames pop, the pcs come back">
+
+**What:** `report` executes `return` at index 11; its frame is discarded, `shelve` becomes current again and continues at index 8 (`return`). Then `main` becomes current and continues at **index 13**, the instruction after the call. **Why:** JVMS §2.6: on return, *"the previous frame becomes the current one."* **What changed:** one frame left. **Notice:** a return never needs to "search" for where to continue; the caller's resume point was saved when it made the call.
+
+</Step>
+<Step title="Index 21: report again, from main">
+
+**What:** `main` prints "called from main:" and invokes `report` at index 21. **Why:** the second call in the source. **What changed:** two frames. The walker prints `report` at 8 and `main` at 21. **Notice:** `report`'s own index is 8 in **both** walks. Same code, same instruction; only the callers differ.
+
+</Step>
+</Steps>
+
+<Figure caption="The main thread at the moment of the first report: three frames, one current. As in a stack trace, the newest frame is drawn on top. The current frame's position is the pc register; each paused frame keeps its own resume position. (Teaching model: the spec doesn't say where resume positions are stored.)">
+
+```text
+ thread "main"                      what each frame is doing
+┌───────────────────────────────┐
+│ report()     pc → index 8     │   current: executing invokevirtual forEach
+├───────────────────────────────┤
+│ shelve()     paused at 5      │   waiting for report() to return
+├───────────────────────────────┤
+│ main()       paused at 10     │   waiting for shelve() to return
+└───────────────────────────────┘
+```
+
+</Figure>
+
+<Recap>
+
+- The interpreter loop is "fetch the opcode at the pc, execute it, move on". Instructions have different lengths, so pcs jump by 1, 2, 3 or more.
+- Invoking a method makes the new frame current, and the pc starts at 0 in the new method. The caller's resume point is kept with the caller's frame.
+- Returning makes the caller current again, continuing right after its invoke instruction.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Native methods in Java code">
+
+### Declaring one
+
+A native method looks like an ordinary method with the keyword `native` and **no body**, like an abstract method. The body lives in a library of compiled C or C++ code. This program declares one but never provides the library:
+
+<CodeExample src="jvm/runtime-data-areas/pc-register-and-native-method-stack/MissingNative.java" output />
+
+- **`countPages is native? true`**: `native` is a real modifier, visible through reflection.
+- **The call fails with `UnsatisfiedLinkError`**: when the call was made, the JVM looked for a C function implementing `int MissingNative.countPages(String)`, found none, and threw. The class compiled, loaded and ran fine until that moment. HotSpot looks for the implementation lazily, at the first call <Fidelity level="impl" label="HotSpot JDK 21" />; the specification (JVMS §5.6) describes binding as integrating the C function into the JVM *"so that it can be executed"*, but doesn't fix when it happens.
+
+Here's what javac produced for the native method:
+
+<Bytecode src="jvm/runtime-data-areas/pc-register-and-native-method-stack/MissingNative.java" method="native int countPages(" />
+
+One line, and no `Code:` section. A native method has **no bytecode at all**. Now the spec's rule is obvious: the pc can't point to "the instruction currently being executed" in `countPages`, because `countPages` has no instructions.
+
+### JNI: how Java finds the C function
+
+The standard bridge between Java and C is the **<Term id="jni">Java Native Interface (JNI)</Term>**. A library is loaded with `System.loadLibrary("name")`, and the JVM links each native method to a C function by a naming rule. The JNI specification:
+
+<Spec source={{ label: "Java SE 21 JNI Specification, Chapter 2: Resolving Native Method Names", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html" }}>
+
+*"The JNI defines a 1:1 mapping from the name of a native method declared in Java to the name of a native method residing in a native library. The VM uses this mapping to dynamically link a Java invocation of a native method to the corresponding implementation in the native library."*
+
+</Spec>
+
+The mapping concatenates the prefix `Java_`, the escaped class name, an underscore and the escaped method name. "Escaped" means every character that isn't allowed in a C name is replaced: the dots of a package name become `_`, and a real underscore becomes `_1` so it can't be confused with a dot. For example:
+
+| Java method | C function name |
+|---|---|
+| `MissingNative.countPages` | `Java_MissingNative_countPages` |
+| `com.bookshelf.Isbn.check` | `Java_com_bookshelf_Isbn_check` |
+| `com.bookshelf.Isbn.check_digit` | `Java_com_bookshelf_Isbn_check_1digit` |
+
+(The JNI specification's escape table also has `_2` for `;`, `_3` for `[` and `_0xxxx` for any other non-ASCII-alphanumeric character; those matter only for overloaded methods and unusual names.) The JVM specification calls this step **binding** (JVMS §5.6), *"to avoid confusion with linking of classes or interfaces."*
+
+<Preview to="jvm/bytecode-and-class-files/method-invocation-bytecodes">
+
+The `invokestatic` that called `countPages` is the same instruction used for any static method. The invocation bytecodes don't care whether the target is Java or native; the JVM finds out when it looks at the method it resolved.
+
+</Preview>
+
+### The JDK is full of native methods
+
+You almost never write native methods, but you call them all the time. Here's the real source of `Thread.sleep` in JDK 21. Line 509 is the line `packer`'s stack trace showed:
+
+<SourceExcerpt id="thread-sleep-native" highlight="509,516" title="Thread.java: sleep hands the work to a native method (OpenJDK 21)" />
+
+`sleep` is ordinary Java: it checks the argument, records an event for monitoring, and handles virtual threads separately. For a normal (platform) thread it calls `sleep0`, declared at line 516 as `private static native`. That's the moment the thread leaves bytecode and enters the JVM's C++ code, which asks the operating system to suspend it. Other everyday examples: `Object.hashCode`, `Object.getClass`, `Thread.currentThread`, and the method that turns class bytes into a class:
+
+<SourceExcerpt id="classloader-defineclass1-native" title="ClassLoader.java: defining a class is a native call into the JVM (OpenJDK 21)" />
+
+<WhatIf q="you want to call a C library today: do you still need JNI?">
+
+Since **JDK 22**, the Foreign Function & Memory API ([JEP 454](https://openjdk.org/jeps/454), package `java.lang.foreign`) lets Java call C functions without writing any C glue code. JEP 454 states its goal as replacing *"the brittle machinery of native methods and the Java Native Interface (JNI) with a concise, readable, and pure-Java API."* On JDK 21, the project baseline, the same API is a **preview** feature ([JEP 442](https://openjdk.org/jeps/442)). Either way, the C code still runs on the thread's native stack, and the pc question is the same: while the C code runs, there's no bytecode position.
+
+</WhatIf>
+
+<Recap>
+
+- A native method has the `native` modifier and **no `Code` attribute**: there's no bytecode for a pc to point to.
+- JNI binds it to a C function by name (`Java_Class_method`). HotSpot binds lazily, at the first call. If none is found: `UnsatisfiedLinkError`.
+- The JDK uses native methods at the edges where the OS or the JVM itself must act: sleeping, waiting, defining classes, hash codes.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Where these areas really live in HotSpot">
+
+<SpecVsImpl>
+<Spec>
+
+Each thread has a pc register; its value is undefined while a native method runs (JVMS §2.5.1). Native method stacks are optional "C stacks", typically per thread (§2.5.6). The specification treats the JVM stack (§2.5.2) and native method stacks as two separate areas, and it doesn't say how big either is or where in memory they are.
+
+</Spec>
+<Impl source={{ label: "Java SE 21 Troubleshooting Guide: Crash Due to Stack Overflow", url: "https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-system-crashes.html" }} version="HotSpot (OpenJDK 21)">
+
+For a platform thread, HotSpot uses **one** native OS thread stack, and puts Java frames and native frames on it, mixed in call order. Oracle's troubleshooting guide says it directly: *"In the HotSpot implementation, Java methods share stack frames with C/C++ native code, namely user native code and the virtual machine itself."* So in HotSpot the "JVM stack" and the "native method stack" of a thread are the same block of memory, and `-Xss` sets the size of that one stack. HotSpot's own frame class says the same in its source comment: *"Frames can be C or Java frames, and the Java frames can be interpreted or compiled"* ([`frame.hpp`, jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/frame.hpp#L57-L61)).
+
+</Impl>
+</SpecVsImpl>
+
+You can see the mixing from Java with an ordinary public API. `Class.forName` loads and **initializes** a class, which means running its static initializer (the `static { … }` block, which javac compiles into a method named `<clinit>`). The loading work is done by the JVM's C++ code, reached through a native method, and the JVM then calls back into Java to run `<clinit>`. Put a `StackWalker` inside the static initializer and you see the whole round trip:
+
+<CodeExample src="jvm/runtime-data-areas/pc-register-and-native-method-stack/ThroughNative.java" output />
+
+The walker prints the newest frame first. Read the output bottom to top, the order the calls happened:
+
+1. **`main`** (Java) calls **`Class.forName`** at its index 2. The public one-argument `forName`, at its index 6, calls a private helper overload (also named `forName`), which calls **`forName0`** at its index 19.
+2. **`forName0`** is a **native** method. The thread leaves bytecode and runs HotSpot's C++ class-loading code. Its bytecode index is **-1**: the `StackWalker` documentation promises *"a negative number if the method is native"*, which is how the JDK reports the spec's "undefined".
+3. That C++ code finds and loads `Rules`, then calls **back into Java** to initialize it: `Rules.<clinit>` runs as an ordinary Java frame, **on top of** the native frame, on the **same** thread and the same stack.
+
+So a native frame isn't in some faraway place: it sits between Java frames, on one stack. If the static initializer recursed forever, the `StackOverflowError` would count the native frame's space too.
+
+<Figure caption="One HotSpot platform thread stack during ThroughNative, drawn like the stack trace: newest frame on top, as in Layer 5's figure. Java frames and the native forName0 frame are interleaved on the same memory. (Implementation: HotSpot, JDK 21. The frame boxes are a teaching model; real frames also hold saved registers and VM data. In memory, HotSpot's stacks grow toward lower addresses on the platforms it supports, but the order of frames is the same.)">
+
+```text
+ one OS thread stack ("main")                 newest call on top
+┌───────────────────────────────────────────┐
+│ ThroughNative$Rules.<clinit>  Java   @8   │  ← called back from C++
+├───────────────────────────────────────────┤
+│ Class.forName0                native  -1  │  ← HotSpot C++ code: no bytecode position
+├───────────────────────────────────────────┤
+│ Class.forName (helper)        Java   @19  │
+├───────────────────────────────────────────┤
+│ Class.forName                 Java   @6   │
+├───────────────────────────────────────────┤
+│ ThroughNative.main            Java   @2   │  ← oldest call
+└───────────────────────────────────────────┘
+```
+
+</Figure>
+
+### Virtual threads and native frames
+
+A **virtual thread** (Java 21) can be moved off its OS carrier thread when it blocks, because its Java frames can be copied to the heap. JEP 444 lists native code as one of the two cases where a virtual thread *"cannot be unmounted during blocking operations because it is pinned to its carrier"*: *"When it executes a native method or a foreign function."* JEP 444 states the rule without the reason; our explanation (teaching model) is that the JVM knows the layout of Java frames and can copy them, while a C frame is just machine-specific bytes that may hold pointers into the stack itself, so it can't be moved safely.
+
+<Preview to="concurrency/modern-concurrency/virtual-threads">
+
+The Concurrency module explains mounting, unmounting and pinning in detail.
+
+</Preview>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: HotSpot's pc, in registers and tables">
+
+### In the interpreter: a register called rbcp
+
+HotSpot doesn't store "index 10". Its interpreter keeps a **bytecode pointer (bcp)**: the memory address of the current instruction inside the method's bytecode, exactly the "address" the specification talks about. It lives in a CPU register while the interpreter runs. On ARM64 (AArch64), line 145 of [`assembler_aarch64.hpp`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/assembler_aarch64.hpp#L145) declares `rbcp` as register `r22`, with the comment `// bytecode pointer`. On x86-64 it's register `r13` ([`interp_masm_x86.hpp`, line 58](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/interp_masm_x86.hpp#L58)). When the interpreter calls out (another method, the runtime, native code), it first **saves the bcp into the interpreter frame**, in a slot reserved for it; `save_bcp()` and `restore_bcp()` in [`interp_masm_aarch64.hpp`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/interp_masm_aarch64.hpp#L69-L75) do this with one store and one load. That saved slot is the "resume point" from Layer 5.
+
+The bytecode index you saw in `WhereAmI` is computed from it: [`frame.cpp`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/frame.cpp#L421-L425) has `interpreter_frame_bci()`, which reads the frame's bcp and converts it with `bci_from(bcp)`: the address minus the start of the method's bytecode.
+
+<Fidelity level="impl" label="HotSpot JDK 21" /> All of this is HotSpot's design at tag `jdk-21.0.11-ga`. Another JVM could keep the pc in memory, in a different register, or as an index.
+
+### In JIT-compiled code: no bytecode pointer at all
+
+Once a method is hot, HotSpot's JIT compiler turns it into machine code, and the CPU's **real** program counter runs through that machine code. There is no bcp anymore. When HotSpot needs a bytecode position (for a stack trace, a debugger, or **deoptimization**, which means switching a compiled method back to the interpreter in the middle of running it), it looks the machine address up in tables the compiler produced. The source comment in [`pcDesc.hpp`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/pcDesc.hpp#L29-L30): *"PcDescs map a physical PC (given as offset from start of nmethod) to the corresponding source scope and byte code index."* That's why stack traces still show correct lines for compiled code, and why a single machine frame can report several Java frames when the compiler has inlined one method into another.
+
+<Preview to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">
+
+The execution engine chapter covers when and how methods are compiled, and what "inlined" means.
+
+</Preview>
+
+### From bytecode index to line number
+
+The line numbers in every stack trace come from the **`LineNumberTable`** attribute (JVMS §4.7.8), which javac writes by default. Scroll back to `main`'s real `javap` output in Layer 3: below the instructions it lists `line 17: 0`, `line 18: 8`, `line 19: 13`, `line 20: 21` and `line 21: 24`.
+
+Each row means "from this bytecode index on, we're on this source line". Index 10 falls in the range starting at 8, so it's **line 18**. Compile with `javac -g:none` and the table disappears: stack traces then show `Unknown Source` instead of a line, but the bytecode index still exists, because the pc never depended on the table.
+
+### Native frames in a crash report
+
+When a JVM crashes (often because native code misbehaved), HotSpot writes a fatal error log, `hs_err_pid<pid>.log`. Its stack section marks every frame with a letter. The troubleshooting guide's example shows the legend:
+
+<Impl source={{ label: "Java SE 21 Troubleshooting Guide: Crash Due to Stack Overflow (example log)", url: "https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-system-crashes.html" }} version="HotSpot (OpenJDK 21)">
+
+`Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)`
+
+</Impl>
+
+That one line summarizes this lesson: on a HotSpot thread stack, interpreted Java frames (`j`), compiled Java frames (`J`), the JVM's own C++ frames (`V`) and native library frames (`C`) all live together.
+
+<DeepDive title="Why does the native frame in a thread dump still have a method name?">
+
+The pc is undefined inside native code, but the JVM still knows **which** native method the frame belongs to. HotSpot's frame for a native method still records its method: an interpreter frame has a method slot, and a compiled call goes through the native wrapper HotSpot generated for that particular method (the code cache keeps these wrappers; see [`codeCache.hpp`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.hpp#L49-L50)). So the stack walker can name it. <Fidelity level="impl" label="HotSpot JDK 21" /> What it can't give is a bytecode position or a line, which is why `StackTraceElement` uses the text `"Native Method"` (the constant `NATIVE_METHOD` in `StackTraceElement.java`) where a file and line would go.
+
+</DeepDive>
+
+</Layer>
+
+<Layer n={9} title="Costs, limits and common mistakes">
+
+- **One stack, shared budget (HotSpot).** Because Java and native frames share a platform thread's stack, `-Xss` must cover both. Native code that uses big local arrays can overflow a stack that is plenty for Java code. Before calling native code, Java code checks that a fixed amount of stack, a few pages near the current end of the stack, is still free, so the C code has room to run. The troubleshooting guide calls that reserved distance the **shadow pages** (3 to 20 pages depending on the platform, tunable with `-XX:StackShadowPages`). If there isn't room, the JVM throws `StackOverflowError` *before* entering C code; but if the C code then needs more than that distance and runs past the end anyway, the result is a **crash**, not a `StackOverflowError`.
+- **Native code isn't protected by the JVM.** A bug in C code (a bad pointer, writing past a buffer) can corrupt memory and crash the whole process with an `hs_err` file, which never happens with pure Java code. This is part of why JEP 454 calls JNI *"brittle"*.
+- **Native code is invisible to Java tools.** Profilers, `StackWalker` and line numbers can't look inside a native frame. A thread that spends minutes in `sleep0` or in a socket read shows the same opaque "Native Method" line.
+- **Pinning.** A virtual thread that runs native code holds on to its carrier thread for the duration (JEP 444).
+
+<Mistake title="&quot;The pc register is a CPU register&quot;">
+
+The pc register is part of the JVM's **abstract** machine: the specification only says each thread has one and what it means. HotSpot's interpreter happens to keep it in a CPU register (`r22` on ARM64), but JIT-compiled code has no bytecode pointer at all and uses the CPU's real program counter with lookup tables. Say "the JVM tracks each thread's current instruction", not "Java uses the CPU's PC register".
+
+</Mistake>
+
+<Mistake title="&quot;A thread in a native method is stuck or broken&quot;">
+
+`Thread.sleep0(Native Method)` or `Object.wait0(Native Method)` at the top of a stack is usually a perfectly healthy thread that's waiting, as designed. The thread **state** (`TIMED_WAITING`, `WAITING`, `RUNNABLE`) and the Java frames **below** the native frame tell you why it's there.
+
+</Mistake>
+
+<Mistake title="&quot;Native methods run on a separate stack, so they can't cause StackOverflowError&quot;">
+
+The specification allows a separate stack, and allows a `StackOverflowError` from it. In HotSpot it's literally the same stack as the Java frames. Deep recursion that passes through native frames uses the same budget.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Gowtham reads the dump properly">
+
+Back to Friday evening. Gowtham now knows the "Native Method" lines aren't the problem; they're where the threads are *waiting*. So he reads **below** them. Dozens of request threads show the same Java frames under `Object.wait0`: a connection pool's `getConnection`, called from `OrderService.checkout`, line 88. Every request is waiting for a database connection, and none is coming back. One frame further down, he finds the cause: a report job holding all the connections. The pc of each thread told him *exactly* which instruction each thread was paused on.
+
+</Scenario>
+
+- **Thread dumps** (`jcmd <pid> Thread.print`, `jstack`, or a profiler's thread view) are made of exactly what this lesson covered: every thread's stack of frames, each with its position, and native frames marked as such. You'll use them in the JVM tools lesson and the Production module.
+- **Debuggers** set breakpoints at bytecode positions and stop a thread when its pc reaches one; "step over" means "run until the pc reaches the next line's first index".
+- **Crash reports** (`hs_err_pid*.log`) list `j`, `J`, `V` and `C` frames; a crash with a `C` frame on top points at native library code.
+- **Libraries with native code** (compression, cryptography, database or GUI bindings) use JNI or, on newer JDKs, the FFM API. Their frames appear in your stacks as native methods.
+
+### Check your understanding
+
+<Quiz
+  id="pc-per-thread"
+  options={[
+    { text: "Because the bytecode of each method is copied into every thread", why: "Bytecode is stored once and shared; only the position is per thread." },
+    { text: "Because each thread can be executing a different instruction (and a different method) at the same moment", correct: true, why: "JVMS §2.5.1: each thread has its own pc for its own current method. WhereIsEachThread showed three threads in three places." },
+    { text: "Because the pc register holds the thread's local variables", why: "Local variables live in the thread's frames on the JVM stack; the pc only holds the current instruction's position." }
+  ]}
+>
+
+Why does every thread need its own pc register?
+
+</Quiz>
+
+<Quiz
+  id="pc-native-undefined"
+  options={[
+    { text: "Native methods are too fast to track", why: "Speed has nothing to do with it; the method has no bytecode at all." },
+    { text: "A native method has no bytecode (javap shows no Code section), so there's no JVM instruction for the pc to hold", correct: true, why: "JVMS §2.5.1 makes the pc undefined for native methods. StackWalker reports a negative bytecode index; stack traces print (Native Method)." },
+    { text: "The JVM hides native frames for security reasons", why: "Native frames do appear, with class and method names. Only the position and line are missing." }
+  ]}
+>
+
+Why does a stack trace print `Thread.sleep0(Native Method)` instead of a line number?
+
+</Quiz>
+
+<Quiz
+  id="pc-caller-position"
+  options={[
+    { text: "0, because main is paused", why: "A paused frame keeps its position; it doesn't reset." },
+    { text: "10, the invokestatic shelve instruction it's waiting on", correct: true, why: "A caller's frame is 'at' its call instruction until the callee returns; it then continues at 13." },
+    { text: "13, the instruction after the call", why: "13 is where main will resume, but while shelve runs, WhereAmI reported index 10." }
+  ]}
+>
+
+In `WhereAmI`, while `shelve` is running, what bytecode index does `StackWalker` report for `main`?
+
+</Quiz>
+
+<Quiz
+  id="pc-hotspot-stack"
+  options={[
+    { text: "In a separate native method stack that -Xss doesn't affect", why: "The spec allows separate stacks, but HotSpot puts Java and native frames on one thread stack, sized by -Xss." },
+    { text: "On the same thread stack as the Java frames, interleaved in call order", correct: true, why: "Oracle's troubleshooting guide: 'Java methods share stack frames with C/C++ native code'. ThroughNative showed Java → native → Java on one stack." },
+    { text: "In the heap, like objects", why: "Native frames are ordinary C stack frames; only virtual threads' Java frames are copied to the heap when unmounted, and a virtual thread running native code is pinned instead (JEP 444)." }
+  ]}
+>
+
+A HotSpot platform thread calls a native method, which calls back into Java. Where is the native method's frame?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is the PC register in the JVM, and what does it hold for a native method?" level="Mid" followUp="If there's only one pc per thread, how does the JVM know where to continue a caller after a method returns?">
+
+Each JVM thread has its own pc (program counter) register, which holds the address of the JVM instruction the thread is executing in its current method, the method whose frame is on top of its stack. It's per thread because threads run independently and can be anywhere in any method. For a native method the value is undefined (JVMS §2.5.1): native methods have no bytecode, so there's no instruction to point to; stack traces show `(Native Method)` and `StackWalker` reports a negative bytecode index. For the follow-up: each caller's resume position is kept with the caller's frame when it invokes another method. The spec doesn't say how; HotSpot's interpreter saves its bytecode pointer into a slot of the interpreter frame before calling out, and compiled code uses return addresses plus PcDesc tables to map back to bytecode indexes.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Does HotSpot have a separate native method stack?" level="Senior" followUp="What does that mean for -Xss and for crashes in native code?">
+
+Not as a separate area. The JVMS describes native method stacks as optional, conventional C stacks, typically per thread, separate from the JVM stack in the model. HotSpot uses one OS thread stack per platform thread and puts interpreted, compiled, VM-internal and native frames on it together; the troubleshooting guide says Java methods share stack frames with C/C++ native code. So `-Xss` sizes both kinds of frames together. Java code checks for spare room (shadow pages) before calling into native code, but native code that overruns the stack causes a fatal crash rather than a `StackOverflowError`. That's one reason to keep native code shallow, or to raise `-Xss` for threads that run heavy native code.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How does a Java native method get connected to its C implementation?" level="Mid" followUp="What happens if the library was never loaded?">
+
+The method is declared with the `native` modifier and no body, so it has no `Code` attribute. A class typically loads its library with `System.loadLibrary` in a static initializer. Before the method runs, the JVM binds it (JVMS §5.6) to a C function (HotSpot does it lazily, the first time the method is called), using JNI's name mapping: `Java_` + escaped class name + `_` + escaped method name, with the parameter descriptor appended for overloads; a library can also register functions explicitly with `RegisterNatives`. If no implementation is found, the call throws `UnsatisfiedLinkError`, as `MissingNative` showed. Since JDK 22 the FFM API (JEP 454) can call C functions without writing JNI glue code.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Find a native frame yourself">
+
+Write a small program where a thread is inside a native method you didn't write, and print that thread's stack from another thread, like `WhereIsEachThread`. Use something other than `sleep` or `wait`: a thread that waits for a network connection that never comes, with `new ServerSocket(0).accept()` (port 0 means "any free port"). Predict which frames will be native and which will have line numbers, and what the thread's **state** will be, then run it.
+
+<Hint n={1}>Create the `ServerSocket` in `main`, start a daemon thread that calls `accept()` on it, wait until that thread's top stack frame is native, then call `getStackTrace()` on it from `main` and print `isNativeMethod()` for each element, plus `getState()`.</Hint>
+
+<Hint n={2}>Expect the top frame to be native: waiting for a network connection is something only the operating system can do. Everything below, down to your lambda, is Java with line numbers. For the state, ask yourself: can the JVM tell that the C code is waiting?</Hint>
+
+<Solution>
+
+Here is one solution, `WhereIsTheReader`, and its real output on JDK 21:
+
+<CodeExample src="jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereIsTheReader.java" output />
+
+The top frame is the native `sun.nio.ch.Net.accept` (an internal JDK class: its exact name is an implementation detail and can change between versions), with no line. Below it are Java frames with lines: `NioSocketImpl.accept`, several `ServerSocket` methods, and finally our lambda at line 8. The surprise is the state: **`RUNNABLE`**, not `WAITING`. A thread blocked inside native I/O looks "running" to the JVM, because the JVM can't see what the native code is doing. That's a classic thread-dump trap: a `RUNNABLE` thread with a native socket or file read on top is usually waiting for data, not burning CPU.
+
+**Try it in a terminal:** replace `server.accept()` with `System.in.read()` and run the program without typing anything. You get the same picture with a native file read on top. (It only blocks when standard input is a terminal: if input is redirected from an empty file, `read()` returns -1 at once and the thread ends.)
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Thread.sleep(10_000);   // on a platform thread`}>
+
+1. **Bytecode:** the caller executes `invokestatic Thread.sleep`. Its frame is paused at that index; its resume point is saved with the frame (HotSpot's interpreter saves its bytecode pointer into the frame).
+2. **`sleep` runs in Java:** a new frame, the pc starts at index 0 of `Thread.sleep`. It checks the argument, records a monitoring event, sees a platform thread, and reaches line 509: `invokestatic sleep0`.
+3. **Into native code:** `sleep0` is `native`, with no bytecode. HotSpot calls the C++ function bound to it. From now on the JVM pc is **undefined**; stack traces show `Thread.sleep0(Native Method)`.
+4. **Same stack:** in HotSpot the C++ frames go on the same OS thread stack as the Java frames below them.
+5. **The OS suspends the thread** for 10 seconds. The thread's state is `TIMED_WAITING`.
+6. **Return:** the C++ code returns, the native frame is popped, `sleep`'s frame becomes current again after line 509, the `finally` block runs, and the caller resumes at the instruction after its `invokestatic`.
+
+</TraceThisLine>
+
+<Summary>
+
+- Every JVM thread has its own **pc register**: the address of the instruction it is executing in its **current method** (JVMS §2.5.1). Callers keep their own resume positions in their frames.
+- For a **native method** the pc is **undefined**: native methods have no bytecode (no `Code` attribute). Stack traces print `(Native Method)`; `StackWalker` returns a negative bytecode index.
+- **Native method stacks** are optional, conventional C stacks, typically per thread (JVMS §2.5.6). **HotSpot** puts Java and native frames on **one** thread stack, sized by `-Xss`.
+- Native methods are bound to C code through **JNI** name mapping (or, since JDK 22, called with the FFM API); a missing implementation fails with `UnsatisfiedLinkError` (in HotSpot, at the first call).
+- **HotSpot impl:** the interpreter keeps a bytecode pointer in a register (`r22` on ARM64, `r13` on x86-64) and saves it in the frame; compiled code maps machine addresses back to bytecode indexes with PcDescs; `LineNumberTable` turns indexes into lines.
+
+</Summary>
+
+</Layer>

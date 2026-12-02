@@ -1,0 +1,189 @@
+code: M12
+slug: security
+order: 12
+title: Spring Security
+shortTitle: Spring Security
+evolutionStage: 5
+why: Every real API must know who the caller is and what they may do. Spring Security is a Servlet filter chain plus proxies, and this module shows it that way.
+requires: M05.C4, M07.C3–C4, M09, M10
+chapters:
+  - code: C1
+    slug: security-fundamentals
+    title: Security fundamentals
+    lessons:
+      - code: L1
+        slug: authentication-vs-authorization
+        title: Authentication vs authorization
+        status: planned
+      - code: L2
+        slug: threat-model-basics
+        title: Threat model basics
+        status: planned
+        outline:
+          - OWASP Top 10 overview
+      - code: L3
+        slug: password-storage
+        title: Password storage
+        status: planned
+        outline:
+          - hashing, salting, adaptive hashing (bcrypt/argon2)
+          - Never encryption
+  - code: C2
+    slug: architecture
+    title: Architecture
+    lessons:
+      - code: L1
+        slug: how-spring-security-plugs-into-the-servlet
+        title: How Spring Security plugs into the Servlet container
+        status: planned
+        outline:
+          - DelegatingFilterProxy → FilterChainProxy → SecurityFilterChains
+        visualizations:
+          - security-filter-chain
+      - code: L2
+        slug: the-important-filters-in-order
+        title: The important filters in order
+        status: planned
+      - code: L3
+        slug: securitycontext-and-securitycontextholder
+        title: SecurityContext and SecurityContextHolder
+        status: planned
+        outline:
+          - ThreadLocal strategy
+        prerequisites:
+          - concurrency/concurrent-collections-internals/threadlocal
+      - code: L4
+        slug: configuring-securityfilterchain-beans
+        title: Configuring SecurityFilterChain beans
+        status: planned
+        outline:
+          - (lambda DSL)
+  - code: C3
+    slug: authentication
+    title: Authentication
+    lessons:
+      - code: L1
+        slug: authenticationmanager-providermanager-and-authenticationprovider
+        title: AuthenticationManager, ProviderManager and AuthenticationProvider
+        status: planned
+        visualizations:
+          - authentication-flow
+      - code: L2
+        slug: userdetailsservice-and-passwordencoder
+        title: UserDetailsService and PasswordEncoder
+        status: planned
+      - code: L3
+        slug: form-login-and-session-based-authentication
+        title: Form login and session-based authentication
+        status: planned
+        related:
+          - servlets/state-and-sessions
+      - code: L4
+        slug: http-basic-and-why-its-limited
+        title: HTTP Basic and why it's limited
+        status: planned
+  - code: C4
+    slug: authorization
+    title: Authorization
+    lessons:
+      - code: L1
+        slug: roles-vs-authorities
+        title: Roles vs authorities
+        status: planned
+      - code: L2
+        slug: request-level-authorization-rules
+        title: Request-level authorization rules
+        status: planned
+      - code: L3
+        slug: method-security
+        title: Method security
+        status: planned
+        outline:
+          - "@PreAuthorize"
+          - Implemented with AOP proxies
+        related:
+          - spring/aop
+  - code: C5
+    slug: stateless-and-token-based-security
+    title: Stateless and token-based security
+    lessons:
+      - code: L1
+        slug: sessions-vs-tokens
+        title: Sessions vs tokens
+        status: planned
+        outline:
+          - Scaling trade-offs
+      - code: L2
+        slug: jwt-structure-and-verification
+        title: JWT structure and verification
+        status: planned
+        outline:
+          - header.payload.signature
+          - Signing algorithms
+          - Expiry
+          - Revocation problems
+        visualizations:
+          - jwt-anatomy
+      - code: L3
+        slug: resource-server-with-jwt
+        title: Resource server with JWT
+        status: planned
+        outline:
+          - Spring's OAuth2 resource server support
+      - code: L4
+        slug: oauth-20
+        title: OAuth 2.0
+        status: planned
+        outline:
+          - Roles
+          - Authorization code flow with PKCE
+        visualizations:
+          - oauth2-code-flow
+      - code: L5
+        slug: openid-connect
+        title: OpenID Connect
+        status: planned
+        outline:
+          - ID tokens
+          - Login with an identity provider
+  - code: C6
+    slug: web-attacks-and-defenses
+    title: Web attacks and defenses
+    lessons:
+      - code: L1
+        slug: csrf
+        title: CSRF
+        status: planned
+        outline:
+          - Attack demo
+          - When to disable (stateless APIs) and why
+        visualizations:
+          - csrf-attack
+      - code: L2
+        slug: cors
+        title: CORS
+        status: planned
+        outline:
+          - same-origin policy
+          - Preflight requests
+          - Configuring CORS correctly
+      - code: L3
+        slug: xss-injection-and-security-headers
+        title: XSS, injection and security headers
+        status: planned
+      - code: L4
+        slug: security-exception-handling
+        title: Security exception handling
+        status: planned
+        outline:
+          - AuthenticationEntryPoint, AccessDeniedHandler
+      - code: L5
+        slug: testing-security
+        title: Testing security
+        status: planned
+        outline:
+          - "@WithMockUser, MockMvc security"
+      - code: L6
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

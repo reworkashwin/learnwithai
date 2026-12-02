@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/FailedInitOn17.java",
+  "command": "javac --release 17 FailedInitOn17.java   (JDK 21.0.11)\n$ java -cp <classes> FailedInitOn17   (JDK 17.0.20.1+0)",
+  "javaVersion": "17.0.20.1+0 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:48.250Z",
+  "exitCode": 0,
+  "stdout": "attempt 1: java.lang.ExceptionInInitializerError\n    cause: java.lang.IllegalStateException: no tax rate configured for 'gst'\nattempt 2: java.lang.NoClassDefFoundError: Could not initialize class FailedInitOn17$TaxRates\n    cause: java.lang.ExceptionInInitializerError: Exception java.lang.IllegalStateException: no tax rate configured for 'gst' [in thread \"main\"]\nClass.forName of a class that doesn't exist: java.lang.ClassNotFoundException: com.bookshelf.TaxRates\n",
+  "stderr": "",
+  "nondeterministic": false
+}

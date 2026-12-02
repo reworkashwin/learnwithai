@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/method-invocation-bytecodes/StaleMethod.java",
+  "command": "java StaleMethod.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:41:37.602Z",
+  "exitCode": 0,
+  "stdout": "Run 1: Checkout and Log v1, compiled together\nCheckout started\nv1 info: order {}\nCheckout finished\nRun 2: the old Checkout.class with Log v2\nCheckout started\njava.lang.NoSuchMethodError: 'void Log.info(java.lang.String, java.lang.Object[])'\n",
+  "stderr": "",
+  "nondeterministic": false
+}

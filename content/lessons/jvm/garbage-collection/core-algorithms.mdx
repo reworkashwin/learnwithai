@@ -1,0 +1,642 @@
+<Layer n={1} title="The collector knows what's dead. Now what?">
+
+<Scenario title="Gowtham reads a full GC, phase by phase">
+
+Gowtham is still tuning Bookshelf's search service. On a test machine he tries the Serial collector and turns on phase logging. Every full collection prints four lines:
+
+`Phase 1: Mark live objects` · `Phase 2: Compute new object addresses` · `Phase 3: Adjust pointers` · `Phase 4: Move objects`
+
+Phase 1 he recognizes from the last lesson. But the other three puzzle him. *"Once it knows which objects are dead, why not just mark their memory as free and be done? Why compute new addresses, rewrite pointers and move live objects around? That sounds like three times the work."* And when he opens the HotSpot source to find out, the class doing all this moving is called… `GenMarkSweep`.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Marking dead memory as free works, and it's the cheapest way to reclaim. But the free memory is then scattered in holes between live objects. Allocation must search a list of holes instead of bumping a pointer, and a large object may not fit in <em>any</em> hole even when plenty of memory is free in total: <strong>fragmentation</strong>. Moving the live objects together (compaction) or copying them to a fresh area gets one big contiguous free block back, at the price of moving objects and rewriting every reference to them. That's what phases 2–4 do. The class name is history: it says "mark-sweep", but the algorithm is mark-compact.
+</>}>
+
+Suppose the collector only marked dead objects' memory as free. What could go wrong for the *next* allocation, especially a large one?
+
+</ThinkFirst>
+
+### What you already know, and what this lesson adds
+
+You know why Java collects garbage (<LessonLink to="jvm/garbage-collection/why-automatic-memory-management" />) and how the mark phase finds live objects (<LessonLink to="jvm/garbage-collection/gc-roots-and-reachability-analysis" />). You also know that HotSpot allocates by bumping a pointer through contiguous free space (<LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" />). This lesson covers the second half of a collection, **reclaiming**, in the three classic ways:
+
+- **Mark-sweep:** leave live objects in place and list the holes. Cheap, but it fragments.
+- **Mark-compact:** slide live objects together. One free block, but several passes and every reference rewritten.
+- **Copying:** copy live objects to an empty space. Fast and compacting, but it needs spare space.
+
+Then which HotSpot 21 collector uses which, in real logs and real source, and what each one costs.
+
+</Layer>
+
+<Layer n={2} title="The idea: three ways to tidy a bookshelf">
+
+<Analogy
+  title="After the returned books are taken away"
+  breaks={<>Books are taken off the shelf one by one; a collector reclaims all dead objects of a collection at once. Readers find a book by its title, but a program finds an object only by its <em>address</em>, so when an object moves, every reference to it must be rewritten, which a bookshelf never needs. And the copying shelf isn't free furniture: in memory, the empty second shelf is memory the program can't use for anything else.</>}
+>
+
+A long shelf holds Bookshelf's display copies, side by side. The librarian has marked which books are still wanted; the rest are to be removed. Three ways to tidy up:
+
+1. **Leave gaps.** Take the unwanted books out and write down each gap: "slot 3, two books wide; slot 8, two books wide…". Fast. But a new, thick atlas may not fit in any gap, even though the gaps together would hold it. *(Mark-sweep.)*
+2. **Slide everything left.** Push all wanted books to the left end, keeping their order, so all free space is one block on the right. The atlas fits. But every book moved, and any catalogue card saying "Dune is at slot 5" must be corrected. *(Mark-compact.)*
+3. **Use a second, empty shelf.** Carry each wanted book to the empty shelf, one after another, then declare the whole old shelf empty. You never even touch the unwanted books. But you always need a second shelf as big as the first, and it sits empty most of the time. *(Copying.)*
+
+</Analogy>
+
+The vocabulary:
+
+- <Term id="mark-sweep">Mark-sweep</Term>: mark live objects, then **sweep** the heap, turning every dead object's memory into free chunks. Objects never move.
+- A <Term id="free-list">free list</Term>: the list of free chunks (address and size) that a non-moving collector hands allocations from.
+- <Term id="fragmentation">Fragmentation</Term>: free memory split into pieces too small for the request at hand, even though their total is large enough.
+- <Term id="mark-compact">Mark-compact</Term>: mark, then **slide** live objects together so the free memory becomes one contiguous block.
+- A <Term id="forwarding-pointer">forwarding pointer</Term>: an object's new address, recorded with the object (in HotSpot, in its header) while the collector moves it, so references can be redirected.
+- <Term id="copying-collection">Copying collection</Term>: copy every reachable object into an empty space, then treat the whole old space as free.
+
+<Recap>
+
+- All three start from "which objects are live". They differ in what happens to the memory around them.
+- Sweep: nothing moves, holes are listed, fragmentation follows.
+- Compact: live objects slide together; copying: live objects move to an empty space. Both give one contiguous free block and both must rewrite references.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you see: real collectors, real phases, real moves">
+
+### Which collector does what: the logs
+
+The same small program (40 MB of 1 KB pages, every tenth one kept, then `System.gc()`) run with three HotSpot 21 collectors and `-Xlog:gc,gc+phases`. First Serial:
+
+<CodeExample src="jvm/garbage-collection/core-algorithms/SerialPhases.java" output />
+
+One possible output (counts, sizes and times vary). Two kinds of collection appear:
+
+- **`Pause Young (Allocation Failure)`**: the young part of the heap filled up and was collected by **copying** live objects out of it (Serial's young collector, *DefNew*). No phases are printed: it's one copying pass.
+- **`Pause Full (System.gc())`** with **four phases**: mark, compute new addresses, adjust pointers, move. That's **mark-compact**, exactly the four steps you'll trace in Layer 5.
+
+Now Parallel, the multi-threaded throughput collector:
+
+<CodeExample src="jvm/garbage-collection/core-algorithms/ParallelPhases.java" output />
+
+Different phase names, same family: *Marking Phase*, *Summary Phase* (compute where everything goes), *Adjust Roots*, *Compaction Phase*. Parallel's full GC is a parallel **mark-compact**; its young collections are parallel **copying**. (It also ran a young collection first for `System.gc()`.)
+
+And G1, the default:
+
+<CodeExample src="jvm/garbage-collection/core-algorithms/G1FullPhases.java" output />
+
+The young pause is G1's **evacuation** (copying live objects out of regions). The full collection is a parallel **mark-compact** in five phases: mark, prepare compaction, adjust pointers, compact, reset metadata.
+
+### Objects really move
+
+If collectors move objects, can a program see it? Not through normal Java: a reference is opaque. This experiment cheats on purpose, with `sun.misc.Unsafe` (an internal, unsupported API that real code should never use), to read the raw 32-bit value stored in an array slot that refers to a `Book`. With compressed references that value is an encoded address.
+
+<PredictOutput
+  id="gc3-moves"
+  src="jvm/garbage-collection/core-algorithms/ObjectsMove.java"
+  options={[
+    { text: "moved by the young GCs: false; moved by the full GC: false: objects never move in Java", why: "The Java language doesn't let you see addresses, but HotSpot's collectors do move objects. The raw reference value changed." },
+    { text: "moved by the young GCs: true; moved by the full GC: true; same title, same identity hash", correct: true, why: "Serial's young collection copied the Book out of eden; the full GC's compaction moved it again. Every reference (here the array slot) was updated, and the identity hash survives because it is stored in the object's header, not computed from the address." },
+    { text: "moved by both, but the identity hash changed", why: "System.identityHashCode is computed once and stored in the object's mark word; moving the object copies the header, so the hash stays the same." },
+    { text: "a crash: the array slot points to the old address", why: "The collector rewrites every reference to a moved object: roots, fields, array elements. That's the adjust step." }
+  ]}
+>
+
+The program runs with the Serial collector. It fills the young generation with garbage (so young collections run), then calls `System.gc()` (a full collection). Did the `Book` move? Is it still the same object?
+
+</PredictOutput>
+
+One possible output (the raw values differ on every run). Three facts in four lines:
+
+- **Young collections moved it** (copying), and **the full collection moved it again** (compaction).
+- **The array slot was updated each time**, so `SLOT[0]` still leads to the same `Book`, title intact.
+- **`System.identityHashCode` didn't change**: it's stored in the object's header the first time it's asked for (<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />), not derived from the address. That's why a moving collector and identity hash codes can coexist.
+
+### Which collector is running here?
+
+`-XX:+PrintFlagsFinal` prints every flag's final value; filtered to the collector selections and two flags you'll meet in Layer 8:
+
+<CodeExample src="jvm/garbage-collection/core-algorithms/CollectorFlags.java" output />
+
+On this machine `UseG1GC` is `true` and marked `{ergonomic}`: the JVM chose G1 itself. `G1HeapRegionSize` was also picked ergonomically. `MarkSweepDeadRatio` and `MarkSweepAlwaysCompactCount` are Serial's "dead wood" settings (Layer 8).
+
+<Recap>
+
+- HotSpot 21: young collections **copy** (Serial, Parallel, G1); full collections **mark-compact** (Serial in 4 phases, Parallel, G1 in 5 phases).
+- Objects really move; references are rewritten; identity hash codes stay because they live in the header.
+- `-Xlog:gc+phases` shows the phases; `-XX:+PrintFlagsFinal` shows which collector ergonomics picked.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: what each algorithm needs">
+
+Each algorithm needs a few data structures besides the objects themselves:
+
+| | Mark-sweep | Mark-compact (sliding) | Copying (Cheney) |
+|---|---|---|---|
+| Liveness | mark bit per object | mark bit per object | "has it been copied?" (a forwarding pointer) |
+| Free memory afterwards | a **free list** of chunks | one block above a **top** pointer | one block above a **free** pointer in the new space |
+| Moving | never | live objects slide toward the bottom, order kept | live objects copied to the other space, breadth-first order |
+| Bookkeeping while moving | none | a **forwarding address** per live object | a **forwarding pointer** left in each old copy; **scan** and **free** pointers |
+| Passes over the heap | mark + 1 sweep | mark + 3 (compute, adjust, move) | 1 (copying *is* the marking) |
+| Extra space | none | none | an empty space as big as the live data can get |
+
+<Figure caption="Teaching model of one heap after each algorithm, starting from the same 20-word heap where Tmp1, Tmp2 and Tmp3 are dead. Numbers are word addresses. Sweep leaves three 2-word holes; compaction leaves one 6-word block at the top; copying fills the bottom of the other space in breadth-first order and leaves the whole old space free.">
+
+```text
+before:     |Library 0-2|Tmp1 3-4|Dune 5-7|Tmp2 8-9|Herbert 10-11|Tmp3 12-13|Cart 14-15|Order 16-19|
+mark-sweep: |Library    |free 2  |Dune    |free 2  |Herbert      |free 2    |Cart      |Order      |   largest hole: 2
+compact:    |Library 0-2|Dune 3-5|Herbert 6-7|Cart 8-9|Order 10-13|free 14-19 (6)|
+copying:    from-space 0-19: all free     to-space: |Library 20-22|Dune 23-25|Cart 26-27|Herbert 28-29|Order 30-33|free 34-39|
+```
+
+</Figure>
+
+Every component in the picture:
+
+- **Free list (sweep):** three separate 2-word chunks. A request for 4 words fails, though 6 are free.
+- **Top / free pointer (compact, copying):** everything above it is free, so the next allocation is a bump, exactly like a TLAB.
+- **Order:** compaction keeps the original order (`Library, Dune, Herbert, Cart, Order`); copying produces breadth-first order from the roots (`Library`, then its fields `Dune` and `Cart`, then their fields `Herbert` and `Order`).
+
+### How HotSpot 21's collectors map onto them
+
+<Fidelity level="impl" label="HotSpot 21" /> Each row is backed by the real log above and the source it links:
+
+| Collector | Young collection | Full collection |
+|---|---|---|
+| **Serial** | copying, Cheney-style scan (`DefNewGeneration`, [defNewGeneration.cpp L921–965](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L921-L965)) | sliding mark-compact in 4 phases (`GenMarkSweep`, [genMarkSweep.cpp L89–101](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/genMarkSweep.cpp#L89-L101)) |
+| **Parallel** | parallel copying (`PSScavenge`) | parallel mark-compact: marking, summary, compaction ([psParallelCompact.hpp L876–897](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psParallelCompact.hpp#L876-L897)) |
+| **G1** | evacuation: copying live objects out of selected regions (also for *mixed* collections of old regions) | parallel mark-compact in 5 phases ([g1FullCollector.cpp L206–224](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1FullCollector.cpp#L206-L224)) |
+| **ZGC** | marking and relocation (copying) done concurrently with the application: the ZGC lesson | |
+
+The G1 tuning guide describes its main mechanism in exactly this vocabulary: *"G1 reclaims space mostly by using evacuation: live objects found within selected memory areas to collect are copied into new memory areas, compacting them in the process. After an evacuation has been completed, the space previously occupied by live objects is reused for allocation by the application."* And its fallback: *"G1 performs an in-place stop-the-world full heap compaction (Full GC) like other collectors."* ([JDK 21 GC tuning guide, G1](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html))
+
+**No HotSpot 21 collector uses plain mark-sweep for the Java heap.** The last one that did, CMS (Concurrent Mark Sweep), was removed in JDK 14 ([JEP 363](https://openjdk.org/jeps/363)).
+
+<Recap>
+
+- Sweep needs a free list; compaction needs forwarding addresses and three passes; copying needs a second space and scan/free pointers.
+- HotSpot 21: young = copying everywhere; full = mark-compact (Serial, Parallel, G1); ZGC relocates concurrently. CMS, the mark-sweep collector, is gone since JDK 14.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: one heap, three algorithms">
+
+The simulator runs all three on the same heap: the 20-word heap from the figure. `shelf` (a static field) → `Library` → `Dune` and `Cart`; `Dune` → `Herbert`; `Cart` → `Order`; `Tmp1`, `Tmp2`, `Tmp3` are garbage sitting between them. After the collection, the program asks for one more object: `new Review` of 4 words. Choose the algorithm with the buttons, or pick the presets **"Mark-sweep: holes and fragmentation"**, **"Mark-compact: slide, forward, adjust"** and **"Copying: Cheney's breadth-first scan"**.
+
+<Viz id="gc-algorithms" preset="Mark-sweep: holes and fragmentation" />
+
+How to read it: each object is a block, as wide as its size in words, with its address underneath (`@5`) and where its fields point; *Advanced* view shows the raw addresses stored in the fields and the forwarding address, so you can watch references being rewritten. Free chunks are hatched. A `◀ here`, `◀ scan` or `◀ free` marker shows where the collector's walk is. (A **teaching model**: one GC thread, sizes in words, addresses illustrative. Which objects survive each preset is checked against a real JDK 21 run of the same graph, and the model's tests check that no live object is lost, no dead one kept, and every reference updated.)
+
+All three begin with the mark phase from the previous lesson (copying folds it into the copy). The black objects at the end are `Library`, `Dune`, `Herbert`, `Cart`, `Order`.
+
+### Mark-sweep
+
+<Steps>
+<Step title="1. Sweep in address order">
+
+**What:** the sweeper walks from address 0 to the end. `Library` is marked: leave it, clear its mark. `Tmp1` (3–4) is unmarked: put a 2-word chunk at 3 on the free list. And so on for every object. **Why:** the only way to find dead objects' memory without moving anything is to walk past every object, dead or alive. **What changed:** free list `@3+2 @8+2 @12+2`. Live objects stayed exactly where they were. **Notice:** the sweep visits **dead objects too**, unlike marking. Its cost grows with the heap, not just the live data. Neighbouring dead objects would be merged into one chunk (try the preset "Roots of every kind": dead `Tmp` and `Hamlet` sit side by side and become one 3-word chunk, which then merges with the never-used space at the end of the heap).
+
+</Step>
+<Step title="2. new Review (4 words) fails">
+
+**What:** first fit walks the free list for a chunk of at least 4 words. There's none: 6 words are free, the largest hole has 2. **Why:** an object must be contiguous. **What changed:** nothing; the allocation fails. **Notice:** this is fragmentation: *enough* memory, in the *wrong shape*. A real non-moving collector would now have to grow the heap or fall back to compacting it.
+
+</Step>
+</Steps>
+
+### Mark-compact (sliding, the way Serial's full GC does it)
+
+<Steps>
+<Step title="Phase 2. Compute new addresses">
+
+**What:** walk in address order with a pointer `compactTop`, starting at 0. `Library` is live: its new address is 0 (it doesn't move). `Tmp1` is dead: skip. `Dune`: new address 3. `Herbert`: 6. `Cart`: 8. `Order`: 10. Each new address is written into the object's header as its forwarding address. **Why:** every live object must know where it will go before anything moves, so the references can be fixed first. **What changed:** only headers. **Notice:** the new address is the sum of the sizes of the live objects before it: the live objects keep their order.
+
+</Step>
+<Step title="Phase 3. Adjust pointers">
+
+**What:** rewrite every reference to hold the target's forwarding address: the root `shelf` (0 → 0), `Library`'s fields (Dune 5 → 3, Cart 14 → 8), `Dune`'s field (Herbert 10 → 6), `Cart`'s field (Order 16 → 10). **Why:** after the move, old addresses will hold other objects (or nothing). **What changed:** every reference now points where its object *will* be; the objects themselves haven't moved yet. **Notice:** the collector must visit the roots again and every live object's fields. That's the price of moving.
+
+</Step>
+<Step title="Phase 4. Move objects">
+
+**What:** walk in address order once more, copying each live object down to its forwarding address: `Dune` 5 → 3, `Herbert` 10 → 6, `Cart` 14 → 8, `Order` 16 → 10. **Why:** objects only ever move *down*, and they're moved in address order, so a move never overwrites a live object that hasn't moved yet. **What changed:** all live objects sit in words 0–13; words 14–19 are one free block. **Notice:** `Library` didn't move at all: nothing dead lay before it.
+
+</Step>
+<Step title="new Review at 14">
+
+**What:** bump the pointer: `Review` goes at 14, top becomes 18. **Why:** the free space is contiguous again. **Notice:** the same 6 free words that failed under mark-sweep now hold the 4-word object easily.
+
+</Step>
+</Steps>
+
+### Copying (Cheney's algorithm)
+
+<Steps>
+<Step title="1. Copy what the roots refer to">
+
+**What:** to-space (words 20–39) is empty; `scan` and `free` both point to 20. `shelf` refers to `Library`: copy it to 20, leave the forwarding address 20 in the old copy's header, and set `shelf` to 20. `free` moves to 23. **Why:** roots are where reachability starts. **What changed:** one grey copy (copied, fields not scanned: they still hold from-space addresses). **Notice:** there was no separate mark phase. Being copied *is* being marked.
+
+</Step>
+<Step title="2. Scan Library">
+
+**What:** `scan` reaches `Library` (20). Its fields point to `Dune` (5) and `Cart` (14): neither is copied yet, so copy `Dune` to 23 and `Cart` to 26, and rewrite `Library`'s fields to 23 and 26. `Library` is black; `scan` moves to 23. **Why:** scanning a copy discovers and copies everything it refers to. **What changed:** grey copies between `scan` and `free`: `Dune`, `Cart`. **Notice:** the region between `scan` and `free` *is* the grey set; no separate stack is needed. That's Cheney's insight.
+
+</Step>
+<Step title="3. Scan Dune, Cart, Herbert, Order">
+
+**What:** `Dune` copies `Herbert` (28); `Cart` copies `Order` (30); `Herbert` and `Order` have no fields. If a field pointed to an object already copied, the forwarding pointer in its old header would give the new address immediately (try the preset "Copying: a cycle is copied once"). **Why:** every copy is scanned exactly once. **What changed:** `scan` catches up with `free` at 34. **Notice:** the copies are in **breadth-first** order: `Library`, its fields `Dune` and `Cart`, then theirs.
+
+</Step>
+<Step title="4. Flip">
+
+**What:** to-space becomes the active space. All of from-space, the garbage included, is free in one go. **Why:** everything live has been copied out. **What changed:** live objects in 20–33, free 34–39; `new Review` goes at 34. **Notice:** the collector **never looked at** `Tmp1`, `Tmp2` or `Tmp3`. Copying costs time in proportion to the live data only. The price is the second space.
+
+</Step>
+</Steps>
+
+<WhatIf q="almost everything were garbage?">
+
+Pick the preset **"Nothing reachable"**: copying copies nothing, scans nothing, flips, done. A sweep would still walk every dead object, and compaction would still compute and walk. This is why young collections, where most objects are already dead, use copying: the next lesson, on generations, builds on exactly this.
+
+</WhatIf>
+
+<WhatIf q="nothing were garbage?">
+
+Pick **"Everything live: compaction moves nothing"**: every object's forwarding address equals its current address, so nothing slides. HotSpot's Serial compactor has the same shortcut: an object that isn't moving gets its normal header back instead of a forwarding pointer (Layer 8). Copying, in contrast, would copy every live object anyway.
+
+</WhatIf>
+
+<Recap>
+
+- Sweep: walk everything, list the holes; allocation can fail from fragmentation.
+- Compact: compute forwarding addresses, rewrite every reference, slide; one free block, order kept.
+- Copy: copy from the roots, scan copies between `scan` and `free`, flip; cost ∝ live data, breadth-first order, half the space in reserve.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Moving objects under a Java program's feet">
+
+Why may a collector move objects at all, when your program holds references to them? Because of the rules from the first lesson of this chapter:
+
+- **References are opaque.** Java code can copy, compare and follow a reference, never read it as a number. So when the collector rewrites every reference in phase 3 (or while scanning copies), no stale copy of the old address can exist anywhere the program could use it.
+- **Identity survives moving.** `==` compares references, and every reference to the object was rewritten to the same new address, so `a == b` is unaffected. `System.identityHashCode` is stored in the header once computed (`ObjectsMove` showed it unchanged after two moves).
+- **The header is reused while moving.** Compaction and copying write the forwarding address *into the mark word*. A mark word holding something worth keeping (an identity hash, or lock state) is saved aside first and restored afterwards: HotSpot's rule is `return (!is_unlocked() || !has_no_hash());` (`markWord::must_be_preserved`, [markWord.hpp L164–166](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L164-L166)), applied during marking by `MarkSweep::mark_object` ([markSweep.cpp L168–185](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/markSweep.cpp#L168-L185)).
+- **Native code is told objects move.** The JNI specification says *"the garbage collector must be able to move an object referred to by the native code"*, which is why native code holds objects through JNI handles that the collector updates, never through raw addresses.
+
+<Mistake title="Caching anything derived from an address">
+
+Code that turns an object into a number through `Unsafe` (like `ObjectsMove`), or a native library that keeps a raw pointer to a Java array after its JNI call returns, breaks at the next moving collection. Use `System.identityHashCode`, an `IdentityHashMap`, or an explicit id field.
+
+</Mistake>
+
+<Recap>
+
+- Opaque references make moving invisible: every reference is rewritten, `==` still works, identity hashes live in the header.
+- The forwarding address temporarily replaces the mark word; important mark words (hash, lock) are saved and restored.
+- Never keep an address derived from an object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Spec versus HotSpot: the spec doesn't say 'compact'">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+The specification doesn't mention sweeping, compacting or copying. It says the storage management technique *"may be chosen according to the implementor's system requirements"*, and even *"The memory for the heap does not need to be contiguous."* A JVM with a non-moving mark-sweep collector would be just as conforming as HotSpot. What the specification forbids is *observable* effects: a program can't detect a move except through unsupported APIs like `Unsafe`.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "genMarkSweep.cpp (jdk-21.0.11-ga), invoke_at_safepoint", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/genMarkSweep.cpp#L89-L101" }}>
+
+Every HotSpot 21 collector moves objects, because bump-the-pointer allocation (TLABs) needs contiguous free space. The heart of Serial's full GC is four calls, in order (actual source, lines 89–101):
+
+```cpp
+  mark_sweep_phase1(clear_all_softrefs);
+
+  mark_sweep_phase2();
+
+  // Don't add any more derived pointers during phase3
+#if COMPILER2_OR_JVMCI
+  assert(DerivedPointerTable::is_active(), "Sanity");
+  DerivedPointerTable::set_active(false);
+#endif
+
+  mark_sweep_phase3();
+
+  mark_sweep_phase4();
+```
+
+Each function opens with the log message you saw, for example `GCTraceTime(Info, gc, phases) tm("Phase 2: Compute new object addresses", _gc_timer);` ([line 243](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/genMarkSweep.cpp#L243)). The class is called `GenMarkSweep` for historical reasons; what it does is **mark-compact**.
+
+</Impl>
+</SpecVsImpl>
+
+<Recap>
+
+- Spec: any reclamation technique is allowed; moving must be invisible.
+- HotSpot 21: all collectors move; Serial's full GC is `mark_sweep_phase1`–`4`, a mark-compact despite its name.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: forwarding, Cheney's scan, and dead wood">
+
+### Phase 2: the forwarding address goes into the mark word
+
+Serial's compactor computes each live object's destination in `ContiguousSpace::forward` (actual source, `space.cpp` at `jdk-21.0.11-ga`, [lines 270–279](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/space.cpp#L270-L279)):
+
+```cpp
+  // store the forwarding pointer into the mark word
+  if (cast_from_oop<HeapWord*>(q) != compact_top) {
+    q->forward_to(cast_to_oop(compact_top));
+    assert(q->is_gc_marked(), "encoding the pointer should preserve the mark");
+  } else {
+    // if the object isn't moving we can just set the mark to the default
+    // mark and handle it specially later on.
+    q->init_mark();
+    assert(!q->is_forwarded(), "should not be forwarded");
+  }
+```
+
+`compact_top` is the simulator's `compactTop`: the next free word at the bottom. The `else` branch is the "Everything live" preset's shortcut: an object that won't move just gets its normal mark back. Phase 3 is `ContiguousSpace::adjust_pointers` and phase 4 `ContiguousSpace::compact` in the same file ([lines 372–470](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/space.cpp#L372-L470)); phase 2's loop over the whole space, live and dead, is `prepare_for_compaction` ([lines 292–369](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/space.cpp#L292-L369)). A detail from that loop: in the dead memory it skips, it stores a pointer to the next live object, so phases 3 and 4 can jump over dead runs instead of walking them again.
+
+### Serial's young collection: copy, forward, and Cheney's two pointers
+
+`DefNewGeneration::copy_to_survivor_space` copies one object (actual source, [defNewGeneration.cpp lines 927–957](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L927-L957), trimmed with `// …`):
+
+```cpp
+  // Try allocating obj in to-space (unless too old)
+  if (old->age() < tenuring_threshold()) {
+    obj = cast_to_oop(to()->allocate(s));
+  }
+  // …
+  if (obj == nullptr) {
+    obj = _old_gen->promote(old, s);
+    // …
+  } else {
+    // …
+    // Copy obj
+    Copy::aligned_disjoint_words(cast_from_oop<HeapWord*>(old), cast_from_oop<HeapWord*>(obj), s);
+    // …
+    // Increment age if obj still in new generation
+    obj->incr_age();
+    age_table()->add(obj, s);
+  }
+
+  // Done, insert forward pointer to obj in this header
+  old->forward_to(obj);
+```
+
+Two differences from the textbook: the copy goes to a **survivor space** (`to()`) or, if the object is old enough, is **promoted** to the old generation, and every copy **ages**. That's generational collection, the next lesson. The forwarding pointer is the textbook one.
+
+And the scan? Cheney's `scan` pointer is HotSpot's *saved mark*; `free` is the space's `top` (actual source, [space.inline.hpp lines 168–185](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/space.inline.hpp#L168-L185)):
+
+```cpp
+void ContiguousSpace::oop_since_save_marks_iterate(OopClosureType* blk) {
+  HeapWord* t;
+  HeapWord* p = saved_mark_word();
+  assert(p != nullptr, "expected saved mark");
+
+  const intx interval = PrefetchScanIntervalInBytes;
+  do {
+    t = top();
+    while (p < t) {
+      Prefetch::write(p, interval);
+      debug_only(HeapWord* prev = p);
+      oop m = cast_to_oop(p);
+      p += m->oop_iterate_size(blk);
+    }
+  } while (t < top());
+
+  set_saved_mark_word(p);
+}
+```
+
+`p` walks from the saved mark up to `top`, applying the copying closure to every reference field of every object it passes; copying an object raises `top`, so the outer loop runs again until `p` catches up. That's step 3 of the simulator's copying run, in C++.
+
+### Dead wood: Serial deliberately doesn't compact everything
+
+Compacting a nearly-full heap to win back a few holes near the bottom moves a lot of objects for little gain. Serial allows some garbage to stay put, as "dead wood", unless it's time for a full compaction (actual source, [space.inline.hpp lines 93–101](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/space.inline.hpp#L93-L101)):
+
+```cpp
+      // We allow some amount of garbage towards the bottom of the space, so
+      // we don't start compacting before there is a significant gain to be made.
+      // Occasionally, we want to ensure a full compaction, which is determined
+      // by the MarkSweepAlwaysCompactCount parameter.
+      if ((MarkSweep::total_invocations() % MarkSweepAlwaysCompactCount) != 0) {
+        _allowed_deadspace_words = (space->capacity() * ratio / 100) / HeapWordSize;
+      } else {
+        _active = false;
+      }
+```
+
+`ratio` comes from `MarkSweepDeadRatio` (5 by default for Serial: *"Percentage (0-100) of the old gen allowed as dead wood"*, [gc_globals.hpp L663–664](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L663-L664)), and every fourth full collection compacts fully (`MarkSweepAlwaysCompactCount` = 4). You saw both values in `CollectorFlags`' output. Dead runs near the bottom are turned into filler objects that are treated as live and not moved. It's a small, deliberate dose of mark-sweep inside a mark-compact collector: the trade-off of this lesson, tuned by a flag.
+
+<DeepDive title="Parallel's 'summary phase' and the dense prefix">
+
+Parallel's full GC can't slide objects one after another with many threads, because each thread needs to know where its part of the heap goes without waiting for the others. So after marking, its *summary phase* divides the heap into fixed-size regions and computes, for each, how much live data lies before it, which gives every region's destination independently (comment in [psParallelCompact.hpp lines 876–935](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psParallelCompact.hpp#L876-L935)). It also computes a **dense prefix**, *"a portion at the beginning of the space that is not moved"*: the same idea as Serial's dead wood, at region granularity.
+
+</DeepDive>
+
+<History title="CMS, the collector that swept">
+
+HotSpot's Concurrent Mark Sweep collector (CMS, until JDK 13) was a mark-sweep collector for the old generation. The JDK 8 tuning guide lists its last concurrent step as *"Concurrently sweep up the unreachable objects to the free lists used for allocation, using one processor."* Its weakness was this lesson's: *"if an allocation cannot be satisfied with the available free space blocks in the tenured generation, then the application is paused and the collection is completed with all the application threads stopped"* ([JDK 8 GC tuning guide, CMS](https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/cms.html)), a long stop-the-world full collection when fragmentation won. It was deprecated in JDK 9 ([JEP 291](https://openjdk.org/jeps/291)) and removed in JDK 14 ([JEP 363](https://openjdk.org/jeps/363)); G1, which compacts by evacuating regions, replaced it.
+
+</History>
+
+<Recap>
+
+- Serial's compactor writes forwarding addresses into mark words (`forward_to`), skips non-moving objects, and links over dead runs.
+- Serial's young collection is textbook copying plus survivor spaces, ageing and promotion; its scan loop is Cheney's scan/free pair.
+- `MarkSweepDeadRatio` (5) and `MarkSweepAlwaysCompactCount` (4) let some dead wood stay; Parallel's dense prefix is the same idea. CMS swept, fragmented, and was removed in JDK 14.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs: time, space, fragmentation and locality">
+
+### What each phase really costs: a real run
+
+The same experiment as last lesson (almost nothing, 2 million dead objects, 2 million live objects, one full Serial GC each), now with all four phases:
+
+<ThinkFirst answer={<>
+In this run, with 2 million dead objects: phase 1 (mark) about <strong>0.5 ms</strong>, but phase 2 (compute new addresses) about <strong>5.7 ms</strong>, because phase 2 walks the whole used heap, dead objects included. With 2 million live objects, every phase is expensive: mark about <strong>15 ms</strong>, phases 2 and 3 about <strong>6 ms</strong> each, and phase 4 about <strong>8 ms</strong> to move them. Marking follows the live set; walking the heap follows its used size; moving follows what has to move.
+</>}>
+
+With 2 million *dead* objects and nothing to keep: which phase do you expect to be the slowest, mark or compute-new-addresses?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/garbage-collection/core-algorithms/CompactCost.java" output />
+
+One possible output (timings vary; compare their sizes). Mark-compact's cost has two parts: **live data** (marking, adjusting, moving) and **heap size** (the address-order walks). Copying has only the first part.
+
+### The comparison
+
+| | Mark-sweep | Mark-compact | Copying |
+|---|---|---|---|
+| Time | mark ∝ live, sweep ∝ heap | mark ∝ live, 3 walks ∝ heap, moves ∝ live | ∝ live only |
+| Space overhead | none (but fragments) | none | a reserve as big as the live data |
+| Fragmentation | yes | none | none |
+| Allocation afterwards | free-list search | bump-the-pointer | bump-the-pointer |
+| Locality | unchanged, scattered over time | original order kept | breadth-first: related objects end up close |
+| References rewritten | no | all, to moved objects | all |
+| Best when | moving is impossible or too costly | most data is live (old objects) | most data is dead (young objects) |
+
+The last row is the key to the next lesson: a young collection, where most objects are dead, copies; a full collection, where most objects are live, compacts.
+
+Fragmentation also appears in real HotSpot collectors in subtler forms:
+
+- **Parallel's promotion buffers.** *"Each garbage collection thread involved in a minor collection reserves a part of the old generation for promotions and the division of the available space into these "promotion buffers" can cause a fragmentation effect."* ([JDK 21 GC tuning guide, Parallel Collector](https://docs.oracle.com/en/java/javase/21/gctuning/parallel-collector3.html))
+- **G1's humongous objects** are allocated in whole regions and not moved by normal collections, so the tail of a humongous region is wasted, and a big array may find no run of free regions: <LessonLink to="jvm/runtime-data-areas/the-heap" /> showed it.
+- **TLABs' leftover tails** are a small, intentional fragmentation in exchange for fast allocation (<LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" />).
+
+<Mistake title="Reading 'Pause Full' as 'the heap was full of garbage'">
+
+A full collection's pause is dominated by live data and heap walks, not by garbage. A long full GC that frees little means *lots of live data*, and the fix is usually a bigger heap, less live data, or a collector that avoids full GCs, not "less garbage".
+
+</Mistake>
+
+<Recap>
+
+- Real run: marking follows live data, the address-order walks follow heap size (2 million dead objects still cost ~5.7 ms in phase 2), moving follows what moves.
+- Copying ∝ live only but needs reserve space; compaction is space-free but walks the heap; sweeping fragments.
+- Young (mostly dead) → copying; old (mostly live) → compaction. Fragmentation survives in promotion buffers, humongous regions and TLAB tails.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Gowtham explains the four phases">
+
+At the team's Friday demo, Gowtham shows the Serial log and the simulator side by side. Phase 1 marks; phase 2 writes each live object's new address into its header; phase 3 rewrites every reference; phase 4 slides the objects down. "It's called `GenMarkSweep`, but it compacts," he says, "because after compaction allocation is a pointer bump again, and an 8 MB report buffer always fits if 8 MB are free." Ashwin asks why G1's young pauses are so much shorter than the full GC. Gowtham: "Young collections copy, and copying only touches the survivors, which are few. A full GC marks and walks everything." Priya adds that this is exactly what the generational lesson is about.
+
+</Scenario>
+
+- **Reading GC logs:** `Pause Young` = a copying collection (cost ∝ survivors); `Pause Full` = mark-compact (cost ∝ live data + heap walks). `-Xlog:gc+phases` tells you which phase dominates.
+- **Native interop:** never keep raw addresses of Java objects; objects move.
+- **Capacity planning:** copying collectors need headroom for survivors; fragmentation-prone allocations (very large arrays) deserve a look at G1's region size.
+- **Connections:** next, generations (why young copying works so well), then pauses, G1's region evacuation and ZGC's concurrent relocation.
+
+### Check your understanding
+
+<Quiz
+  id="gc3-fragmentation"
+  options={[
+    { text: "The heap is full: 6 free words aren't enough for a 4-word object", why: "6 is more than 4. The problem is the shape of the free space, not the amount." },
+    { text: "Fragmentation: the free memory is three 2-word holes, and an object needs contiguous memory", correct: true, why: "Mark-sweep left the free space where the dead objects were. Compaction or copying would turn the same 6 words into one block, as the other two presets show (Review at 14, or at 34)." },
+    { text: "The free list is corrupted because Tmp2 was swept before Tmp3", why: "Sweep order doesn't matter; the chunks are correct, just small." },
+    { text: "Mark-sweep can't allocate after a collection until the next collection", why: "It allocates from the free list right away; it just needs a chunk that's big enough." }
+  ]}
+>
+
+After the mark-sweep preset, 6 words are free, yet `new Review` (4 words) fails. Why?
+
+</Quiz>
+
+<Quiz
+  id="gc3-young-copy"
+  options={[
+    { text: "Copying never pauses the application", why: "HotSpot's young collections are stop-the-world pauses; they're short, not absent." },
+    { text: "Copying's work is proportional to the live objects it copies, and in a young collection almost everything is dead", correct: true, why: "Copying never visits garbage: it copies what the roots reach and flips. With few survivors, there's little to do. A full mark-compact must mark all live data and walk the whole heap." },
+    { text: "Young objects are smaller, so marking them is faster", why: "Object size is not the main factor; how many are alive is." },
+    { text: "G1 skips the mark phase for young objects because they can't be referenced from the old generation", why: "Old objects can refer to young ones (those references are roots for a young collection: remembered sets). Copying folds marking into the copy, it doesn't skip it." }
+  ]}
+>
+
+Why are copying collections a good fit for the young generation?
+
+</Quiz>
+
+<Quiz
+  id="gc3-spot-the-bug"
+  options={[
+    { text: "Nothing: an object's address never changes once allocated", why: "HotSpot's collectors move objects in young collections and compactions; ObjectsMove showed it moving twice." },
+    { text: "The key is the object's address at registration time; after a moving collection the same Session has a different address, so lookups miss and entries leak", correct: true, why: "Use the object itself as the key in an IdentityHashMap (or a WeakHashMap if the entry shouldn't keep it alive), or give Session an explicit id. System.identityHashCode is stable; addresses are not." },
+    { text: "Unsafe.getLong is slower than a HashMap lookup", why: "Speed isn't the bug; correctness is." },
+    { text: "The map should be a ConcurrentHashMap", why: "Thread safety is a separate issue. The keys are wrong even single-threaded." }
+  ]}
+>
+
+Spot the bug:
+
+```java
+// A "fast identity map" for Bookshelf sessions, keyed by object address via Unsafe
+static final Map<Long, Metadata> META = new HashMap<>();
+static void register(Session s, Metadata m) { META.put(addressOf(s), m); }
+static Metadata lookup(Session s)          { return META.get(addressOf(s)); }
+```
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Compare mark-sweep, mark-compact and copying collection." level="Mid" followUp="Which ones does HotSpot 21 use, and where?">
+
+All three start from the live set found by tracing from the roots. Mark-sweep then sweeps the heap, putting dead objects' memory on a free list; nothing moves and no references change, but free space fragments and allocation must search the list. Mark-compact slides live objects together: compute forwarding addresses, adjust every reference, move; free memory becomes one block and allocation is a pointer bump, at the cost of extra heap walks and reference rewriting. Copying (Cheney) copies everything reachable into an empty space, scanning the copies breadth-first with scan and free pointers and leaving forwarding pointers in the old copies, then flips; its cost is proportional to live data only and it compacts, but it needs a reserve space. Follow-up: in HotSpot 21, young collections are copying in Serial (`DefNewGeneration`), Parallel (`PSScavenge`) and G1 (evacuation of regions, also mixed collections of old regions); full collections are mark-compact: Serial's four phases (`GenMarkSweep`, despite the name), Parallel's marking/summary/compaction and G1's five-phase parallel full GC. ZGC marks and relocates concurrently. The non-compacting mark-sweep collector CMS was removed in JDK 14.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How can a collector move objects while the program holds references to them?" level="Senior" followUp="Where does HotSpot keep the forwarding address, and what happens to an identity hash code stored there?">
+
+Java references are opaque: the program can't read or compute addresses, so the collector can rewrite every reference (roots, fields, array elements, JNI handles) during a stop-the-world phase, and the program sees the same object afterwards; `==` still holds and identity hash codes are stored in the header, not derived from the address. Compaction computes each object's destination first, then adjusts all references, then moves; copying installs a forwarding pointer in each old copy so later references to it are redirected. Follow-up: in the mark word. `forward_to` encodes the new address there, so a mark word worth keeping (identity hash or lock state, `markWord::must_be_preserved`) is saved during marking (`MarkSweep::mark_object` → `preserve_mark`) and restored after the move.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Compact and copy by hand">
+
+Take the 20-word heap from Layer 4, but suppose `Cart` is garbage too (nothing refers to it any more; `Order` is still referred to by `Cart` only).
+
+(1) Which objects are live? (2) Under mark-compact, what is each live object's forwarding address, and where would `new Review` (4 words) go? (3) Under copying (to-space starting at 20), in which order are the objects copied, and where does `Review` go? (4) Could mark-sweep fit `Review` now?
+
+<Hint n={1}>`Order` is reachable only through `Cart`. Is `Cart` reachable?</Hint>
+
+<Hint n={2}>Compaction: each live object's new address is the total size of the live objects before it. Copying: roots first, then breadth-first.</Hint>
+
+<Solution>
+
+(1) `Library`, `Dune`, `Herbert`: `Cart` is unreachable, so `Order` is too. (2) Forwarding addresses: `Library` 0, `Dune` 3, `Herbert` 6; `Review` at 8 (free block 8–19, 12 words). (3) Copy order `Library` (20), `Dune` (23), `Herbert` (26); `Review` at 28. (4) Yes: dead `Tmp3`, `Cart` and `Order` sit next to each other at 12–19, and the sweep merges neighbouring dead objects into one 8-word chunk, so first fit finds it: `Review` at 12. You can check every number in the simulator: edit any of the three presets, delete the line `Library -> Cart`, press Run, and switch algorithms.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`System.gc();   // with -XX:+UseSerialGC`}>
+
+1. **Java:** a request for a collection (`System.gc` is best-effort by specification); HotSpot's `CollectedHeap::collect` runs, and for Serial that means a full collection.
+2. **Pause:** all Java threads are brought to a safepoint and stopped (the stop-the-world lesson explains how).
+3. **Phase 1, mark:** roots (thread stacks, class loader data, OopStorages) are traced; each reached object's mark word is set to "marked" and it's pushed on the marking stack; important mark words (identity hash, locks) are saved aside.
+4. **Phase 2, compute new addresses:** one walk over each space in address order; each live object gets a forwarding address in its mark word, non-moving ones keep their mark; up to `MarkSweepDeadRatio` dead wood may be left in place.
+5. **Phase 3, adjust pointers:** roots and every live object's reference fields are rewritten to their targets' forwarding addresses.
+6. **Phase 4, move:** live objects slide down to their new addresses; saved mark words are restored.
+7. **Result:** live objects packed at the bottom, one free block above them, bump-the-pointer allocation resumes; threads restart. `-Xlog:gc+phases` prints one line per phase with its time.
+
+</TraceThisLine>
+
+<Summary>
+
+- After marking, a collector reclaims in one of three ways. **Mark-sweep** lists dead objects' memory on a **free list**: no moving, but **fragmentation** and slower allocation. **Mark-compact** writes **forwarding addresses**, rewrites every reference and slides objects together: one free block, order kept, several heap walks. **Copying** (Cheney) copies what the roots reach into an empty space, breadth-first with scan/free pointers: cost ∝ live data only, but a reserve space.
+- HotSpot 21: young collections **copy** (Serial `DefNewGeneration`, Parallel `PSScavenge`, G1 evacuation); full collections **mark-compact** (Serial's 4 phases in `GenMarkSweep`, Parallel's marking/summary/compaction, G1's 5 phases). CMS, the sweeping collector, was removed in JDK 14.
+- Objects really move (real run: moved by young and full GCs, identity hash unchanged). Opaque references make it invisible; forwarding addresses live in the mark word.
+- Real cost: marking ∝ live, address-order walks ∝ heap, moving ∝ moved objects. Serial keeps some **dead wood** (`MarkSweepDeadRatio` 5, full compaction every `MarkSweepAlwaysCompactCount` = 4).
+- Mostly-dead young data suits copying; mostly-live old data suits compaction. That's the generational idea, next.
+
+</Summary>
+
+</Layer>

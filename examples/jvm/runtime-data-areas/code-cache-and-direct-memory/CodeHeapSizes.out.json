@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/CodeHeapSizes.java",
+  "command": "javac CodeHeapSizes.java   (JDK 21.0.11)\n$ java -cp <classes> CodeHeapSizes   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:42.320Z",
+  "exitCode": 0,
+  "stdout": "CodeHeap 'non-nmethods'          max   5712 KB\nCodeHeap 'profiled nmethods'     max 120016 KB\nCodeHeap 'non-profiled nmethods' max 120032 KB\ntogether: 245760 KB = 240 MB\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the non-nmethods size depends on the number of compiler threads, which depends on the CPU count"
+}

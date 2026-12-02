@@ -1,0 +1,278 @@
+code: M07
+slug: servlets
+order: 7
+title: Servlets, JSP & Tomcat
+shortTitle: Servlets, JSP & Tomcat
+evolutionStage: 3
+why: Spring MVC is a Servlet. Every Spring Boot web app runs inside a Servlet container. This module gives the learner the foundation they need to see through Spring MVC.
+requires: M05 (esp. C6), M06, M04
+chapters:
+  - code: C1
+    slug: life-before-servlets-the-servlet-idea
+    title: Life before Servlets → the Servlet idea
+    lessons:
+      - code: L1
+        slug: the-problem-servlets-solve
+        title: The problem Servlets solve
+        status: planned
+        outline:
+          - Revisit M05.C6
+          - The container takes over sockets, parsing, threading and lifecycle
+      - code: L2
+        slug: what-a-web-container-is
+        title: What a web container is
+        status: planned
+        outline:
+          - Contract between container and your code
+          - Jakarta Servlet spec (6.1 in EE 11). javax → jakarta history
+      - code: L3
+        slug: your-first-servlet-on-tomcat
+        title: Your first Servlet on Tomcat
+        status: planned
+        outline:
+          - Maven WAR project
+          - Deploy
+          - Bookshelf stage 3 begins
+  - code: C2
+    slug: servlet-core
+    title: Servlet core
+    lessons:
+      - code: L1
+        slug: servlet-architecture
+        title: Servlet architecture
+        status: planned
+        outline:
+          - Servlet, GenericServlet, HttpServlet
+          - How service() dispatches to doGet/doPost (source tour)
+      - code: L2
+        slug: the-servlet-lifecycle
+        title: The Servlet lifecycle
+        status: planned
+        outline:
+          - loading, init(), service() per request, destroy()
+          - load-on-startup
+        visualizations:
+          - servlet-lifecycle
+      - code: L3
+        slug: httpservletrequest
+        title: HttpServletRequest
+        status: planned
+        outline:
+          - params, headers, body, attributes
+          - How Tomcat populated it
+      - code: L4
+        slug: httpservletresponse
+        title: HttpServletResponse
+        status: planned
+        outline:
+          - status, headers, writers vs output streams, committing a response
+      - code: L5
+        slug: servlet-mapping
+        title: Servlet mapping
+        status: planned
+        outline:
+          - URL patterns, precedence rules
+          - web.xml vs @WebServlet
+      - code: L6
+        slug: servletconfig-and-servletcontext
+        title: ServletConfig and ServletContext
+        status: planned
+        outline:
+          - per-servlet vs per-application scope
+      - code: L7
+        slug: forward-vs-redirect
+        title: Forward vs redirect
+        status: planned
+        outline:
+          - RequestDispatcher vs sendRedirect
+          - Round trips
+        visualizations:
+          - forward-vs-redirect
+      - code: L8
+        slug: handling-forms-post-bodies-and-multipart-uploads
+        title: Handling forms, POST bodies and multipart uploads
+        status: planned
+      - code: L9
+        slug: error-handling
+        title: Error handling
+        status: planned
+        outline:
+          - Error pages, exception mapping
+  - code: C3
+    slug: state-and-sessions
+    title: State and sessions
+    lessons:
+      - code: L1
+        slug: cookies-in-servlets
+        title: Cookies in Servlets
+        status: planned
+      - code: L2
+        slug: httpsession
+        title: HttpSession
+        status: planned
+        outline:
+          - How the container tracks sessions (JSESSIONID cookie, URL rewriting)
+          - Session storage in memory
+        visualizations:
+          - session-tracking
+      - code: L3
+        slug: session-scaling-problems
+        title: Session scaling problems
+        status: planned
+        outline:
+          - Sticky sessions, replication
+          - Why stateless + tokens came next
+        related:
+          - security
+  - code: C4
+    slug: filters-and-listeners
+    title: Filters and listeners
+    lessons:
+      - code: L1
+        slug: filters-and-the-filterchain
+        title: Filters and the FilterChain
+        status: planned
+        outline:
+          - Chain of responsibility
+          - logging/auth/encoding filters
+        visualizations:
+          - filter-chain
+      - code: L2
+        slug: listeners
+        title: Listeners
+        status: planned
+        outline:
+          - context, session, request listeners
+          - Startup hooks
+  - code: C5
+    slug: concurrency-in-servlets
+    title: Concurrency in Servlets
+    lessons:
+      - code: L1
+        slug: the-servlet-threading-model
+        title: The Servlet threading model
+        status: planned
+        outline:
+          - One instance, many threads
+        related:
+          - concurrency
+        visualizations:
+          - servlet-threads
+      - code: L2
+        slug: thread-safety-rules
+        title: Thread-safety rules
+        status: planned
+        outline:
+          - Instance fields bug demo
+          - Stateless design
+      - code: L3
+        slug: async-servlets
+        title: Async Servlets
+        status: planned
+        depth: deep-dive
+        outline:
+          - startAsync, freeing container threads
+  - code: C6
+    slug: jsp-and-views
+    title: JSP and views
+    lessons:
+      - code: L1
+        slug: jsp-fundamentals-and-why-jsp-existed
+        title: JSP fundamentals and why JSP existed
+        status: planned
+        outline:
+          - HTML with Java mixed in
+      - code: L2
+        slug: the-jsp-lifecycle
+        title: The JSP lifecycle
+        status: planned
+        outline:
+          - JSP → generated servlet source → compile → load
+          - Inspect the generated.java in Tomcat's work dir
+        visualizations:
+          - jsp-translation
+      - code: L3
+        slug: expression-language-and-jstl
+        title: Expression Language and JSTL
+        status: planned
+        outline:
+          - Removing scriptlets
+      - code: L4
+        slug: jsp-vs-servlet-and-the-rise-of
+        title: JSP vs Servlet and the rise of template engines
+        status: planned
+        outline:
+          - Thymeleaf
+          - JSP's decline
+          - SPA + JSON APIs
+  - code: C7
+    slug: mvc-with-servlets
+    title: MVC with Servlets
+    lessons:
+      - code: L1
+        slug: model-1-vs-model-2
+        title: Model 1 vs Model 2 (MVC)
+        status: planned
+        outline:
+          - Controller servlet + JSP views
+          - Bookshelf refactor
+      - code: L2
+        slug: the-front-controller-pattern
+        title: The front controller pattern
+        status: planned
+        outline:
+          - One servlet dispatching to handlers. This is exactly what DispatcherServlet generalizes
+        related:
+          - spring/transactions
+  - code: C8
+    slug: tomcat-internals
+    title: Tomcat internals
+    lessons:
+      - code: L1
+        slug: tomcat-architecture
+        title: Tomcat architecture
+        status: planned
+        outline:
+          - Server, Service, Connector, Engine, Host, Context, Wrapper
+          - Catalina, Coyote, Jasper
+      - code: L2
+        slug: request-processing-inside-tomcat
+        title: Request processing inside Tomcat
+        status: planned
+        outline:
+          - Acceptor → Poller (NIO) → worker thread pool → Coyote adapter → pipeline/valves → FilterChain → Servlet
+        visualizations:
+          - tomcat-request-pipeline
+      - code: L3
+        slug: webapp-class-loading
+        title: Webapp class loading
+        status: planned
+        outline:
+          - per-webapp class loaders and the reversed delegation
+        prerequisites:
+          - jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need
+      - code: L4
+        slug: war-packaging-and-deployment
+        title: WAR packaging and deployment
+        status: planned
+        outline:
+          - WAR structure, WEB-INF
+          - External container vs embedded
+        related:
+          - spring-boot
+      - code: L5
+        slug: tuning-basics
+        title: Tuning basics
+        status: planned
+        outline:
+          - maxThreads, acceptCount, connection timeouts
+      - code: L6
+        slug: what-went-wrong
+        title: What went wrong (evolution checkpoint)
+        status: planned
+        outline:
+          - new-everywhere coupling, JDBC boilerplate, XML, testability. This motivates M08/M09
+      - code: L7
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

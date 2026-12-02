@@ -1,0 +1,60 @@
+{
+  "id": "hashmap-node",
+  "file": "java/util/HashMap.java",
+  "from": 281,
+  "to": 292,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java#L281-L292",
+  "rows": [
+    {
+      "line": 281,
+      "text": "static class Node<K,V> implements Map.Entry<K,V> {"
+    },
+    {
+      "line": 282,
+      "text": "    final int hash;"
+    },
+    {
+      "line": 283,
+      "text": "    final K key;"
+    },
+    {
+      "line": 284,
+      "text": "    V value;"
+    },
+    {
+      "line": 285,
+      "text": "    Node<K,V> next;"
+    },
+    {
+      "line": 286,
+      "text": ""
+    },
+    {
+      "line": 287,
+      "text": "    Node(int hash, K key, V value, Node<K,V> next) {"
+    },
+    {
+      "line": 288,
+      "text": "        this.hash = hash;"
+    },
+    {
+      "line": 289,
+      "text": "        this.key = key;"
+    },
+    {
+      "line": 290,
+      "text": "        this.value = value;"
+    },
+    {
+      "line": 291,
+      "text": "        this.next = next;"
+    },
+    {
+      "line": 292,
+      "text": "    }"
+    }
+  ]
+}

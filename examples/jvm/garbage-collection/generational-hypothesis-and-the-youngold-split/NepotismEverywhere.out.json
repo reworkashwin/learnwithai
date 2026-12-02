@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/NepotismEverywhere.java",
+  "command": "javac NepotismEverywhere.java   (JDK 21.0.11)\n$ java -cp <classes> NepotismEverywhere   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:19:40.797Z",
+  "exitCode": 0,
+  "stdout": "-XX:+UseSerialGC     young GC 1: Dune true  Emma false | young GC 2: Dune true  | full GC: Dune false\n-XX:+UseParallelGC   young GC 1: Dune true  Emma false | young GC 2: Dune true  | full GC: Dune false\n-XX:+UseG1GC         young GC 1: Dune true  Emma false | young GC 2: Dune true  | full GC: Dune false\n",
+  "stderr": "",
+  "nondeterministic": false
+}

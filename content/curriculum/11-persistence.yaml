@@ -1,0 +1,259 @@
+code: M11
+slug: persistence
+order: 11
+title: "Persistence: JPA, Hibernate & Spring Data"
+shortTitle: JPA, Hibernate & Spring Data
+evolutionStage: 5
+why: JDBC code maps rows to objects by hand, again and again. ORM automates that, and brings its own deep behavior (persistence context, dirty checking, lazy loading) that causes most production performance bugs.
+requires: M06, M09.C8, M10
+chapters:
+  - code: C1
+    slug: life-before-orm
+    title: Life before ORM
+    lessons:
+      - code: L1
+        slug: the-object-relational-mismatch
+        title: The object-relational mismatch
+        status: planned
+        outline:
+          - identity, inheritance, associations, granularity
+      - code: L2
+        slug: jdbc-mapping-pain-in-bookshelf
+        title: JDBC mapping pain in Bookshelf
+        status: planned
+        outline:
+          - Repeated mapping code
+      - code: L3
+        slug: orm-jpa-and-hibernate
+        title: ORM, JPA and Hibernate
+        status: planned
+        outline:
+          - Spec (Jakarta Persistence 3.2) vs implementation (Hibernate 7)
+          - EntityManager vs Session
+  - code: C2
+    slug: entities-and-mapping
+    title: Entities and mapping
+    lessons:
+      - code: L1
+        slug: defining-entities
+        title: Defining entities
+        status: planned
+        outline:
+          - "@Entity, @Id, generation strategies (sequence vs identity and batching impact)"
+      - code: L2
+        slug: column-mapping-embeddables-enums-converters
+        title: Column mapping, embeddables, enums, converters
+        status: planned
+      - code: L3
+        slug: equalshashcode-for-entities
+        title: Equals/hashCode for entities
+        status: planned
+        outline:
+          - — the classic pitfalls
+        related:
+          - language/javalangobject
+  - code: C3
+    slug: the-persistence-context
+    title: The persistence context
+    lessons:
+      - code: L1
+        slug: entitymanager-and-the-persistence-context
+        title: EntityManager and the persistence context
+        status: planned
+        outline:
+          - A first-level cache plus identity map
+        visualizations:
+          - persistence-context
+      - code: L2
+        slug: entity-states
+        title: Entity states
+        status: planned
+        outline:
+          - transient, managed, detached, removed
+          - persist, merge, remove, detach
+        visualizations:
+          - entity-state-machine
+      - code: L3
+        slug: dirty-checking
+        title: Dirty checking
+        status: planned
+        outline:
+          - Snapshots and flush-time comparison (bytecode enhancement as alternative, impl)
+        visualizations:
+          - dirty-checking
+      - code: L4
+        slug: flush
+        title: Flush
+        status: planned
+        outline:
+          - Flush modes
+          - Flush vs commit
+          - Action queue ordering
+        visualizations:
+          - sql-log
+      - code: L5
+        slug: persistence-context-and-transactions-in-spring
+        title: Persistence context and transactions in Spring
+        status: planned
+        outline:
+          - transaction-scoped EntityManager proxy
+          - open-session-in-view (and why Boot warns about it)
+  - code: C4
+    slug: relationships
+    title: Relationships
+    lessons:
+      - code: L1
+        slug: many-to-one-and-one-to-many
+        title: Many-to-one and one-to-many
+        status: planned
+        outline:
+          - Owning side, mappedBy, foreign keys
+      - code: L2
+        slug: one-to-one
+        title: One-to-one
+        status: planned
+      - code: L3
+        slug: many-to-many
+        title: Many-to-many
+        status: planned
+        outline:
+          - Join tables
+          - When to model the join as an entity
+      - code: L4
+        slug: cascading-and-orphan-removal
+        title: Cascading and orphan removal
+        status: planned
+      - code: L5
+        slug: bidirectional-sync-helpers
+        title: Bidirectional sync helpers
+        status: planned
+  - code: C5
+    slug: fetching-and-performance
+    title: Fetching and performance
+    lessons:
+      - code: L1
+        slug: lazy-vs-eager-loading
+        title: Lazy vs eager loading
+        status: planned
+        outline:
+          - Default fetch types
+          - Hibernate proxies
+        related:
+          - spring/aop
+        visualizations:
+          - lazy-proxy
+      - code: L2
+        slug: lazyinitializationexception
+        title: LazyInitializationException
+        status: planned
+        outline:
+          - Why it happens
+      - code: L3
+        slug: the-n1-problem
+        title: The N+1 problem
+        status: planned
+        outline:
+          - Detection with SQL logs
+        visualizations:
+          - n-plus-one
+      - code: L4
+        slug: fixes
+        title: Fixes
+        status: planned
+        outline:
+          - Fetch joins, entity graphs, batch fetching, DTO projections
+      - code: L5
+        slug: batching-writes
+        title: Batching writes
+        status: planned
+        outline:
+          - JDBC batching via Hibernate
+  - code: C6
+    slug: querying
+    title: Querying
+    lessons:
+      - code: L1
+        slug: jpql
+        title: JPQL
+        status: planned
+      - code: L2
+        slug: criteria-api
+        title: Criteria API
+        status: planned
+      - code: L3
+        slug: native-queries-and-projections
+        title: Native queries and projections
+        status: planned
+  - code: C7
+    slug: spring-data-jpa
+    title: Spring Data JPA (added — missing from original spec)
+    lessons:
+      - code: L1
+        slug: repositories
+        title: Repositories
+        status: planned
+        outline:
+          - JpaRepository
+          - How Spring generates an implementation at runtime (proxy + SimpleJpaRepository)
+      - code: L2
+        slug: derived-queries
+        title: Derived queries
+        status: planned
+        outline:
+          - method-name parsing
+          - "@Query"
+      - code: L3
+        slug: paging-and-sorting
+        title: Paging and sorting
+        status: planned
+      - code: L4
+        slug: auditing-and-specifications
+        title: Auditing and specifications
+        status: planned
+        depth: optional
+  - code: C8
+    slug: concurrency-control-and-caching
+    title: Concurrency control and caching
+    lessons:
+      - code: L1
+        slug: optimistic-locking
+        title: Optimistic locking
+        status: planned
+        outline:
+          - "@Version"
+          - Lost update prevention
+        related:
+          - databases/transactions
+      - code: L2
+        slug: pessimistic-locking
+        title: Pessimistic locking
+        status: planned
+        outline:
+          - LockModeType, FOR UPDATE
+      - code: L3
+        slug: second-level-and-query-caches
+        title: Second-level and query caches
+        status: planned
+        outline:
+          - When they help
+          - Cache providers
+      - code: L4
+        slug: connection-pooling-with-jpa
+        title: Connection pooling with JPA
+        status: planned
+        outline:
+          - HikariCP in Boot
+        related:
+          - databases/connection-pooling
+      - code: L5
+        slug: migrations-with-flyway-in-boot
+        title: Migrations with Flyway in Boot
+        status: planned
+        outline:
+          - — ddl-auto is not for production
+        related:
+          - databases/schema-evolution
+      - code: L6
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

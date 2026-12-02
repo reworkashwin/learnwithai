@@ -1,0 +1,281 @@
+code: M05
+slug: networking
+order: 5
+title: Networking & the Web
+shortTitle: Networking & the Web
+evolutionStage: 2
+why: Before a learner can understand a Servlet, they must understand what a server, a client, a port, a TCP connection and an HTTP message are. The module ends with the learner building a tiny HTTP server with raw sockets. That experience is the motivation for Servlet containers.
+requires: M04 (threads per connection), M02.C9 (I/O)
+chapters:
+  - code: C1
+    slug: how-computers-talk
+    title: How computers talk
+    lessons:
+      - code: L1
+        slug: networks-the-internet-and-layers
+        title: Networks, the internet and layers
+        status: planned
+        outline:
+          - The TCP/IP model
+          - Encapsulation (data → segment → packet → frame)
+        visualizations:
+          - packet-journey
+      - code: L2
+        slug: ip-addresses
+        title: IP addresses
+        status: planned
+        outline:
+          - IPv4/IPv6, private vs public, localhost, NAT (intuition)
+      - code: L3
+        slug: ports-and-sockets
+        title: Ports and sockets
+        status: planned
+        outline:
+          - A socket = IP + port
+          - well-known ports
+          - What "listening" means
+      - code: L4
+        slug: dns
+        title: DNS
+        status: planned
+        outline:
+          - Resolution chain, records (A, AAAA, CNAME), caching/TTL
+        visualizations:
+          - dns-resolution
+      - code: L5
+        slug: tcp-vs-udp
+        title: TCP vs UDP
+        status: planned
+        outline:
+          - reliability, ordering, flow control (intuition)
+          - When UDP is used
+      - code: L6
+        slug: the-tcp-handshake-and-connection-teardown
+        title: The TCP handshake and connection teardown
+        status: planned
+        outline:
+          - SYN/SYN-ACK/ACK
+          - FIN
+          - TIME_WAIT (intuition)
+        visualizations:
+          - tcp-handshake
+  - code: C2
+    slug: networking-in-java
+    title: Networking in Java
+    lessons:
+      - code: L1
+        slug: socket-and-serversocket
+        title: Socket and ServerSocket
+        status: planned
+        outline:
+          - Echo server & client
+          - Blocking I/O
+      - code: L2
+        slug: one-thread-per-connection
+        title: One thread per connection
+        status: planned
+        outline:
+          - Scaling limits
+        related:
+          - concurrency
+      - code: L3
+        slug: nio-channels-buffers-and-selectors
+        title: "NIO: channels, buffers and selectors"
+        status: planned
+        outline:
+          - non-blocking I/O, event loops
+        visualizations:
+          - nio-selector
+      - code: L4
+        slug: timeouts-and-failure-modes
+        title: Timeouts and failure modes
+        status: planned
+        outline:
+          - Connect vs read timeouts
+          - What a "connection reset" means
+  - code: C3
+    slug: http
+    title: HTTP
+    lessons:
+      - code: L1
+        slug: what-http-is
+        title: What HTTP is
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Explain what problem HTTP solves, and why two programs need an agreed protocol to talk.
+          - Read a raw HTTP/1.1 request and response, and name every part (start-line, headers, empty line, body).
+          - Trace a complete exchange from "connect" to "connection closed", including what each side is waiting for.
+          - Send and serve real HTTP requests from Java, with raw sockets and with HttpClient/HttpServer, and explain what the APIs do for you.
+          - Explain what "stateless" means and how HTTP/1.1, HTTP/2 and HTTP/3 differ in how the bytes travel.
+        outline:
+          - request/response over TCP
+          - Text protocol (HTTP/1.1)
+        prerequisites:
+          - networking/how-computers-talk/ports-and-sockets
+          - networking/how-computers-talk/tcp-vs-udp
+          - networking/networking-in-java/socket-and-serversocket
+        related:
+          - networking/http
+          - networking/life-before-servlets
+          - servlets
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [client, server, http, crlf, http-header, status-code]
+        visualizations:
+          - http-request-response
+        sources:
+          - { label: "RFC 9110: HTTP Semantics", url: "https://www.rfc-editor.org/rfc/rfc9110", kind: rfc }
+          - { label: "RFC 9112: HTTP/1.1 (message format, §2.1; Host requirement, §3.2; persistence, §9.3)", url: "https://www.rfc-editor.org/rfc/rfc9112", kind: rfc }
+          - { label: "RFC 9113: HTTP/2", url: "https://www.rfc-editor.org/rfc/rfc9113", kind: rfc }
+          - { label: "RFC 9114: HTTP/3", url: "https://www.rfc-editor.org/rfc/rfc9114", kind: rfc }
+          - { label: "Java SE 21 API: java.net.http.HttpClient", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html", kind: docs }
+          - { label: "Java SE 21 API: com.sun.net.httpserver.HttpServer", url: "https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html", kind: docs }
+          - { label: "Java SE 21 API: java.net.ServerSocket", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/ServerSocket.html", kind: docs }
+          - { label: "Java SE 21 API: Thread.State (RUNNABLE, WAITING)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html", kind: docs }
+          - { label: "Java SE 21 API: HttpExchange.sendResponseHeaders (0 = chunked, -1 = no body)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html#sendResponseHeaders(int,long)", kind: docs }
+          - { label: "OpenJDK 21 (jdk-21.0.11-ga) sun/nio/ch/NioSocketImpl.java (accept, close)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/sun/nio/ch/NioSocketImpl.java", kind: source }
+          - { label: "OpenJDK 21 (jdk-21.0.11-ga) jdk/internal/net/http/HttpClientImpl.java (send = sendAsync + get)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.net.http/share/classes/jdk/internal/net/http/HttpClientImpl.java", kind: source }
+          - { label: "JEP 353: Reimplement the Legacy Socket API (JDK 13)", url: "https://openjdk.org/jeps/353", kind: jep }
+          - { label: "RFC 1945 (HTTP/1.0), RFC 2068 (first HTTP/1.1), RFC 7540 (first HTTP/2)", url: "https://www.rfc-editor.org/rfc/rfc1945", kind: rfc }
+      - code: L2
+        slug: anatomy-of-a-request
+        title: Anatomy of a request
+        status: planned
+        outline:
+          - method, path, query, version, headers, body
+      - code: L3
+        slug: anatomy-of-a-response
+        title: Anatomy of a response
+        status: planned
+        outline:
+          - Status line, headers, body
+      - code: L4
+        slug: http-methods-and-their-semantics
+        title: HTTP methods and their semantics
+        status: planned
+        outline:
+          - safe, idempotent
+          - GET vs POST vs PUT vs PATCH vs DELETE
+      - code: L5
+        slug: status-codes
+        title: Status codes
+        status: planned
+        outline:
+          - classes, the important ones, choosing correctly
+      - code: L6
+        slug: headers-that-matter
+        title: Headers that matter
+        status: planned
+        outline:
+          - Content-Type, Content-Length, Accept, Cache-Control, Authorization, Location
+      - code: L7
+        slug: connection-lifecycle-and-keep-alive
+        title: Connection lifecycle and keep-alive
+        status: planned
+        outline:
+          - Persistent connections
+          - HTTP/2 multiplexing and HTTP/3/QUIC (overview)
+      - code: L8
+        slug: statelessness-cookies-and-sessions
+        title: Statelessness, cookies and sessions
+        status: planned
+        outline:
+          - Why HTTP is stateless
+          - Set-Cookie
+          - Session IDs
+          - Cookie flags (HttpOnly, Secure, SameSite)
+      - code: L9
+        slug: caching-and-conditional-requests
+        title: Caching and conditional requests
+        status: planned
+        depth: deep-dive
+        outline:
+          - ETag, 304
+  - code: C4
+    slug: security-on-the-wire
+    title: Security on the wire
+    lessons:
+      - code: L1
+        slug: cryptography-basics-for-developers
+        title: Cryptography basics for developers
+        status: planned
+        outline:
+          - Hashing vs encryption
+          - Symmetric vs asymmetric
+          - Signatures
+          - certificates. (Prerequisite for TLS, JWT, password storage.)
+      - code: L2
+        slug: https-and-tls
+        title: HTTPS and TLS
+        status: planned
+        outline:
+          - Handshake (TLS 1.3, simplified), certificate chains, CAs
+        visualizations:
+          - tls-handshake
+  - code: C5
+    slug: web-architecture
+    title: Web architecture
+    lessons:
+      - code: L1
+        slug: client-server-architecture-and-what-a-web
+        title: Client-server architecture and what a "web application" is
+        status: planned
+      - code: L2
+        slug: the-browsers-side
+        title: The browser's side
+        status: planned
+        outline:
+          - What happens when you type a URL (full narrative tying DNS → TCP → TLS → HTTP → render)
+        visualizations:
+          - url-to-page
+      - code: L3
+        slug: json
+        title: JSON
+        status: planned
+        outline:
+          - syntax, why it won over XML for APIs
+          - JSON in Java with Jackson (ObjectMapper basics)
+      - code: L4
+        slug: rest-architecture
+        title: REST architecture
+        status: planned
+        outline:
+          - resources, representations, uniform interface, statelessness, HATEOAS (honest take)
+          - REST vs RPC
+      - code: L5
+        slug: web-servers-vs-application-servers
+        title: Web servers vs application servers
+        status: planned
+      - code: L6
+        slug: reverse-proxies-and-load-balancers
+        title: Reverse proxies and load balancers
+        status: planned
+        outline:
+          - Nginx-style proxying
+          - L4 vs L7 balancing
+          - Sticky sessions
+      - code: L7
+        slug: calling-http-from-java
+        title: Calling HTTP from Java
+        status: planned
+        outline:
+          - java.net.http.HttpClient (sync/async)
+  - code: C6
+    slug: life-before-servlets
+    title: Life before Servlets (evolution checkpoint)
+    lessons:
+      - code: L1
+        slug: build-your-own-http-server
+        title: Build your own HTTP server
+        status: planned
+        outline:
+          - Parse request line and headers from a socket by hand
+          - Route /books
+          - Return HTML/JSON. Bookshelf stage 2
+      - code: L2
+        slug: what-went-wrong
+        title: What went wrong
+        status: planned
+        outline:
+          - Parsing edge cases, threading, routing, sessions, security, every app reinventing it. CGI history. This motivates the Servlet specification

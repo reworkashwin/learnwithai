@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereIsEachThread.java",
+  "command": "javac WhereIsEachThread.java   (JDK 21.0.11)\n$ java -cp <classes> WhereIsEachThread   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:08:14.654Z",
+  "exitCode": 0,
+  "stdout": "packer:\n    java.lang.Thread.sleep0  (native method: no Java line, no bytecode pc)\n    java.lang.Thread.sleep  line 509\n    WhereIsEachThread.packOrders  line 10\n    WhereIsEachThread.lambda$main$0  line 19\nprinter:\n    java.lang.Object.wait0  (native method: no Java line, no bytecode pc)\n    java.lang.Object.wait  line 366\n    java.lang.Object.wait  line 339\n    WhereIsEachThread.printLabels  line 15\n    WhereIsEachThread.lambda$main$1  line 20\nmain:\n    java.lang.Thread.getStackTrace  line 2451\n    WhereIsEachThread.main  line 28\n",
+  "stderr": "",
+  "nondeterministic": false
+}

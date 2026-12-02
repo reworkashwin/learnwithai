@@ -1,0 +1,192 @@
+{
+  "id": "spring-context-refresh",
+  "file": "org/springframework/context/support/AbstractApplicationContext.java",
+  "from": 582,
+  "to": 626,
+  "trimmed": false,
+  "tag": "v7.1.0",
+  "label": "Spring Framework",
+  "url": "https://github.com/spring-projects/spring-framework/blob/v7.1.0/spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java#L582-L626",
+  "rows": [
+    {
+      "line": 582,
+      "text": "public void refresh() throws BeansException, IllegalStateException {"
+    },
+    {
+      "line": 583,
+      "text": "    this.startupShutdownLock.lock();"
+    },
+    {
+      "line": 584,
+      "text": "    try {"
+    },
+    {
+      "line": 585,
+      "text": "        this.startupShutdownThread = Thread.currentThread();"
+    },
+    {
+      "line": 586,
+      "text": ""
+    },
+    {
+      "line": 587,
+      "text": "        StartupStep contextRefresh = this.applicationStartup.start(\"spring.context.refresh\");"
+    },
+    {
+      "line": 588,
+      "text": ""
+    },
+    {
+      "line": 589,
+      "text": "        // Prepare this context for refreshing."
+    },
+    {
+      "line": 590,
+      "text": "        prepareRefresh();"
+    },
+    {
+      "line": 591,
+      "text": ""
+    },
+    {
+      "line": 592,
+      "text": "        // Tell the subclass to refresh the internal bean factory."
+    },
+    {
+      "line": 593,
+      "text": "        ConfigurableListableBeanFactory beanFactory = obtainFreshBeanFactory();"
+    },
+    {
+      "line": 594,
+      "text": ""
+    },
+    {
+      "line": 595,
+      "text": "        // Prepare the bean factory for use in this context."
+    },
+    {
+      "line": 596,
+      "text": "        prepareBeanFactory(beanFactory);"
+    },
+    {
+      "line": 597,
+      "text": ""
+    },
+    {
+      "line": 598,
+      "text": "        try {"
+    },
+    {
+      "line": 599,
+      "text": "            // Allows post-processing of the bean factory in context subclasses."
+    },
+    {
+      "line": 600,
+      "text": "            postProcessBeanFactory(beanFactory);"
+    },
+    {
+      "line": 601,
+      "text": ""
+    },
+    {
+      "line": 602,
+      "text": "            StartupStep beanPostProcess = this.applicationStartup.start(\"spring.context.beans.post-process\");"
+    },
+    {
+      "line": 603,
+      "text": "            // Invoke factory processors registered as beans in the context."
+    },
+    {
+      "line": 604,
+      "text": "            invokeBeanFactoryPostProcessors(beanFactory);"
+    },
+    {
+      "line": 605,
+      "text": "            // Register bean processors that intercept bean creation."
+    },
+    {
+      "line": 606,
+      "text": "            registerBeanPostProcessors(beanFactory);"
+    },
+    {
+      "line": 607,
+      "text": "            beanPostProcess.end();"
+    },
+    {
+      "line": 608,
+      "text": ""
+    },
+    {
+      "line": 609,
+      "text": "            // Initialize message source for this context."
+    },
+    {
+      "line": 610,
+      "text": "            initMessageSource();"
+    },
+    {
+      "line": 611,
+      "text": ""
+    },
+    {
+      "line": 612,
+      "text": "            // Initialize event multicaster for this context."
+    },
+    {
+      "line": 613,
+      "text": "            initApplicationEventMulticaster();"
+    },
+    {
+      "line": 614,
+      "text": ""
+    },
+    {
+      "line": 615,
+      "text": "            // Initialize other special beans in specific context subclasses."
+    },
+    {
+      "line": 616,
+      "text": "            onRefresh();"
+    },
+    {
+      "line": 617,
+      "text": ""
+    },
+    {
+      "line": 618,
+      "text": "            // Check for listener beans and register them."
+    },
+    {
+      "line": 619,
+      "text": "            registerListeners();"
+    },
+    {
+      "line": 620,
+      "text": ""
+    },
+    {
+      "line": 621,
+      "text": "            // Instantiate all remaining (non-lazy-init) singletons."
+    },
+    {
+      "line": 622,
+      "text": "            finishBeanFactoryInitialization(beanFactory);"
+    },
+    {
+      "line": 623,
+      "text": ""
+    },
+    {
+      "line": 624,
+      "text": "            // Last step: publish corresponding event."
+    },
+    {
+      "line": 625,
+      "text": "            finishRefresh();"
+    },
+    {
+      "line": 626,
+      "text": "        }"
+    }
+  ]
+}

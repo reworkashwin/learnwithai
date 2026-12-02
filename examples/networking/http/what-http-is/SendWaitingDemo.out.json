@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/SendWaitingDemo.java",
+  "command": "java SendWaitingDemo.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:17.785Z",
+  "exitCode": 0,
+  "stdout": "caller state while send() waits: WAITING\nHttpClient has its own SelectorManager thread doing the I/O: true\ncaller got: 200 done\n",
+  "stderr": "",
+  "nondeterministic": false
+}

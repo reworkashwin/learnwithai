@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/why-automatic-memory-management/ChurnLargeHeap.java",
+  "command": "javac ChurnLargeHeap.java   (JDK 21.0.11)\n$ java -Xmx512m -cp <classes> ChurnLargeHeap   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:46.998Z",
+  "exitCode": 0,
+  "stdout": "max heap 512 MB: 10 collections, 5 ms spent collecting\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "collection counts and times vary from run to run and machine to machine"
+}

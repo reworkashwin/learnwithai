@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/NoAllocation.java",
+  "command": "javac NoAllocation.java   (JDK 21.0.11)\n$ java -cp <classes> NoAllocation   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:40:04.929Z",
+  "exitCode": 0,
+  "stdout": "-XX:+DoEscapeAnalysis: 1,000,000 x new Book(...) -> 0 bytes allocated on the heap (sum 519999400000)\n-XX:-DoEscapeAnalysis: 1,000,000 x new Book(...) -> 24,000,000 bytes allocated on the heap (sum 519999400000)\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the result depends on the JIT having compiled pagesOf with C2 before the measured loop starts"
+}

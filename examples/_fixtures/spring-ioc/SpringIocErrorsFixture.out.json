@@ -1,0 +1,23 @@
+{
+  "file": "_fixtures/spring-ioc/SpringIocErrorsFixture.java",
+  "command": "java -cp <spring-context jars> SpringIocErrorsFixture.java",
+  "deps": [
+    "org.springframework:spring-context:7.1.0",
+    "org.springframework:spring-aop:7.1.0",
+    "org.springframework:spring-beans:7.1.0",
+    "org.springframework:spring-core:7.1.0",
+    "org.springframework:spring-expression:7.1.0",
+    "io.micrometer:micrometer-observation:1.18.0",
+    "io.micrometer:micrometer-commons:1.18.0",
+    "commons-logging:commons-logging:1.3.5",
+    "org.jspecify:jspecify:1.0.1",
+    "jakarta.annotation:jakarta.annotation-api:3.0.0"
+  ],
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T02:50:48.290Z",
+  "exitCode": 0,
+  "stdout": "two candidates, no @Primary: UnsatisfiedDependencyException / root cause NoUniqueBeanDefinitionException\n  No qualifying bean of type 'PriceCalculator' available: expected single matching bean but found 2: StandardPrice,DiscountPrice\nconstructor cycle A -> B -> A: UnsatisfiedDependencyException / root cause BeanCurrentlyInCreationException\n  Error creating bean with name 'A': Requested bean is currently in creation: Is there an unresolvable circular reference or an asynchronous initialization dependency?\nno candidate at all: UnsatisfiedDependencyException / root cause NoSuchBeanDefinitionException\n  No qualifying bean of type 'PriceCalculator' available: expected at least 1 bean which qualifies as autowire candidate. Dependency annotations: {}\n",
+  "stderr": "Nov 30, 2026 8:20:48 AM org.springframework.context.annotation.AnnotationConfigApplicationContext refresh\nWARNING: Exception encountered during context initialization - cancelling refresh attempt: org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'springIocErrorsFixture.BookService': Unsatisfied dependency expressed through constructor parameter 0: No qualifying bean of type 'SpringIocErrorsFixture$PriceCalculator' available: expected single matching bean but found 2: springIocErrorsFixture.StandardPrice,springIocErrorsFixture.DiscountPrice\nNov 30, 2026 8:20:48 AM org.springframework.context.annotation.AnnotationConfigApplicationContext refresh\nWARNING: Exception encountered during context initialization - cancelling refresh attempt: org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'springIocErrorsFixture.A': Unsatisfied dependency expressed through constructor parameter 0: Error creating bean with name 'springIocErrorsFixture.B': Unsatisfied dependency expressed through constructor parameter 0: Error creating bean with name 'springIocErrorsFixture.A': Requested bean is currently in creation: Is there an unresolvable circular reference or an asynchronous initialization dependency?\nNov 30, 2026 8:20:48 AM org.springframework.context.annotation.AnnotationConfigApplicationContext refresh\nWARNING: Exception encountered during context initialization - cancelling refresh attempt: org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'springIocErrorsFixture.BookService': Unsatisfied dependency expressed through constructor parameter 0: No qualifying bean of type 'SpringIocErrorsFixture$PriceCalculator' available: expected at least 1 bean which qualifies as autowire candidate. Dependency annotations: {}\n",
+  "nondeterministic": false
+}

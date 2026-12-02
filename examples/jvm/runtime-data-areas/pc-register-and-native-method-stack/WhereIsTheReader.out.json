@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/pc-register-and-native-method-stack/WhereIsTheReader.java",
+  "command": "java WhereIsTheReader.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:13:50.494Z",
+  "exitCode": 0,
+  "stdout": "reader state: RUNNABLE\n    sun.nio.ch.Net.accept  (native method)\n    sun.nio.ch.NioSocketImpl.accept  line 748\n    java.net.ServerSocket.implAccept  line 698\n    java.net.ServerSocket.platformImplAccept  line 663\n    java.net.ServerSocket.implAccept  line 639\n    java.net.ServerSocket.implAccept  line 585\n    java.net.ServerSocket.accept  line 543\n    WhereIsTheReader.lambda$main$0  line 8\n",
+  "stderr": "",
+  "nondeterministic": false
+}

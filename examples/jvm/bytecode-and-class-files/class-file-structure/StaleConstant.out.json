@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/class-file-structure/StaleConstant.java",
+  "command": "java StaleConstant.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:54:58.603Z",
+  "exitCode": 0,
+  "stdout": "Book.MAX_PAGES read from the new Book.class: 8000\nOrders.limit() from the old Orders.class:   5000\n",
+  "stderr": "",
+  "nondeterministic": false
+}

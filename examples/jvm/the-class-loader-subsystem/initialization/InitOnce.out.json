@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization/InitOnce.java",
+  "command": "java InitOnce.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:44.472Z",
+  "exitCode": 0,
+  "stdout": "threads that used PriceTable: 8\ntimes the static block ran:  1\nevery thread waited at least 250 ms: true\nevery thread saw the same array: true\n...and it was complete (3 prices, 499 to 1299): true\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the 'waited at least 250 ms' check depends on thread scheduling; a thread released by the latch but scheduled only after the 300 ms initialization finished would wait less, and that line would print false"
+}

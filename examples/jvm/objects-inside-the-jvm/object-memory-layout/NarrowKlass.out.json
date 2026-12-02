@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/NarrowKlass.java",
+  "command": "java -Xlog:gc+metaspace=info NarrowKlass.java | grep -E 'Narrow klass'",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:39.771Z",
+  "exitCode": 0,
+  "stdout": "[0.007s][info][gc,metaspace] Narrow klass base: 0x0000007000000000, Narrow klass shift: 0, Narrow klass range: 0x100000000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the base address of the class space is chosen when the JVM reserves memory and can differ between runs"
+}

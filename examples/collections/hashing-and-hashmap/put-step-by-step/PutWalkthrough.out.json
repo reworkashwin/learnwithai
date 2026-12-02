@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/PutWalkthrough.java",
+  "command": "java PutWalkthrough.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:06.684Z",
+  "exitCode": 0,
+  "stdout": "null\nnull\nnull\nRahul\nnull\n4 {101=Ashwin, 117=Meera, 102=Rahul K, 103=Gowtham}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

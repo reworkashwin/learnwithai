@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/StaleConstant.java",
+  "command": "java StaleConstant.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:50.608Z",
+  "exitCode": 0,
+  "stdout": "Version 1 (both compiled):\nMAX_CART = 10, MAX_WISHLIST = 10\nVersion 2 (only Limits recompiled):\nMAX_CART = 10, MAX_WISHLIST = 50\n",
+  "stderr": "",
+  "nondeterministic": false
+}

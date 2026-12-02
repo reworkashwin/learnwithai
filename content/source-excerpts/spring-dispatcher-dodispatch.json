@@ -1,0 +1,292 @@
+{
+  "id": "spring-dispatcher-dodispatch",
+  "file": "org/springframework/web/servlet/DispatcherServlet.java",
+  "from": 935,
+  "to": 1004,
+  "trimmed": false,
+  "tag": "v7.1.0",
+  "label": "Spring Framework",
+  "url": "https://github.com/spring-projects/spring-framework/blob/v7.1.0/spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java#L935-L1004",
+  "rows": [
+    {
+      "line": 935,
+      "text": "protected void doDispatch(HttpServletRequest request, HttpServletResponse response) throws Exception {"
+    },
+    {
+      "line": 936,
+      "text": "    HttpServletRequest processedRequest = request;"
+    },
+    {
+      "line": 937,
+      "text": "    HandlerExecutionChain mappedHandler = null;"
+    },
+    {
+      "line": 938,
+      "text": "    boolean multipartRequestParsed = false;"
+    },
+    {
+      "line": 939,
+      "text": ""
+    },
+    {
+      "line": 940,
+      "text": "    WebAsyncManager asyncManager = WebAsyncUtils.getAsyncManager(request);"
+    },
+    {
+      "line": 941,
+      "text": ""
+    },
+    {
+      "line": 942,
+      "text": "    try {"
+    },
+    {
+      "line": 943,
+      "text": "        ModelAndView mv = null;"
+    },
+    {
+      "line": 944,
+      "text": "        Exception dispatchException = null;"
+    },
+    {
+      "line": 945,
+      "text": ""
+    },
+    {
+      "line": 946,
+      "text": "        try {"
+    },
+    {
+      "line": 947,
+      "text": "            processedRequest = checkMultipart(request);"
+    },
+    {
+      "line": 948,
+      "text": "            multipartRequestParsed = (processedRequest != request);"
+    },
+    {
+      "line": 949,
+      "text": ""
+    },
+    {
+      "line": 950,
+      "text": "            // Determine handler for the current request."
+    },
+    {
+      "line": 951,
+      "text": "            mappedHandler = getHandler(processedRequest);"
+    },
+    {
+      "line": 952,
+      "text": "            if (mappedHandler == null) {"
+    },
+    {
+      "line": 953,
+      "text": "                noHandlerFound(processedRequest, response);"
+    },
+    {
+      "line": 954,
+      "text": "                return;"
+    },
+    {
+      "line": 955,
+      "text": "            }"
+    },
+    {
+      "line": 956,
+      "text": ""
+    },
+    {
+      "line": 957,
+      "text": "            if (!mappedHandler.applyPreHandle(processedRequest, response)) {"
+    },
+    {
+      "line": 958,
+      "text": "                return;"
+    },
+    {
+      "line": 959,
+      "text": "            }"
+    },
+    {
+      "line": 960,
+      "text": ""
+    },
+    {
+      "line": 961,
+      "text": "            // Determine handler adapter and invoke the handler."
+    },
+    {
+      "line": 962,
+      "text": "            HandlerAdapter ha = getHandlerAdapter(mappedHandler.getHandler());"
+    },
+    {
+      "line": 963,
+      "text": "            mv = ha.handle(processedRequest, response, mappedHandler.getHandler());"
+    },
+    {
+      "line": 964,
+      "text": ""
+    },
+    {
+      "line": 965,
+      "text": "            if (asyncManager.isConcurrentHandlingStarted()) {"
+    },
+    {
+      "line": 966,
+      "text": "                return;"
+    },
+    {
+      "line": 967,
+      "text": "            }"
+    },
+    {
+      "line": 968,
+      "text": ""
+    },
+    {
+      "line": 969,
+      "text": "            applyDefaultViewName(processedRequest, mv);"
+    },
+    {
+      "line": 970,
+      "text": "            mappedHandler.applyPostHandle(processedRequest, response, mv);"
+    },
+    {
+      "line": 971,
+      "text": "        }"
+    },
+    {
+      "line": 972,
+      "text": "        catch (Exception ex) {"
+    },
+    {
+      "line": 973,
+      "text": "            dispatchException = ex;"
+    },
+    {
+      "line": 974,
+      "text": "        }"
+    },
+    {
+      "line": 975,
+      "text": "        catch (Throwable err) {"
+    },
+    {
+      "line": 976,
+      "text": "            // As of 4.3, we're processing Errors thrown from handler methods as well,"
+    },
+    {
+      "line": 977,
+      "text": "            // making them available for @ExceptionHandler methods and other scenarios."
+    },
+    {
+      "line": 978,
+      "text": "            dispatchException = new ServletException(\"Handler dispatch failed: \" + err, err);"
+    },
+    {
+      "line": 979,
+      "text": "        }"
+    },
+    {
+      "line": 980,
+      "text": "        processDispatchResult(processedRequest, response, mappedHandler, mv, dispatchException);"
+    },
+    {
+      "line": 981,
+      "text": "    }"
+    },
+    {
+      "line": 982,
+      "text": "    catch (Exception ex) {"
+    },
+    {
+      "line": 983,
+      "text": "        triggerAfterCompletion(processedRequest, response, mappedHandler, ex);"
+    },
+    {
+      "line": 984,
+      "text": "    }"
+    },
+    {
+      "line": 985,
+      "text": "    catch (Throwable err) {"
+    },
+    {
+      "line": 986,
+      "text": "        triggerAfterCompletion(processedRequest, response, mappedHandler,"
+    },
+    {
+      "line": 987,
+      "text": "                new ServletException(\"Handler processing failed: \" + err, err));"
+    },
+    {
+      "line": 988,
+      "text": "    }"
+    },
+    {
+      "line": 989,
+      "text": "    finally {"
+    },
+    {
+      "line": 990,
+      "text": "        if (asyncManager.isConcurrentHandlingStarted()) {"
+    },
+    {
+      "line": 991,
+      "text": "            // Instead of postHandle and afterCompletion"
+    },
+    {
+      "line": 992,
+      "text": "            if (mappedHandler != null) {"
+    },
+    {
+      "line": 993,
+      "text": "                mappedHandler.applyAfterConcurrentHandlingStarted(processedRequest, response);"
+    },
+    {
+      "line": 994,
+      "text": "            }"
+    },
+    {
+      "line": 995,
+      "text": "            asyncManager.setMultipartRequestParsed(multipartRequestParsed);"
+    },
+    {
+      "line": 996,
+      "text": "        }"
+    },
+    {
+      "line": 997,
+      "text": "        else {"
+    },
+    {
+      "line": 998,
+      "text": "            // Clean up any resources used by a multipart request."
+    },
+    {
+      "line": 999,
+      "text": "            if (multipartRequestParsed || asyncManager.isMultipartRequestParsed()) {"
+    },
+    {
+      "line": 1000,
+      "text": "                cleanupMultipart(processedRequest);"
+    },
+    {
+      "line": 1001,
+      "text": "            }"
+    },
+    {
+      "line": 1002,
+      "text": "        }"
+    },
+    {
+      "line": 1003,
+      "text": "    }"
+    },
+    {
+      "line": 1004,
+      "text": "}"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/gc-roots-and-reachability-analysis/CountingVsTracing.java",
+  "command": "javac CountingVsTracing.java   (JDK 21.0.11)\n$ java -cp <classes> CountingVsTracing   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:44.972Z",
+  "exitCode": 0,
+  "stdout": "toy counter freed: [shelf]\ntoy counts left:   dune 1, herbert 1  (never reach 0: leaked)\nreal JVM collected the cycle: book true, author true\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "System.gc() is only a request; on HotSpot 21 with G1 it collects in practice, but the specification doesn't promise it"
+}

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/ThisEscapeLint.java",
+  "command": "java ThisEscapeLint.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:59:59.081Z",
+  "exitCode": 0,
+  "stdout": "shop/Subscriber.java:7: warning: [this-escape] possible 'this' escape before subclass is fully initialized\n        registry.add(this);\n                     ^\n1 warning\njavac exit code: 0\n",
+  "stderr": "",
+  "nondeterministic": false
+}

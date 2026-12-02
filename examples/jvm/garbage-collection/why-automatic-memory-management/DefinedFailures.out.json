@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/why-automatic-memory-management/DefinedFailures.java",
+  "command": "javac -g DefinedFailures.java   (JDK 21.0.11)\n$ java -cp <classes> DefinedFailures   (JDK 21.0.11)",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:48.078Z",
+  "exitCode": 0,
+  "stdout": "1. Cannot read field \"title\" because \"cart.book\" is null\n2. Index 3 out of bounds for length 3\n3. Stream closed\n",
+  "stderr": "",
+  "nondeterministic": false
+}

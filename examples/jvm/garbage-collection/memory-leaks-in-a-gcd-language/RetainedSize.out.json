@@ -1,0 +1,14 @@
+{
+  "file": "jvm/garbage-collection/memory-leaks-in-a-gcd-language/RetainedSize.java",
+  "command": "javac -cp <jol jars> RetainedSize.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true --add-opens java.base/java.lang=ALL-UNNAMED -cp <classes>:<jol jars> RetainedSize | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:29:45.076Z",
+  "exitCode": 0,
+  "stdout": "Dominator tree (shallow / retained bytes):\nSessionCache                            16 /  60,528\n  Session[]                             24 /  60,512\n    Session priya                       24 /  20,200\n      String \"priya\"                    24 /      48\n      Cart priya                        16 /  20,128\n        Book[]                          24 /  20,112\n          Book Emma                     24 /  20,088\n            String \"Emma\"               24 /      48\n            byte[20000]             20,016 /  20,016\n    Session rahul                       24 /  10,200\n      String \"rahul\"                    24 /      48\n      Cart rahul                        16 /  10,128\n        Book[]                          24 /  10,112\n          Book Gita                     24 /  10,088\n            String \"Gita\"               24 /      48\n            byte[10000]             10,016 /  10,016\n    Book Dune                           24 /  30,088\n      String \"Dune\"                     24 /      48\n      byte[30000]                   30,016 /  30,016\n\nSession priya: reachable from it 50,288 bytes, retained by it 20,200 bytes\nSession rahul: reachable from it 40,288 bytes, retained by it 10,200 bytes\nCutting the path to Session rahul frees 10,200 bytes (retained size said 10,200)\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

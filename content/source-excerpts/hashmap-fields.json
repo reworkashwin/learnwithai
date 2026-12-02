@@ -1,0 +1,48 @@
+{
+  "id": "hashmap-fields",
+  "file": "java/util/HashMap.java",
+  "from": 390,
+  "to": 428,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java#L390-L428",
+  "rows": [
+    {
+      "line": 390,
+      "text": "transient Node<K,V>[] table;"
+    },
+    {
+      "line": 391,
+      "text": "// …"
+    },
+    {
+      "line": 401,
+      "text": "transient int size;"
+    },
+    {
+      "line": 402,
+      "text": "// …"
+    },
+    {
+      "line": 410,
+      "text": "transient int modCount;"
+    },
+    {
+      "line": 411,
+      "text": "// …"
+    },
+    {
+      "line": 421,
+      "text": "int threshold;"
+    },
+    {
+      "line": 422,
+      "text": "// …"
+    },
+    {
+      "line": 428,
+      "text": "final float loadFactor;"
+    }
+  ]
+}

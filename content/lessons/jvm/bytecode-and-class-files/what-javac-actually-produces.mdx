@@ -1,0 +1,602 @@
+<Layer n={1} title="The code you wrote is not the code that runs">
+
+<Scenario title="The mysterious NullPointerException">
+
+Rahul is building the stock page for Bookshelf. His code crashes with a `NullPointerException` on this line:
+
+```java
+int stock = inventory.get(isbn);
+```
+
+He stares at it. `inventory` isn't null; he checked. `isbn` isn't null. There's no dot after anything that could be null. How can this line throw a `NullPointerException`?
+
+</Scenario>
+
+<ThinkFirst answer={<>
+<code>inventory</code> is a <code>Map&lt;String, Integer&gt;</code>. When the ISBN isn't in the map, <code>get</code> returns <code>null</code>: an <code>Integer</code> that doesn't exist. To store it in an <code>int</code>, the compiler silently added a call, <code>inventory.get(isbn).intValue()</code>. That hidden call is what throws. The tempting guess is "the map itself is null", because that's the only dot Rahul can see. The bug is in code Rahul never wrote.
+</>}>
+
+There's a method call in that line that Rahul didn't write. Where is it, and why would it be called on `null`?
+
+</ThinkFirst>
+
+Here is Rahul's line in a small program you can run. The first lookup finds *Dune*; the second asks for *Emma*, which isn't in the map:
+
+<CodeExample src="jvm/bytecode-and-class-files/what-javac-actually-produces/Inventory.java" output />
+
+Read the message slowly: *Cannot invoke "java.lang.Integer.intValue()" because the return value of "java.util.Map.get(Object)" is null*. The JVM is telling you the name of a method that appears nowhere in the source: `intValue()`. On Java 21 the error message already points at the hidden code. What it can't tell you is **why** that call exists. <Fidelity level="impl" label="HotSpot" /> These detailed messages are a HotSpot feature (JEP 358), covered in Layer 10.
+
+And here is the proof, the instructions `javac` actually wrote for `stockOf` (you'll learn to read every column of this in Layer 5):
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Inventory.java" method="static int stockOf(" highlight="6-7" />
+
+The two highlighted lines are the hidden code: a `checkcast` to `Integer` (because `get` really returns `Object`) and then `Integer.intValue()`. Neither appears in Rahul's source.
+
+`javac` doesn't translate your code word for word. It checks it thoroughly, and then **rewrites** many convenient features into simpler ones before generating bytecode. In this lesson you'll open the compiled result with `javap` and see exactly what `javac` produced, so that "invisible" code never surprises you again.
+
+</Layer>
+
+<Layer n={2} title="The idea: a meticulous translator">
+
+<Analogy
+  title="A translator who also edits"
+  breaks={<>A human translator may change the wording and keep the meaning only roughly. javac must preserve the meaning exactly, as the Java Language Specification defines it: every rewrite it makes is either required or allowed by the specification. And unlike a translator who works page by page, javac may process different classes at different times, pulling in extra files as it discovers it needs them.</>}
+>
+
+Imagine a professional translator turning your letter into a formal language. First they **read** it word by word, then **understand the grammar**, then **note who's who** (every person and place mentioned), then **check the facts** ("is there really a person called System? does she have an 'out'?"). Only then do they write the translation, and they **expand your shorthand**: "ASAP" becomes "as soon as possible", "see above" becomes the full reference.
+
+</Analogy>
+
+`javac` works the same way, in stages. The table below is a <Fidelity level="model" /> simplified picture: the real compiler (described in OpenJDK's [Compilation Overview](https://openjdk.org/groups/compiler/doc/compilation-overview/index.html)) runs some stages on demand, class by class, and interleaves them. But the order of responsibilities is real: each stage is a real method of `javac`'s `JavaCompiler` class (`parse`, `enterTrees`, `processAnnotations`, `attribute`, `flow`, `desugar`, `generate`), implemented by the classes in brackets.
+
+| Stage (javac class) | What it does | Mistakes it catches |
+|---|---|---|
+| **1. Parse** (`Scanner`, `Parser`) | The parser pulls **tokens** from the scanner (`int`, `pages`, `=`, `412`, `;`) and builds a **syntax tree** describing the program's structure | Characters that make no sense, unterminated strings, a missing `;` or `}` |
+| **2. Enter** (`Enter`, `MemberEnter`) | Records every class, field and method declared, in symbol tables, so later stages can look names up | Duplicate class or method declarations |
+| **3. Annotation processing** | Runs annotation processors (Lombok, MapStruct…). If they generate new source files, those are parsed and entered too | Whatever the processor reports |
+| **4. Attribute** (`Attr`, `Check`) | Works out what every name refers to and what type every expression has | `cannot find symbol`, `incompatible types` |
+| **5. Flow** (`Flow`) | Follows every path through each method | Missing `return`, a variable used before it's assigned, unreachable code |
+| **6. <Term id="desugaring">Desugar</Term>** (`TransTypes`, `TransPatterns`, `LambdaToMethod`, `Lower`) | Rewrites convenient features into simpler ones: erases generic types (inserting casts), translates pattern matching and lambdas, then "lowers" enhanced `for`, boxing, `switch` on String, inner classes… | (nothing new) |
+| **7. Generate** (`Gen`, `ClassWriter`) | Writes bytecode for each method, plus the <Term id="constant-pool">constant pool</Term>, into the class file | (nothing new) |
+
+<Recap>
+
+- `javac` reads, records, and **checks** your code before writing anything.
+- Then it **desugars** convenient features into simpler ones, and **generates** bytecode.
+- So the bytecode is a faithful, but rewritten, version of your code.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you see: errors and javap">
+
+You meet the checking stages through compiler errors. Here are two real ones, both from stage 4 (Attribute):
+
+<CodeExample src="jvm/bytecode-and-class-files/what-javac-actually-produces/TypeError.java" output />
+
+<CodeExample src="jvm/bytecode-and-class-files/what-javac-actually-produces/MissingMethod.java" output />
+
+Each message names the file, the line, and exactly what's wrong: `"412"` is a `String`, not an `int`; `lenght()` isn't a method of `String`. Because these checks happen at **compile time**, the bug never reaches a running program.
+
+Notice the last line of each output, `error: compilation failed`. We ran these files with `java TypeError.java`, the **source-file launcher**, which compiles the file in memory with `javac` and runs it only if compilation succeeds. The `javac` messages are identical; that last line is the launcher reporting that it gave up. With a plain `javac TypeError.java` you'd see everything up to `1 error`.
+
+To see what `javac` **produced**, use `javap`, the class-file disassembler in the JDK:
+
+```bash
+javac -g Sugar.java        # -g: also keep local-variable names (debug info)
+javap -c -l -p Sugar       # -c: bytecode, -l: line and local-variable tables, -p: include private members
+javap -v -p Sugar          # -v: everything, including the constant pool
+```
+
+Every listing in this lesson was produced exactly like that: compiled with `javac -g`, shown with `javap -c -l -p` (two listings in Layer 8 add one extra flag, shown there). We'll use this program, which packs five pieces of "syntactic sugar" into small methods:
+
+<CodeExample src="jvm/bytecode-and-class-files/what-javac-actually-produces/Sugar.java" output />
+
+</Layer>
+
+<Layer n={4} title="What javac hands to the JVM">
+
+For each class, `javac` writes one class file containing:
+
+- **Bytecode** for every method, including the ones it added (a default constructor, for example).
+- A **constant pool**: a numbered table of every name and literal the class uses. Bytecode refers to it by number: `ldc #42` means "push constant number 42".
+- **Metadata**: the class's name, its superclass, interfaces, fields, method signatures and access flags.
+- **Optional debugging information**: line numbers and the source file name (kept by default), local variable names (only with `-g`). That's how a stack trace can say `Inventory.java:7`.
+
+What it does **not** contain: your comments, your formatting, local variable names (unless compiled with `-g`), and most generic type information (`List<String>` mostly becomes `List`; <LessonLink to="language/generics/type-erasure">Type erasure</LessonLink> explains why). The next lesson takes this file apart byte by byte.
+
+</Layer>
+
+<Layer n={5} title="Open the box: five rewrites, one by one">
+
+### First, how to read one line of javap
+
+Every bytecode line has the same shape. Here's the real listing for `count` from `Sugar`, with one line highlighted:
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Sugar.java" method="static int count(" highlight="9" />
+
+Take the highlighted line apart, left to right: `10: invokeinterface #17,  1  // InterfaceMethod java/util/Iterator.hasNext:()Z`
+
+- **`10:`** is the **offset**: the position, in bytes, of this instruction inside the method's code. Branches jump to offsets: `goto 9` means "continue at the instruction at byte 9".
+- **`invokeinterface`** is the **opcode**, the instruction itself (one byte in the file). For most instructions, the first letter tells the type it works on: `i` = int, `l` = long, `a` = reference ("address"), `d` = double, `f` = float. The rule doesn't apply to `invoke…` instructions: the `i` there is just the start of "invoke".
+- **`#17`** is a **constant-pool index**: "the method described in entry 17". The comment after `//` is `javap` being helpful: it looks up entry 17 and prints what it says, *the interface method `hasNext` of `java.util.Iterator`*.
+- **`, 1`** is an extra operand that only `invokeinterface` has: a count of argument slots (here 1, the iterator itself). It's a historical leftover. The JVM can work it out from the method's type, but the format still requires it.
+- **`()Z`** is a **descriptor**, a compact type signature: no parameters, returns `Z` (boolean). `I` is int, `L…;` is a class. The next lesson decodes them fully.
+
+Two more words you'll need. A **slot** is a numbered box for one local variable in the method's workspace: slot 0, slot 1, slot 2… (`astore_2` = "store a reference into slot 2"; `iload 4` = "load the int from slot 4"). The **operand stack** is a scratch pile where instructions take their inputs from and leave their results. `iadd` takes two ints off the pile and puts their sum back.
+
+<Preview to="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables">
+Slots and the operand stack get a whole lesson, with a stepper that runs real bytecode. For now, "numbered box" and "scratch pile" are enough.
+</Preview>
+
+A cheat-sheet for the instructions in this lesson:
+
+| Instruction | Meaning in plain words |
+|---|---|
+| `iconst_0`, `sipush 412`, `ldc #42` | Push a constant (0; 412; constant-pool entry 42) |
+| `iload_1` / `istore_1`, `aload_2` / `astore_2` | Copy an int / reference from a slot onto the pile, or from the pile into a slot |
+| `iadd`, `iinc 4, 1` | Add the top two ints; add 1 directly to slot 4 |
+| `if_icmpge 33`, `ifeq 34`, `goto 10` | Compare and jump; jump if zero (false); always jump |
+| `invokevirtual`, `invokestatic`, `invokeinterface` | Call a method (<LessonLink to="jvm/bytecode-and-class-files/method-invocation-bytecodes" /> explains the differences) |
+
+### 1. The enhanced `for` over an array
+
+You wrote `for (int p : pages) sum += p;`.
+
+<ThinkFirst answer={<>
+There's no "for each" instruction, so <code>javac</code> must build the loop from comparisons and jumps, with an index it keeps somewhere. It needs to remember the array, how far it has got (an index), and when to stop. It keeps all of that in local-variable slots that it creates itself.
+</>}>
+
+The JVM has no "for each element" instruction, only compare and jump. What extra variables would you need to write this loop by hand?
+
+</ThinkFirst>
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Sugar.java" method="static int total(" highlight="5-11" />
+
+The highlighted setup creates three variables **you never declared**: slot 2 (a copy of the array reference), slot 3 (its length) and slot 4 (an index starting at 0). Look at the `LocalVariableTable` at the bottom: it names `pages`, `sum` and `p`, but slots 2, 3 and 4 have no entry at all. They're nameless helpers.
+
+Let's run `total(new int[] { 412, 474 })` step by step. Slot 0 holds `pages`, slot 1 `sum`, slots 2–4 the hidden helpers, slot 5 `p`.
+
+<Steps>
+<Step title="Offsets 0–1: int sum = 0">
+**What:** `iconst_0` pushes 0 and `istore_1` stores it in slot 1. **Why:** that's your `int sum = 0;`. **State:** slot 0 = the array `{412, 474}`, slot 1 = 0, slots 2–5 empty. **Notice:** your own statements come first; the loop's hidden setup starts only at the `for`.
+</Step>
+<Step title="Offsets 2–8: the hidden setup">
+**What:** `aload_0, astore_2` copies the array reference into slot 2; `aload_2, arraylength, istore_3` stores its length in slot 3; `iconst_0, istore 4` sets slot 4 to 0. **Why:** the loop needs the array, its end and a position. **State:** slot 2 = the same array, slot 3 = 2, slot 4 = 0. **Notice:** slot 2 is a copy of the *reference*, not of the array. If your loop body assigned `pages = null`, the loop would keep running over the original array.
+</Step>
+<Step title="Offsets 10–13: should we go round? (index 0)">
+**What:** `iload 4, iload_3, if_icmpge 33` compares index 0 with length 2. **Why:** this is the loop condition, *index &lt; length*, written as "jump out if index ≥ length". **State:** unchanged; 0 &lt; 2, so no jump. **Notice:** `javac` flips the condition, so the jump is the *exit*.
+</Step>
+<Step title="Offsets 16–30: first iteration">
+**What:** `aload_2, iload 4, iaload` loads element 0; `istore 5` puts it in `p`. Then `iload_1, iload 5, iadd, istore_1` is `sum += p`. `iinc 4, 1` bumps the index, and `goto 10` jumps back. **State:** slot 5 (`p`) = 412, slot 1 (`sum`) = 412, slot 4 = 1. **Notice:** `iaload` is where the JVM checks the index is inside the array.
+</Step>
+<Step title="Second iteration">
+**What:** the check at offset 10 compares 1 with 2 (no jump), and the body runs again. **State:** `p` = 474, `sum` = 886, slot 4 = 2. **Notice:** the length in slot 3 is never re-read from the array. It was computed once, before the loop.
+</Step>
+<Step title="Offsets 10–13, then 33–34: exit">
+**What:** now index 2 ≥ length 2, so `if_icmpge 33` jumps to offset 33; `iload_1, ireturn` returns slot 1. **State:** the method returns **886**, which is exactly what the program printed. **Notice:** the hidden slots simply stop being used; nobody "deletes" them.
+</Step>
+</Steps>
+
+Did `javac` follow the rules, or improvise? Both, as it turns out:
+
+<SpecVsImpl>
+<Spec source={{ label: "JLS (Java SE 21) §14.14.2 The enhanced for statement", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.14.2" }}>
+
+The language **defines** the enhanced `for` over an array by translation into a basic `for` loop with two hidden variables, an array copy `#a` and an index `#i`:
+
+```text
+S[] #a = Expression;
+L1: L2: ... Lm:
+for (int #i = 0; #i < #a.length; #i++) {
+    {VariableModifier} T Identifier = #a[#i];
+    Statement
+}
+```
+
+</Spec>
+<Impl version="javac (OpenJDK 21)">
+
+`javac` adds a **third** hidden variable, `#len`, so it reads the length once instead of on every check (slot 3 above). Its own source code documents the translation; you'll see it in Layer 8. This is allowed because an array's length can never change, so the behavior is identical to the specification's version.
+
+</Impl>
+</SpecVsImpl>
+
+### 2. The enhanced `for` over a collection
+
+<ThinkFirst answer={<>
+A <code>List</code> might be a linked list, where "element number i" is slow, or a <code>Set</code>, which has no numbers at all. The only thing every <code>Iterable</code> promises is an <code>iterator()</code>, so <code>javac</code> asks for one and calls <code>hasNext()</code>/<code>next()</code>. And because generics are erased, <code>next()</code> returns <code>Object</code>, so a cast is needed.
+</>}>
+
+Over a `List<String>`, `javac` can't use `arraylength` and `iaload`. What would it call instead, and what type does it get back?
+
+</ThinkFirst>
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Sugar.java" method="static int count(" highlight="6,9,12-13" />
+
+`titles.iterator()` (offset 3) is stored in slot 2, and again the `LocalVariableTable` has no entry for slot 2: the iterator has no name. Then the loop calls `hasNext()` (offset 10) and `next()` (offset 19). Notice the `checkcast String` at offset 24: `next()` returns `Object` (generics were erased by `TransTypes`), so the compiler inserts a cast before storing into `t` (slot 3). This is the same translation JLS §14.14.2 specifies for `Iterable`.
+
+### 3. Autoboxing and unboxing
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Sugar.java" method="static int boxing(" highlight="4,7" />
+
+`Integer boxed = 412;` became `Integer.valueOf(412)` (offset 3), and `int unboxed = boxed;` became `boxed.intValue()` (offset 8). **That's Rahul's bug from Layer 1**: when the `Integer` is `null`, the hidden `intValue()` call throws `NullPointerException`.
+
+### 4. `switch` on a String
+
+<ThinkFirst answer={<>
+Turn the string into an int first. The obvious int is <code>hashCode()</code>, so switch on that. But two different strings can share a hash code, so you still have to confirm the match with <code>equals()</code>. Then, to keep the original <code>case</code> structure (including fall-through), map the match to a small number and switch on that. That's exactly what <code>javac</code> does.
+</>}>
+
+The JVM's switch instructions (`tableswitch`, `lookupswitch`) only work on `int` values. If you were the compiler, how would you compile `switch (genre)` with `case "sci-fi"` and `case "classic"`?
+
+</ThinkFirst>
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Sugar.java" method="static int shelf(" highlight="8-12,28" />
+
+Walk through it:
+
+1. **Offsets 0–3:** `aload_0, astore_1` copies `genre` into hidden slot 1; `iconst_m1, istore_2` sets hidden slot 2 to **−1**, meaning "no case matched yet". **State:** slot 1 = `genre`, slot 2 = −1.
+2. **Offsets 4–8:** call `hashCode()` on the copy and `lookupswitch` on the result. Those strange numbers are real hash codes, computed by `javac` at compile time: −908011785 is `"sci-fi".hashCode()` and 853620882 is `"classic".hashCode()` (the program below prints them on a real JVM to prove it). **State:** unchanged; for `"classic"` the jump goes to offset 50.
+3. **Offsets 36–60:** the hash matched, but hashes can collide, so confirm with `equals()`. A true match stores the case's **position** in slot 2: 0 for `"sci-fi"`, 1 for `"classic"`. **State:** for `"classic"`, slot 2 = 1; for a non-matching string it stays −1.
+4. **Offsets 61–62:** a second `lookupswitch` on slot 2 picks the `case` body; −1 falls to `default`. **State:** slot 2 = 1 jumps to offset 90, which returns 2 (the `2` the program printed for `shelf("classic")`).
+
+<WhatIf q="genre is null?">
+
+Your source never calls a method on `genre`, but the hidden code does: `hashCode()` on slot 1. Here is the real behavior:
+
+<CodeExample src="jvm/bytecode-and-class-files/what-javac-actually-produces/SwitchOnNull.java" output />
+
+The message says `"<local1>"` because slot 1 is the nameless copy of `genre`: there's no name for the JVM to report. (Compiled with `-g`, it still has no name, because the `LocalVariableTable` above has no entry for slot 1.)
+
+
+</WhatIf>
+
+Is that exception a lucky side effect, or required?
+
+<SpecVsImpl>
+<Spec source={{ label: "JLS (Java SE 21) §14.11.3 Execution of a switch Statement", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.3" }}>
+
+When no switch label applies: *"If the value of the selector expression is null, then a NullPointerException is thrown and the entire switch statement completes abruptly for that reason."* The exception is required (unless you write `case null`, new in Java 21).
+
+</Spec>
+<Impl version="javac (OpenJDK 21)">
+
+`javac` gets that exception "for free" from the hidden `hashCode()` call. The detailed message is HotSpot's (JEP 358).
+
+</Impl>
+</SpecVsImpl>
+
+### 5. String concatenation
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Sugar.java" method="static java.lang.String label(" highlight="5" />
+
+`title + " (" + pages + " pages)"` became a single `invokedynamic` instruction. There's no visible `StringBuilder` at all. <LessonLink to="jvm/bytecode-and-class-files/invokedynamic" /> explains how this works; Layer 8 shows what it replaced.
+
+<Recap>
+
+- An enhanced `for` becomes an index loop (arrays) or an Iterator loop (collections), with **nameless hidden locals** in real slots.
+- Autoboxing becomes `Integer.valueOf` / `intValue()` calls, which can throw NPE on `null`.
+- `switch` on String becomes `hashCode()` + `equals()` + a second switch on a position number.
+- String `+` becomes one `invokedynamic` (since Java 9).
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Boxing, identity and ==: the language mechanism behind the hidden calls">
+
+Desugaring matters most where it meets the language's rules about **objects and identity**. Boxing is the clearest case: `Integer boxed = 412;` doesn't store a number in `boxed`, it stores a **reference** to an `Integer` object that `Integer.valueOf` handed back. And `==` on two references asks "same object?", not "same value?".
+
+<PredictOutput
+  id="javac-integer-cache"
+  src="jvm/bytecode-and-class-files/what-javac-actually-produces/IntegerCache.java"
+  options={[
+    { text: "true, true, true", why: "That would mean == compares values. For Integer objects it compares references, and 1000 is boxed into two different objects." },
+    { text: "true, false, true", correct: true, why: "valueOf(127) returns the same cached object both times, so a == b. valueOf(1000) creates two separate objects (on a default HotSpot JVM), so c == d is false. equals compares the values: true." },
+    { text: "false, false, true", why: "The language guarantees that boxing 127 twice gives the same object (JLS §5.1.7), so a == b must be true." }
+  ]}
+>
+
+Each line boxes with a hidden `Integer.valueOf(…)`. What do the three `println`s print?
+
+</PredictOutput>
+
+Why does 127 behave differently from 1000? Two rules meet here, one from the language and one from the library:
+
+<SpecVsImpl>
+<Spec source={{ label: "JLS (Java SE 21) §5.1.7 Boxing Conversion", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.7" }}>
+
+*"If the value p being boxed is the result of evaluating a constant expression (§15.29) of type boolean, byte, char, short, int, or long, and the result is true, false, a character in the range '\u0000' to '\u007f' inclusive, or an integer in the range -128 to 127 inclusive, then let a and b be the results of any two boxing conversions of p. It is always the case that a == b."*
+
+And the `Integer.valueOf` Javadoc: *"This method will always cache values in the range -128 to 127, inclusive, and may cache other values outside of this range."*
+
+</Spec>
+<Impl version="OpenJDK 21">
+
+`valueOf` checks a cache array and otherwise calls `new Integer(i)`:
+
+<SourceExcerpt id="integer-valueof" />
+
+The upper bound (`IntegerCache.high`) is 127 by default and can be raised with `-XX:AutoBoxCacheMax=<size>`, so `1000 == 1000` on boxed values is "false here, maybe true elsewhere". Never rely on it.
+
+</Impl>
+</SpecVsImpl>
+
+<WhatIf q="you remove a book from the list inside a for-each loop?">
+
+The for-each loop's hidden `Iterator` (slot 2 in `count`) is watching the list. `ArrayList`'s iterator is **fail-fast**: on the next `next()`, it notices that the list changed behind its back and *usually* throws `ConcurrentModificationException`. "Usually" is literal; the `ArrayList` Javadoc says this check is best-effort and can't be guaranteed:
+
+<CodeExample src="jvm/bytecode-and-class-files/what-javac-actually-produces/RemoveWhileLooping.java" output />
+
+Removing `"Emma"`, the second-to-last element, threw nothing and silently skipped `"Ulysses"`. <Fidelity level="impl" label="OpenJDK 21" /> In OpenJDK's `ArrayList`, the list shrank to 2 while the iterator's internal cursor was already at 2, so `hasNext()` returned `false` and the loop ended before `next()` could check:
+
+<SourceExcerpt id="arraylist-itr-hasnext" />
+
+Use `Iterator.remove()` or `titles.removeIf(…)` instead.
+
+</WhatIf>
+
+<Recap>
+
+- Boxing hands you a **reference**; `==` compares references, `equals` compares values.
+- −128 to 127 are guaranteed to box to the same object; anything else depends on the JVM.
+- The hidden `Iterator` explains `ConcurrentModificationException`, and why it isn't guaranteed.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What the JVM receives, and what it never sees">
+
+From the JVM's point of view, **the Java language doesn't exist**. It receives class files and executes their instructions. Each consequence below is labeled with who guarantees it:
+
+- <Fidelity level="spec" /> **The JVM never sees your enhanced `for`, your boxing or your String switch.** It sees index loops, method calls and `lookupswitch`, because that's all the JVM specification's instruction set offers (JVMS Chapter 6). Profilers and debuggers that work on bytecode show *these* operations, not your syntax.
+- <Fidelity level="impl" label="javac" /> **Hidden locals take real frame slots.** The array loop's array copy, length and index each occupy a slot, which is why `total` uses six slots (0 to 5) although it declares only three variables (`pages`, `sum`, `p`). That's `javac`'s choice; another compiler could translate differently.
+- <Fidelity level="impl" label="HotSpot" /> **Hidden calls may allocate objects.** `Integer.valueOf(1000)` *may* create a new `Integer` on the heap (it does on a default HotSpot JVM, as the `false` above shows). In hot code, HotSpot's JIT compiler can sometimes prove that a boxed value never escapes the method and remove the allocation altogether (escape analysis), so the real cost varies ([HotSpot VM guide: escape analysis](https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html); <LessonLink to="jvm/the-execution-engine/what-the-jit-optimizes" /> covers it). The <LessonLink to="jvm/garbage-collection">garbage collection chapter</LessonLink> returns to the cost of short-lived objects.
+- <Fidelity level="spec" /> **The verifier checks the result, not your source.** Whatever `javac` produced is checked again when the class is loaded. JVMS §4.10 explains why: *"the Java Virtual Machine has no guarantee that any file it is asked to load was generated by that compiler or is properly formed."* So a buggy or malicious compiler can't break the JVM's type safety.
+
+<Recap>
+
+- The JVM executes the desugared form: loops, calls, switches on ints.
+- Hidden locals and hidden calls are real: real slots, real (possible) allocations.
+- The verifier re-checks every class file, whoever produced it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: javac's own source, and versions">
+
+### The real rewrite rules, in javac's source
+
+`javac` is a Java program (in the `jdk.compiler` module), and its desugaring phase `Lower` documents its own translations. This is how it decides between the two kinds of for-each loop:
+
+<SourceExcerpt id="javac-lower-foreach-dispatch" />
+
+If the expression has an array element type, it's the array version; otherwise, the `Iterable` version. And here is the array version, with the three synthetic locals you saw in slots 2, 3 and 4 of `total`. Notice that the Javadoc's translation has `#len`, which the JLS's translation doesn't:
+
+<SourceExcerpt id="javac-lower-array-foreach" />
+
+The comment isn't perfectly tidy: it mixes the names `#arr` and `arr$`, writes `array.length` for `#arr.length`, and `i$++` for `#i++`. The code below it is what counts, and it creates exactly three synthetic variables.
+
+The String switch translation is explained in the comment at the top of `visitStringSwitch`: "two chained switch statements", the first on the hash value, the second on "positional integer constants starting at 0". That's exactly the 0 / 1 / −1 in slot 2 of `shelf`:
+
+<SourceExcerpt id="javac-lower-string-switch" />
+
+Boxing (`boxIfNeeded`) also lives in `Lower`. Generic erasure and its casts come from `TransTypes`, and string concatenation is chosen even later, in code generation (`Gen` uses a helper class called `StringConcat`).
+
+### Same source, different bytecode
+
+Desugaring is the compiler's job, and compilers change. Here's the very same `label` method compiled with `javac`'s internal option that restores the strategy used **before Java 9**:
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/OldConcat.java" method="static java.lang.String label(" />
+
+`new StringBuilder()`, `append` four times, `toString()`. That's what every Java program did until JEP 280 (JDK 9) switched to `invokedynamic`, which lets the JVM choose the concatenation strategy at run time. The output is identical either way:
+
+<CodeExample src="jvm/bytecode-and-class-files/what-javac-actually-produces/OldConcat.java" output />
+
+You'll also meet the old form without any hidden option. The concatenation strategy depends on the **target release**: JDK 21's `javac` with `--release 8` must produce code that runs on Java 8, which has no `StringConcatFactory`, so it emits `StringBuilder` calls:
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Release8Concat.java" method="static java.lang.String label(" />
+
+<SpecVsImpl>
+<Spec source={{ label: "JLS (Java SE 21) §15.18.1 String Concatenation Operator +", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.18.1" }}>
+
+The language defines the **result** of `+` on strings. On how to compute it, it only says: *"To increase the performance of repeated string concatenation, a Java compiler may use the StringBuffer class or a similar technique to reduce the number of intermediate String objects that are created by evaluation of an expression."* Our reading: `invokedynamic` with `StringConcatFactory` counts as such "a similar technique", because the produced string is the same.
+
+</Spec>
+<Impl version="javac (JDK 9+)">
+
+OpenJDK's `javac` compiles `+` to `invokedynamic` with `StringConcatFactory` by default when the target release is 9 or later (JEP 280), and to `StringBuilder` calls for `--release 8`. `-XDstringConcat=inline` is an undocumented internal option that forces the old code; we use it here only to show the difference.
+
+</Impl>
+</SpecVsImpl>
+
+<DeepDive title="Inside javac: the compiler is a Java program">
+
+`javac` lives in the `jdk.compiler` module (the JDK lesson showed it). Every stage from Layer 2 (`Parser`, `Enter`, `Attr`, `Flow`, `TransTypes`, `Lower`, `Gen`) is a Java class in the OpenJDK repository. The public API to drive it from your own programs is `javax.tools.JavaCompiler`, which is how IDEs and build tools compile code, and annotation processors (like Lombok or MapStruct) plug into this same pipeline at stage 3.
+
+</DeepDive>
+
+<Recap>
+
+- `javac`'s `Lower` class contains the real translations, and its comments document them.
+- javac's array loop adds a `#len` local that the JLS translation doesn't have: same behavior, different bytecode.
+- The concatenation bytecode depends on the compiler version **and** the `--release` target.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs and traps hidden in sugar">
+
+| Sugar | Hidden cost or trap |
+|---|---|
+| Autoboxing | Possible allocations in hot loops; `NullPointerException` on unboxing `null`; `==` comparing references |
+| Enhanced `for` over a collection | An `Iterator` object per loop; usually `ConcurrentModificationException` if the collection changes (best-effort, not guaranteed) |
+| `switch` on String | A `hashCode()` call on every switch, plus `equals()`; NPE on `null` |
+| String `+` in a loop | Each iteration creates a new String; for building big strings in loops, use one `StringBuilder` |
+
+How expensive is that `hashCode()`? <Fidelity level="impl" label="OpenJDK 21" /> `String` computes its hash once and remembers it in a private field, so repeated switches on the same `String` object are cheap. That's an implementation detail of OpenJDK's `String`, not something the specification promises:
+
+<SourceExcerpt id="string-hashcode-cache" />
+
+<Mistake title="Map&lt;String, Integer&gt; with a primitive on the left">
+
+`int stock = inventory.get(isbn);` crashes with `NullPointerException` when the key is missing. Use `getOrDefault(isbn, 0)`, check for `null`, or keep the value as `Integer` and handle `null` explicitly.
+
+</Mistake>
+
+<Mistake title="Building a long string with + in a loop">
+
+```java
+String csv = "";
+for (Book b : books) csv += b.title() + ",";   // new String objects every time
+```
+
+Each `+=` creates a whole new `String` and copies everything so far, which is quadratic work for large lists. Use a single `StringBuilder`, or `String.join` / `Collectors.joining`.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where this pays off at work">
+
+<Scenario title="Reading a stack trace that points at &quot;nothing&quot;">
+
+Production logs show `NullPointerException at OrderService.java:88`, and line 88 is `int qty = request.quantities().get(sku);`. The message says *Cannot invoke "java.lang.Integer.intValue()" because the return value of … is null*, the same shape you saw for Rahul's line in Layer 1. Thanks to this lesson, the team knows that `intValue()` is the **hidden unboxing call**, that `get` returned `null` for a missing key, and fixes the missing-key case in minutes.
+
+</Scenario>
+
+<Fidelity level="impl" label="HotSpot" /> These "helpful NullPointerException" messages come from JEP 358. In JDK 14 they were **off by default** (you had to start the JVM with `-XX:+ShowCodeDetailsInExceptionMessages`); since JDK 15 they're on by default in HotSpot. On older JVMs you get a bare `NullPointerException` with no message, and reading the bytecode is the only way to see which hidden call failed.
+
+- **Performance reviews:** profilers and allocation tracers report the desugared operations (`Integer.valueOf`, `Iterator.next`), so you need to recognize them.
+- **Frameworks:** tools like Lombok and MapStruct (annotation processors) and record compilation generate code you never wrote; `javap` shows what's really there.
+- **Library upgrades:** compiling the same source with a newer JDK, or a different `--release`, can produce different, equivalent bytecode, which is one reason to recompile when you upgrade Java.
+
+### Check your understanding
+
+<Quiz
+  id="javac-hidden-call"
+  options={[
+    { text: "Integer.valueOf(…) on the result of get", why: "valueOf is used for boxing (int → Integer). Here an Integer is being converted to an int." },
+    { text: "intValue() on the Integer returned by get", correct: true, why: "Unboxing compiles to checkcast Integer + intValue(). When get returns null (missing key), calling intValue() on null throws NullPointerException." },
+    { text: "hashCode() on isbn", why: "The map does call hashCode() inside get, but isbn isn't null, so that call is fine." }
+  ]}
+>
+
+`Map<String, Integer> stock`. Which hidden call makes `int n = stock.get("missing");` throw `NullPointerException`?
+
+</Quiz>
+
+<Quiz
+  id="javac-stage"
+  options={[
+    { text: "Parsing", why: "Parsing only checks the structure (e.g. matching brackets). \"title.lenght()\" is structurally valid." },
+    { text: "Attribution (type checking)", correct: true, why: "Attr works out what title.lenght refers to, finds no such method on String, and reports \"cannot find symbol\"." },
+    { text: "At run time", why: "It never gets that far: javac refuses to produce a class file." }
+  ]}
+>
+
+Which javac stage reports `cannot find symbol` for `title.lenght()`?
+
+</Quiz>
+
+<Quiz
+  id="javac-switch-string"
+  options={[
+    { text: "A special switch-on-String bytecode instruction", why: "There's no such instruction. The JVM's switch instructions work on ints." },
+    { text: "hashCode() to pick a case, equals() to confirm, then a switch on an int", correct: true, why: "That's exactly the code javap showed: a lookupswitch on hashCode(), equals() checks storing a position, then a second lookupswitch on that position." },
+    { text: "A chain of if/else with equals() for every case", why: "That would be slower with many cases. javac uses the hash code first to jump straight to the candidate case." }
+  ]}
+>
+
+How does `switch (genre)` with String cases look in bytecode?
+
+</Quiz>
+
+<Quiz
+  id="javac-hidden-slot"
+  options={[
+    { text: "genre itself, in slot 0", why: "Then the message would say \"genre\" (with -g) or \"<parameter1>\" (without). <local1> means a local slot that is not a parameter: the hidden copy." },
+    { text: "A hidden copy of genre that javac made in slot 1", correct: true, why: "shelf starts with aload_0, astore_1: the hidden copy has no name in the LocalVariableTable, so the JVM can only say <local1>." },
+    { text: "The string \"sci-fi\" from the constant pool", why: "Constants loaded with ldc are never null; and the failing call is hashCode(), which happens before any case constant is used." }
+  ]}
+>
+
+`shelf(null)` fails with *Cannot invoke "String.hashCode()" because "&lt;local1&gt;" is null*. What is `<local1>`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What does javac do to an enhanced for loop?" level="Junior" followUp="So what happens if you remove an element from the list inside the loop?">
+
+It desugars it, as JLS §14.14.2 defines. Over an array, the JLS translation uses a hidden copy of the array and a hidden index; OpenJDK's `javac` also caches the length in a third hidden local. Over an `Iterable` it becomes `iterator()`, then `hasNext()`/`next()` calls, with a cast inserted because of erasure. For the follow-up: `ArrayList`'s hidden iterator is fail-fast, so the next `next()` usually throws `ConcurrentModificationException`. It's best-effort: removing the second-to-last element ends the loop silently instead. Use `Iterator.remove()` or `removeIf`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How is string concatenation compiled in modern Java?" level="Mid" followUp="Would the same source compiled with --release 8 look the same?">
+
+Since JDK 9 (JEP 280), `javac` compiles `a + b + c` to a single `invokedynamic` instruction whose bootstrap method is `StringConcatFactory.makeConcatWithConstants`, with a recipe describing the constant parts. On first execution the JVM links a strategy for that call site. Before JDK 9 it was compiled to a `StringBuilder` with `append` calls and `toString()`. The JLS only defines the result and allows "the StringBuffer class or a similar technique", so both are valid. For the follow-up: no. With `--release 8` the class must run on Java 8, which has no `StringConcatFactory`, so JDK 21's `javac` emits the `StringBuilder` chain.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Find the hidden code">
+
+Compile this method with `javac -g` and look at it with `javap -c -l -p`:
+
+```java
+static long total(java.util.List<Integer> prices) {
+    long sum = 0;
+    for (int p : prices) sum += p;
+    return sum;
+}
+```
+
+List every instruction in the bytecode that doesn't correspond to something written in the source, and explain why each one is there. **Expected outcome:** six hidden instructions (four method calls, a cast and a widening conversion), each with a reason.
+
+<Hint n={1}>There are two kinds of sugar here: the for-each loop over a collection, and the conversion from `Integer` to `int`.</Hint>
+
+<Hint n={2}>Besides the three `invokeinterface` calls, look for `checkcast`, `invokevirtual … intValue` and `i2l`. Ask: what type does `next()` really return, and what type is `sum`?</Hint>
+
+<Solution>
+
+Here is the real bytecode (from `Prices.java` in the examples):
+
+<Bytecode src="jvm/bytecode-and-class-files/what-javac-actually-produces/Prices.java" method="static long total(" highlight="6,9,12-14,18" />
+
+- `List.iterator()`, `Iterator.hasNext()` and `Iterator.next()`: the enhanced `for` over a collection. The iterator lives in hidden slot 3 (slots 1 and 2 are taken by `sum`, because a `long` needs two slots).
+- `checkcast java/lang/Integer`: `next()` returns `Object` after erasure.
+- `Integer.intValue()`: unboxing into `int p`. A `null` element in the list would throw `NullPointerException` right here.
+- `i2l`: widens the `int` to `long` before `ladd`, because `sum` is a `long`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`for (int p : pages) sum += p;`}>
+
+1. **Parse, attribute:** `javac` recognizes an enhanced `for`, checks that `pages` is an `int[]`, and that each element is assignable to `int p`.
+2. **Desugar:** JLS §14.14.2 defines it as an index loop with a hidden array copy and a hidden index. OpenJDK's `Lower` (`visitArrayForeachLoop`) also adds a hidden length variable, so there are three hidden locals in `javac`'s output.
+3. **Bytecode:** `aload_0` (offset 2, push `pages`), `astore_2` (the hidden copy), `aload_2` (offset 4), `arraylength`, `istore_3` (hidden length), `iconst_0`, `istore 4` (hidden index); then the loop: `iload 4`, `iload_3`, `if_icmpge` (exit), `aload_2`, `iload 4`, `iaload` (load the element), `istore 5` (that's `p`), `iload_1`, `iload 5`, `iadd`, `istore_1` (`sum += p`), `iinc 4, 1`, `goto` back.
+4. **JVM:** the verifier checks the types on load; the interpreter (and later the JIT) executes the instructions; each `iaload` is bounds-checked; the hidden locals occupy real, nameless slots in the frame.
+
+</TraceThisLine>
+
+<Summary>
+
+- `javac` works in stages (a simplified model): parse, enter, annotation processing, **attribute** (type checks), flow analysis, **desugar**, generate. Most compile errors come from attribution.
+- It writes **bytecode**, a **constant pool** and metadata into each class file. Comments and (without `-g`) local names don't survive.
+- Much of Java is **sugar** that `javac` rewrites: enhanced `for` → index or Iterator loops with nameless hidden slots; boxing → `valueOf`/`intValue()`; `switch` on String → `hashCode()` + `equals()` + int switch; `+` on strings → `invokedynamic` (JDK 9+ targets; `StringBuilder` before, or with `--release 8`).
+- The JLS defines some translations exactly (enhanced `for`) and leaves others open (concatenation); `javac` may add details, such as the cached array length.
+- Hidden code has real effects: NPEs from unboxing `null`, `==` surprises from boxing, possible extra objects, `ConcurrentModificationException`.
+- `javap -c -l -p` (and `-v`) shows exactly what was produced.
+
+</Summary>
+
+</Layer>

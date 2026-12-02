@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/the-heap/Garbage.java",
+  "command": "javac Garbage.java   (JDK 21.0.11)\n$ java -cp <classes> Garbage   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:59.524Z",
+  "exitCode": 0,
+  "stdout": "a == b: true (one object, two references)\nafter a = null and a GC, still reachable through b? true\nafter b = null and a GC, collected? true\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "System.gc() is only a request; on HotSpot 21 with G1 it collects in practice, but the specification doesn't promise it"
+}

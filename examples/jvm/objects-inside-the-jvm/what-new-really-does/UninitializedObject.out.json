@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/UninitializedObject.java",
+  "command": "javac --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED UninitializedObject.java   (JDK 21.0.11)\n$ java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED -cp <classes> UninitializedObject   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T08:27:03.046Z",
+  "exitCode": 0,
+  "stdout": "Proper: make() returned a java.lang.StringBuilder\n\nUseBeforeInit rejected: java.lang.VerifyError\n  Bad type on operand stack\n  Exception Details:\n    Location:\n      UseBeforeInit.make()Ljava/lang/Object; @4: invokevirtual\n    Reason:\n      Type uninitialized 0 (current frame, stack[1]) is not assignable to 'java/lang/StringBuilder'\n\nNeverInitialized rejected: java.lang.VerifyError\n  Bad return type\n  Exception Details:\n    Location:\n      NeverInitialized.make()Ljava/lang/Object; @3: areturn\n    Reason:\n      Type uninitialized 0 (current frame, stack[0]) is not assignable to 'java/lang/Object' (from method signature)\n\nLazyConstructor rejected: java.lang.VerifyError\n  Constructor must call super() or this() before return\n  Exception Details:\n    Location:\n      LazyConstructor.<init>()V @0: return\n    Reason:\n      Error exists in the bytecode\n\nWrongInit rejected: java.lang.VerifyError\n  Call to wrong <init> method\n  Exception Details:\n    Location:\n      WrongInit.make()Ljava/lang/Object; @4: invokespecial\n    Reason:\n      Type 'java/lang/Exception' (constant pool 8) is not assignable to 'java/lang/Throwable' (constant pool 14)\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

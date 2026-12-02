@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/class-file-structure/HexDump.java",
+  "command": "javac HexDump.java   (JDK 21.0.11)\n$ java -cp <classes> HexDump   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:54:57.281Z",
+  "exitCode": 0,
+  "stdout": "HexDump.class is 2088 bytes. The first 10:\nca fe ba be 00 00 00 41 00 6c \nbytes 0-3  magic               = cafebabe\nbytes 4-5  minor_version       = 0\nbytes 6-7  major_version       = 65  (Java 21)\nbytes 8-9  constant_pool_count = 108  (so entries #1 to #107)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,377 @@
+<Layer n={1} title="Why check code that javac already checked?">
+
+<Scenario title="Priya's tampered plugin">
+
+Bookshelf lets partners upload small plugins (JAR files) that add shipping options. Priya is reviewing the security design. A colleague says: *"We only accept compiled `.class` files, and javac already type-checks everything, so a plugin can't do anything illegal with memory."*
+
+Priya isn't convinced. A `.class` file is just bytes. Anyone can open it in a hex editor, or generate one with a bytecode library, and write instructions javac would never produce: treat the number 412 as if it were a reference to an object, pop values that were never pushed, or jump into the middle of another instruction. *"What stops the JVM from running that?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The JVM <strong>never trusts</strong> a class file, no matter who claims to have compiled it. Before any method of a class may run, the <strong>bytecode verifier</strong> checks every instruction of every method: each one must receive the types it expects, the operand stack can never underflow or overflow, and every jump must land on a real instruction. A class that fails is rejected with <code>VerifyError</code>, and its code never runs. Verification is the first step of <strong>linking</strong>.
+</>}>
+
+javac only checks the code *it* compiles. The JVM may be handed bytes from anywhere. Where in the pipeline (load → link → initialize) would you put a safety check, and what should it check?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: a type-check of the bytecode itself">
+
+<Analogy
+  title="An airport security scan"
+  breaks={<>Airport security samples and guesses; the verifier is a proof. It checks every instruction on every possible path and either proves the method type-safe or rejects the whole class. And it checks the class once, not every time the code runs.</>}
+>
+
+An airline checked your ticket when you booked. Security at the airport still scans your bag, because the airport can't know whether the ticket system was fooled. Only bags that pass the scan go on the plane.
+
+</Analogy>
+
+After loading comes **<Term id="linking">linking</Term>**, which has three parts:
+
+1. **Verification** (this lesson): prove the class's bytecode is safe to run.
+2. **Preparation** (next lesson): create the static fields with default values.
+3. **Resolution** (next lesson): turn names in the constant pool into real references, often later, when first used.
+
+The **<Term id="bytecode-verifier">bytecode verifier</Term>** checks that the bytecode is **type-safe**. For example:
+
+- `iadd` must find two `int`s on the operand stack, never a reference;
+- `areturn` in a method that returns `String` must find a reference (of a type assignable to `String`) on top of the stack;
+- no instruction may pop from an empty stack or push beyond `max_stack`;
+- every jump must land on the start of an instruction, inside the method;
+- a local variable must be stored before it's loaded.
+
+If any check fails, the class gets `VerifyError` and **none** of its code runs.
+
+<Recap>
+
+- **Linking = verification + preparation + resolution.**
+- The verifier proves every method is type-safe before the class's code may run.
+- javac's checks don't count: the JVM verifies class files from any source.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Feed the verifier bad bytecode">
+
+javac refuses to produce bad bytecode, so to see the verifier in action we have to write class files ourselves. JDK 21 contains an internal copy of the ASM bytecode library, which we use here (with `--add-exports`, because it isn't public API). Each test class has one method, `static String title()`, with a different hand-written body. The program also records which call threw: `loadClass`, `getMethod` or `invoke`.
+
+<Note title="Version note">
+
+The internal ASM copy (`jdk.internal.org.objectweb.asm`) is a JDK 21 implementation detail, not an API. Newer JDKs have a public, supported way to read and write class files: the ClassFile API, `java.lang.classfile`, final in JDK 24 ([JEP 484](https://openjdk.org/jeps/484)). This lesson stays on JDK 21, the project baseline.
+
+</Note>
+
+| Class | Body | What's wrong |
+|---|---|---|
+| `Honest` | `ldc "Dune"`, `areturn` | nothing |
+| `IntAsString` | `sipush 412`, `areturn` | returns an `int` where a `String` reference is required |
+| `EmptyStack` | `areturn` | returns a value that was never pushed |
+| `NoReturn` | `ldc "Dune"`, `pop` | runs off the end of the method |
+| `NoStackMap` | a correct `if`/`else`, but no StackMapTable (a table of the types at branch targets; Layer 8 explains it) | the verifier's map of the branch target is missing |
+| `WithStackMap` | the same `if`/`else`, with a StackMapTable | nothing |
+
+<PredictOutput id="verify-forged" src="jvm/the-class-loader-subsystem/linking-verification/ForgedBytecode.java">
+
+Before revealing: which classes load successfully? Which run? For the rejected ones, which call throws: `loadClass`, `getMethod("title")` or `invoke`?
+
+</PredictOutput>
+
+What the real JVM did:
+
+- **Every class loaded**, even the broken ones. Loading only checks the class-file format; the bytecode inside methods isn't checked yet.
+- **The broken ones were rejected the first time we used them: here that was `getMethod`**, before `invoke` and before any initialization. HotSpot links a class before reflection may look at its methods (the reflection entry points in [jvm.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/prims/jvm.cpp#L1876) call `link_class` right after the comment *"Ensure class is linked"*), and verification is part of linking. <Fidelity level="impl" label="HotSpot 21" /> In ordinary code without reflection, the first action that needs the class initialized (a static call, `new`) would trigger linking instead.
+- **The messages are precise.** `IntAsString.title()Ljava/lang/String; @3: areturn`, reason *"Type integer (current frame, stack[0]) is not assignable to reference type"*: at offset 3 the stack holds an `int`, and `areturn` needs a reference.
+- **`NoStackMap` is correct code, and still rejected**: *"Expecting a stackmap frame at branch target 12"*. The verifier insists on being told the types at each branch target (Layer 8). The same instructions with a StackMapTable (`WithStackMap`) verify and run.
+
+</Layer>
+
+<Layer n={4} title="What the specification requires">
+
+<Spec source={{ label: "JVMS (Java SE 21) §4.10 Verification of class Files", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10" }}>
+
+*"Even though a compiler for the Java programming language must only produce class files that satisfy all the static and structural constraints in the previous sections, the Java Virtual Machine has no guarantee that any file it is asked to load was generated by that compiler or is properly formed."*
+
+*"An additional problem with compile-time checking is version skew. A user may have successfully compiled a class, say PurchaseStockOptions, to be a subclass of TradingClass. But the definition of TradingClass might have changed since the time the class was compiled in a way that is not compatible with pre-existing binaries."*
+
+</Spec>
+
+So the specification gives two reasons for verification: **malicious or broken class files** (Priya's worry), and **version skew**: classes compiled at different times against different versions of each other, which is completely normal in Java, where every library is compiled separately.
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.4.1 Verification and §4.10.1", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.1" }}>
+
+*"Verification (§4.10) ensures that the binary representation of a class or interface is structurally correct (§4.9). Verification may cause additional classes and interfaces to be loaded (§5.3) but need not cause them to be verified or prepared."*
+
+*"A class file whose version number is 50.0 or above (§4.1) must be verified using the type checking rules given in this section."*
+
+</Spec>
+
+The verifier sometimes needs to **load** other classes, for example to check that a `Book` can be returned where an `Item` is expected (is `Book` a subclass of `Item`?). It loads them only to look at their declared hierarchy. The spec doesn't require them to be verified or prepared; HotSpot only loads them.
+
+</Layer>
+
+<Layer n={5} title="Step by step: how the verifier proves a method safe">
+
+The verifier doesn't run the method. It **simulates the types** on the stack and in the local variables, instruction by instruction, like the bytecode stepper from the previous chapter but with types instead of values. Here's `IntAsString.title()`, as the verifier sees it. First the whole simulation as a table (offsets from the real `VerifyError` message, *"@3: areturn"*), then the same thing step by step:
+
+| Offset | Instruction | Stack before | Stack after | Check |
+|---|---|---|---|---|
+| 0 | `sipush 412` | `[]` | `[int]` | room for one more entry (`max_stack`): ✓ |
+| 3 | `areturn` | `[int]` | (method ends) | top must be a reference assignable to `String`: it's `int`, ✗ **VerifyError** |
+
+<Steps>
+<Step title="Start: the frame implied by the descriptor">
+
+**What:** the method's descriptor is `()Ljava/lang/String;`: no parameters, returns a `String`. **Why:** that tells the verifier the starting state. **What changed:** locals = `[]` (static, no parameters), stack = `[]`. **Notice:** the verifier knows exactly what's in every slot before the first instruction, without running anything.
+
+</Step>
+<Step title="0: sipush 412">
+
+**What:** this instruction pushes an `int`. **Why:** its effect on types is fixed by the instruction set: `sipush` always pushes `int`. **What changed:** stack = `[int]`. **Notice:** the value 412 doesn't matter, only its type.
+
+</Step>
+<Step title="3: areturn">
+
+**What:** `areturn` pops a reference and returns it. **Why:** the method's return type is a reference (`String`), so the top of the stack must be a reference assignable to `String`. **What changed:** the check fails: the top of the stack is `int`. **Notice:** that's exactly the real message: *"Type integer (current frame, stack[0]) is not assignable to reference type"*, at `@3: areturn`.
+
+</Step>
+<Step title="Result: VerifyError">
+
+**What:** the whole class is rejected. **Why:** one unsafe method makes the class unsafe; the JVM can't run "most" of a class. **What changed:** `IntAsString` is marked as failed; any later attempt to link it fails with the same error (JVMS §5.4.1). **Notice:** if this had run, the JVM would have treated the number 412 as a memory address. Verification is what keeps "Java can't corrupt memory" true even for hand-made bytecode.
+
+</Step>
+</Steps>
+
+For straight-line code, this simulation is easy. **Branches** are the hard part: at a branch target, two different paths meet, and the verifier must know the types there. That's what the `NoStackMap` case is about. To see the offsets, this program writes `NoStackMap` and `WithStackMap` to disk and runs the real `javap -c -v` on them:
+
+<CodeExample src="jvm/the-class-loader-subsystem/linking-verification/ForgedJavap.java" output />
+
+The instructions are identical. The only difference is the last two lines of `WithStackMap`: a StackMapTable with one frame, `frame_type = 12 /* same */`. In the JVMS, a `same_frame` *"indicates that the frame has exactly the same local variables as the previous frame and that the operand stack is empty"*, and for a `same` frame the number (0–63) is the *offset delta*. The first frame's offset is its delta, so `12` means offset 12. Put together, the frame says "at offset 12, no locals and an empty stack" ([JVMS §4.7.4](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7.4)). Here's how the type checker walks `WithStackMap.title()`:
+
+| Offset | Instruction | Stack before | Stack after | Check |
+|---|---|---|---|---|
+| 0 | `sipush 412` | `[]` | `[int]` | ✓ |
+| 3 | `sipush 300` | `[int]` | `[int, int]` | fits `max_stack` = 2: ✓ |
+| 6 | `if_icmple 12` | `[int, int]` | `[]` | pops two `int`s: ✓. Jump target 12 needs a stack map frame, and the state here (locals `[]`, stack `[]`) must match it. `WithStackMap`: the frame at 12 says locals `[]`, stack `[]`, ✓. `NoStackMap`: no frame at 12, ✗ *"Expecting a stackmap frame at branch target 12"* |
+| 9 | `ldc "long book"` | `[]` | `[String]` | ✓ |
+| 11 | `areturn` | `[String]` | (path ends) | `String` assignable to `String`: ✓ |
+| 12 | `ldc "short book"` | `[]` (taken from the frame) | `[String]` | ✓ |
+| 14 | `areturn` | `[String]` | (path ends) | ✓ |
+
+Notice the row for offset 12: nothing falls through into it (offset 11 returns), so the only way the checker knows the types there is the frame. Layer 8 explains why the verifier insists on it.
+
+You can watch where verification sits in the pipeline: in the class-loading visualization, every class goes through **Verify** right before it's prepared and initialized. That order (load, and much later verify then initialize) is taken from a real HotSpot log.
+
+<Viz id="class-loading-pipeline" preset="A subclass: the superclass goes first" />
+
+<Recap>
+
+- The verifier simulates **types** through each method, starting from the types implied by the descriptor.
+- Every instruction's input types are checked; one failure rejects the whole class with `VerifyError`.
+- Branch targets need extra information: stack map frames.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What verification means for Java programmers">
+
+- **You'll almost never see `VerifyError` from your own code.** javac produces verifiable bytecode. When you do see one, the bytecode was produced or changed by a **tool**: a bytecode-generating library, a Java agent, a code-coverage or mocking tool, or an obfuscator, or the class files are inconsistent with each other (version skew).
+- **Java's safety promises depend on it.** "No pointer arithmetic" and "no reading uninitialized memory" are enforced for *any* class file because the verifier checks the bytecode, not because javac was used. Together with the access checks done at resolution (next lesson, JVMS §5.4.4), that also makes "private means private" hold for hand-made bytecode.
+- **Some checks happen later.** Verification proves the code is type-safe, but whether a method or field actually exists in another class, and whether you may access it, is checked at **resolution** time (next lesson), producing errors like `NoSuchMethodError` or `IllegalAccessError`.
+
+<WhatIf q="you turn verification off with -Xverify:none?">
+
+<CodeExample src="jvm/the-class-loader-subsystem/linking-verification/VerifyOff.java" output />
+
+The JVM still runs, but prints a warning: the option was deprecated in JDK 13. Turning verification off was once used to shave startup time. Without it, a bad class file can crash the JVM or corrupt memory instead of failing with a clean `VerifyError`. Today, class data sharing (CDS) archives give the startup benefit safely, because classes from non-bootstrap loaders in a CDS archive are verified when the archive is built, so at run time HotSpot skips `verify_code` for them and only re-checks the recorded verification constraints ([instanceKlass.cpp `link_class_impl`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/instanceKlass.cpp#L870-L892)). Bootstrap classes are trusted either way. <Fidelity level="impl" label="HotSpot 21" />
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="Which classes HotSpot actually verifies">
+
+<SpecVsImpl>
+<Spec>
+
+Every class file of version 50.0 or above must be verified by type checking before it is initialized (JVMS §4.10, §5.4.1). For version 50.0 only, a JVM may fall back to the older type-inference verifier if type checking fails; class files older than that are verified by type inference.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+HotSpot treats classes defined by the bootstrap loader (the core of the JDK) as **trusted** and doesn't verify them by default; it verifies classes from every other loader. Two diagnostic flags control this:
+
+<CodeExample src="jvm/the-class-loader-subsystem/linking-verification/WhoGetsVerified.java" output />
+
+`BytecodeVerificationLocal = false` (bootstrap classes are not verified) and `BytecodeVerificationRemote = true` (all others are). The pipeline fixture's real log shows the effect: `java.sql.Date`, from the **platform** loader, gets *"Start class verification for: java.sql.Date"*, while its superclass `java.util.Date`, from the bootstrap loader, gets no such line. To see it for a whole program, this one uses `String`, `ArrayList` and `HashMap`, and we keep **every** "Start class verification" line of the full run:
+
+<CodeExample src="jvm/the-class-loader-subsystem/linking-verification/VerifiedClasses.java" output />
+
+Only the program's own two classes are verified. `String`, `ArrayList`, `HashMap` and the hundreds of other JDK classes loaded during startup (all from the bootstrap loader) never appear.
+
+How does that fit with "must be verified" in the Spec column? The JVMS doesn't describe this exemption; HotSpot treats the JDK's own bootstrap classes as trusted. `-XX:+UnlockDiagnosticVMOptions -XX:+BytecodeVerificationLocal` turns verification on for them too ([`Verifier::should_verify_for`, verifier.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/verifier.cpp#L107-L110), jdk-21.0.11-ga).
+
+HotSpot verifies a class when it links it, which it does lazily: just before initialization, or earlier when something such as reflection needs the class linked. That's why the forged classes loaded successfully and failed only at `getMethod`.
+
+</Impl>
+</SpecVsImpl>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: stack map frames">
+
+### The problem with branches
+
+In straight-line code, the verifier knows each instruction's input types from the one before. At a **branch target**, two or more paths arrive, and they might have left different types in the slots. Before Java 6, the verifier solved this by **type inference**: it iterated over the method again and again until the types at every target stopped changing. That's slow, and the algorithm is complex.
+
+### The solution: javac writes the answer down
+
+Since class-file version 50 (Java 6, mandatory since version 51, Java 7), the compiler records the types at every branch target in the method's **StackMapTable** attribute. Each entry is a **<Term id="stack-map-frame">stack map frame</Term>**: "at offset N, the locals and stack have exactly these types". The verifier then only has to **check** that every path arriving at N matches the frame, in a single linear pass.
+
+<Spec source={{ label: "JVMS (Java SE 21) §4.10.1 Verification by Type Checking", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10.1" }}>
+
+*"The intent is that a stack map frame must appear at the beginning of each basic block in a method. The stack map frame specifies the verification type of each operand stack entry and of each local variable at the start of each basic block. The type checker reads the stack map frames for each method with a Code attribute and uses these maps to generate a proof of the type safety of the instructions in the Code attribute."*
+
+</Spec>
+
+A frame is usually written as a *difference* from the previous frame, which keeps the table small. Two of these kinds appear below ([JVMS §4.7.4](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7.4)):
+
+- **`append`**: *"the frame has the same locals as the previous frame except that k additional locals are defined, and that the operand stack is empty"*. For example, a loop variable that just came into scope.
+- **`chop`**: *"the frame has the same local variables as the previous frame except that the last k local variables are absent, and that the operand stack is empty"*. For example, after the loop, when its variable is out of scope.
+
+(The `same` frame from Layer 5 is the simplest kind: same locals, empty stack.) Here are the real frames javac wrote for the `sumTo` loop from the previous chapter:
+
+<Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static int sumTo(" highlight="30-35" />
+
+- **Frame 1, `append`, `offset_delta = 4`:** at offset 4 (the loop test, target of `goto 4`), two `int` locals have been added to the starting frame: slots 1 and 2 (`sum`, `i`). So the locals are `[int, int, int]` there, on every path.
+- **Frame 2, `chop`, `offset_delta = 14`:** the next frame is at 4 + 14 + 1 = **19** (after the loop, target of `if_icmpgt 19`). One local is "chopped": `i` is out of scope, so the locals are `[int, int]`.
+- The verifier checks that the `goto 4` at offset 16 arrives at offset 4 with locals matching frame 1, and that the `if_icmpgt` at offset 6 arrives at 19 compatible with frame 2. One pass, no iteration.
+
+That's the `NoStackMap` failure from Layer 3: our hand-made class had a branch target at offset 12 and no frame describing it, so the type checker refused: *"Expecting a stackmap frame at branch target 12"*. ASM's `COMPUTE_FRAMES` option computes the frames the way javac does, and the same instructions pass.
+
+<DeepDive title="Why bytecode tools struggle with stack map frames">
+
+Any tool that inserts instructions into a method (an agent adding timing code, a coverage tool adding counters) shifts offsets and may change the types at branch targets, so it must **recompute** the StackMapTable. Computing frames correctly requires knowing the class hierarchy (the common superclass of two types at a merge point), which may mean loading classes the tool doesn't have. This is a classic source of `VerifyError` after adding an agent, and why libraries like ASM offer `COMPUTE_FRAMES` with a hook to look up superclasses.
+
+</DeepDive>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs">
+
+- **Safety vs startup time.** Verification costs CPU time for every non-trusted class at link time. For an application loading tens of thousands of classes, it's a measurable part of startup. HotSpot reduces it by skipping trusted bootstrap classes, verifying lazily, and reusing verified classes from CDS archives. Turning it off is deprecated, and dangerous.
+- **Precise errors vs simple compilers.** The StackMapTable makes the verifier fast and simple, but every compiler and bytecode tool must produce correct frames. That moved complexity from the JVM to the tools.
+- **What it doesn't check.** The verifier proves type safety, not correctness: a type-safe method can still divide by zero, loop forever or have a bug. It also doesn't check that called methods exist; that's resolution.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="The VerifyError after adding a monitoring agent">
+
+Bookshelf's operations team adds a third-party performance agent (`-javaagent:monitor.jar`) to production. On startup, the order service fails: `java.lang.VerifyError: Expecting a stackmap frame at branch target 47`, in a method nobody touched. The agent rewrote that method's bytecode to add timing calls but didn't recompute its StackMapTable correctly. Priya recognizes the message from this lesson: the code is fine, the *tool's* bytecode isn't. The fix is to upgrade the agent; a workaround while waiting is to exclude that package from instrumentation.
+
+</Scenario>
+
+- **Reading `VerifyError`:** the message names the method, the bytecode offset, the reason and the "current frame"; with `javap -c -v` you can see exactly which instruction failed.
+- **Libraries that generate bytecode** (Spring's CGLIB proxies, Hibernate, Mockito, Byte Buddy) all rely on producing verifiable code, frames included.
+- **Plugin security:** the verifier is one layer of defense. It guarantees memory safety, not good behavior; untrusted plugins still need isolation (separate class loaders or processes).
+
+### Check your understanding
+
+<Quiz
+  id="verify-when"
+  options={[
+    { text: "When the class is loaded", why: "In the real run, every forged class loaded successfully; the errors came later." },
+    { text: "When the class is linked, before it's initialized (in HotSpot, lazily: before initialization, or earlier when reflection needs it)", correct: true, why: "Verification is part of linking, which must complete before initialization (JVMS §5.4). In the real run, HotSpot linked the forged classes at getMethod." },
+    { text: "Every time a method is called", why: "A class is verified once. After it passes, its methods run without re-checking." }
+  ]}
+>
+
+When is a class's bytecode verified?
+
+</Quiz>
+
+<Quiz
+  id="verify-stackmap"
+  options={[
+    { text: "The bytecode in NoStackMap was wrong", why: "WithStackMap has exactly the same instructions and runs correctly." },
+    { text: "Class files version 50+ must be type-checked using stack map frames, and the branch target had none", correct: true, why: "'Expecting a stackmap frame at branch target 12': the type checker needs a frame at every basic block start." },
+    { text: "The verifier can't handle if/else", why: "It can, given the frames; javac always writes them." }
+  ]}
+>
+
+Why was `NoStackMap` rejected while `WithStackMap` ran?
+
+</Quiz>
+
+<Quiz
+  id="verify-trusted"
+  options={[
+    { text: "Every class, including java.lang.String", why: "HotSpot's BytecodeVerificationLocal is false: classes from the bootstrap loader are trusted by default." },
+    { text: "Classes from loaders other than the bootstrap loader", correct: true, why: "BytecodeVerificationRemote = true; the real log shows java.sql.Date (platform loader) being verified." },
+    { text: "Only classes downloaded over the network", why: "'Remote' in the flag's name means 'not from the bootstrap loader', including your class path." }
+  ]}
+>
+
+By default, which classes does HotSpot 21 verify?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What does the bytecode verifier do, and why is it needed if javac already checks types?" level="Mid" followUp="What is a StackMapTable for?">
+
+During linking, before a class can be initialized, the verifier checks that every method's bytecode is type-safe: each instruction gets operands of the right types, the operand stack never underflows or exceeds max_stack, locals are written before they're read, jumps land on instruction boundaries, and methods return the right type. It's needed because the JVM can't trust where a class file came from (it could be hand-made or modified by tools) and because classes compiled separately can be inconsistent (version skew). A failure throws `VerifyError` and no code of the class runs. For the follow-up: since class version 50 (mandatory from 51), each method's StackMapTable records the types of locals and stack at every branch target, so the verifier can check a method in one linear pass instead of inferring types iteratively.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="You get a VerifyError in production after adding a Java agent. What's going on?" level="Senior">
+
+The agent rewrote bytecode and produced something the type checker rejects, typically stale or wrong stack map frames after inserting instructions, or a type mismatch at a merge point. The error message gives the class, method, offset and reason. Confirm by running without the agent, inspect the transformed class (many agents can dump it, and `javap -c -v` shows frames), and fix by upgrading the agent or excluding that code from instrumentation. Disabling verification would hide the error but risk crashes and memory corruption, and `-Xverify:none` is deprecated.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Find the frames in your own code">
+
+Write a method with an `if`/`else` that returns one of two `String`s, and a loop. Compile it with `javac` and run `javap -c -v`. For each StackMapTable entry, compute its absolute offset and find the instruction that jumps to it. Then predict: how many frames would a method with no branches have?
+
+<Hint n={1}>The first frame's offset is its `offset_delta`. Each later one is the previous offset + `offset_delta` + 1.</Hint>
+
+<Hint n={2}>Look for `if…`, `goto` and the instruction right after a `goto` or `return` that something jumps to.</Hint>
+
+<Solution>
+
+Each frame sits at the target of a jump: the start of the `else` branch, the code after the `if`/`else` (if both branches don't return), the loop test (target of the backward `goto`) and the code after the loop (target of the exit test). A method with no branches has **no** StackMapTable at all: the verifier can derive every type from the descriptor and the instructions, exactly as in the `IntAsString` steps. You can see this in `StackMachine`'s `area` method, which has no StackMapTable, while `sumTo` has two frames.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`c.getMethod("title")   // c = IntAsString, just loaded`}>
+
+1. **Loading** already happened: the class-file format was fine, so `loadClass` returned a `Class` object, still unlinked.
+2. **Linking needed (HotSpot):** to list `title()` for reflection, HotSpot first links the class ("Ensure class is linked" in jvm.cpp). Nothing is initialized yet; `invoke` hasn't even been called.
+3. **Linking, verification:** the type checker starts `title()` with locals `[]` and stack `[]` (descriptor `()Ljava/lang/String;`), sees `sipush 412` (stack `[int]`), then `areturn`, which needs a reference.
+4. **Failure:** `VerifyError: Bad type on operand stack … @3: areturn … Type integer (current frame, stack[0]) is not assignable to reference type`. The class is marked as failed (JVMS §5.4.1: later attempts to link it fail with the same error); it is never prepared or initialized.
+5. **Your code:** `getMethod` throws, our `catch` prints *"rejected: java.lang.VerifyError, thrown by getMethod"*. `invoke` is never reached, and no instruction of `IntAsString` ever ran.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Linking** = verification → preparation → resolution. Verification must finish before a class is initialized.
+- The **verifier** proves every method type-safe by simulating types (not values) through the bytecode; any failure rejects the class with `VerifyError`.
+- It exists because the JVM can't trust class files (hand-made, tool-modified) and because separately compiled classes can disagree (version skew).
+- Class files version 50+ are checked with **stack map frames** (the StackMapTable): the types at every branch target, so verification is a single pass.
+- HotSpot 21 verifies classes from all loaders except the bootstrap loader, lazily at link time (before initialization, or when reflection needs the class linked). `-Xverify:none` is deprecated.
+
+</Summary>
+
+</Layer>

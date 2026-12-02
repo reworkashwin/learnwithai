@@ -1,0 +1,1463 @@
+code: M01
+slug: jvm
+order: 1
+title: "How Java Runs: JVM Internals"
+shortTitle: JVM Internals
+evolutionStage: 1
+why: The learner writes Java but has no model of what executes it. Every later topic (GC pauses, thread stacks, class loading in Spring/Tomcat, proxies, JIT warm-up) depends on this model.
+requires: M00
+chapters:
+  - code: C1
+    slug: the-big-picture
+    title: The big picture
+    lessons:
+      - code: L1
+        slug: why-java-has-a-virtual-machine
+        title: Why Java has a virtual machine
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        objectives:
+          - Explain why a normal compiled program runs on only one kind of machine, and what problem that caused.
+          - Describe what "compile once to bytecode, run anywhere on a JVM" means, and where it stops being true.
+          - Tell the JVM specification apart from JVM implementations such as HotSpot, and know why that distinction matters in this course.
+          - Read a class file's magic number and version, and explain an UnsupportedClassVersionError.
+          - Name the protections a managed runtime gives you that C-style machine code does not.
+        outline:
+          - '"write once, run anywhere"'
+          - The JVM as a spec with many implementations (HotSpot, OpenJ9, GraalVM)
+          - Spec vs impl introduced
+        prerequisites:
+          - orientation/how-computers-run-programs/compiled-vs-interpreted-vs-javas-way
+          - orientation/your-java-toolchain/javac-and-java-by-hand
+        related:
+          - jvm/bytecode-and-class-files
+          - jvm/the-execution-engine
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [jvm, bytecode, class-file, hotspot, openjdk]
+        sources:
+          - { label: "JVMS (Java SE 21) Chapter 1: Introduction", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.1 The ClassFile Structure (magic, versions)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1", kind: spec }
+          - { label: "Java SE 21 java launcher reference", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "Java SE 21 javac reference (--release)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html", kind: docs }
+          - { label: "JLS (Java SE 21) §15.26.1 Simple Assignment Operator = (array bounds on assignment)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.26.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.5 Run-Time Data Areas", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.10 Verification of class Files", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10", kind: spec }
+          - { label: "JEP 341: Default CDS Archives (JDK 12)", url: "https://openjdk.org/jeps/341", kind: jep }
+          - { label: "JEP 358: Helpful NullPointerExceptions", url: "https://openjdk.org/jeps/358", kind: jep }
+      - code: L2
+        slug: jdk-vs-jre-vs-jvm
+        title: JDK vs JRE vs JVM
+        status: complete
+        estMinutes: 30
+        javaVersion: "21"
+        objectives:
+          - Explain what the JVM, the JRE and the JDK each contain, and how they nest.
+          - Decide which one a developer laptop, a CI build server and a production server need.
+          - Explain why there's no separate JRE download since JDK 11, and build a custom runtime with jlink.
+          - Look inside an installed JDK and find the compiler, the class libraries and the JVM itself.
+        outline:
+          - What each contains
+          - jlink and why a separate JRE download no longer exists (since JDK 11)
+        prerequisites:
+          - jvm/the-big-picture/why-java-has-a-virtual-machine
+        related:
+          - language/java-platform-module-system
+          - production/containers
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [jdk, jre, javac, jlink]
+        sources:
+          - { label: "Oracle JDK 11 release notes: JRE and Server JRE no longer offered", url: "https://www.oracle.com/java/technologies/javase/11-relnote-issues.html", kind: docs }
+          - { label: "Java SE 21 jlink reference", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jlink.html", kind: docs }
+          - { label: "Java SE 21 API: java.util.spi.ToolProvider", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/spi/ToolProvider.html", kind: docs }
+          - { label: "JEP 282: jlink, the Java Linker", url: "https://openjdk.org/jeps/282", kind: jep }
+          - { label: "Java SE 21 API: java.lang.module (default set of root modules)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/module/package-summary.html", kind: docs }
+      - code: L3
+        slug: the-journey-of-hellojava
+        title: The journey of Hello.java
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Trace Hello.java from source text to characters on the screen, naming every component involved.
+          - Explain what javac checks and produces, and read the bytecode of a simple main method.
+          - Describe, at an overview level, how the JVM starts, loads, links and initializes a class, and runs main.
+          - Explain why even Hello World loads hundreds of classes, and which class loader loads which class.
+        outline:
+          - Source → javac → .class → class loader → runtime data areas → execution engine → OS/CPU
+        prerequisites:
+          - jvm/the-big-picture/jdk-vs-jre-vs-jvm
+        related:
+          - jvm/bytecode-and-class-files
+          - jvm/the-class-loader-subsystem
+          - jvm/runtime-data-areas
+          - jvm/the-execution-engine
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        versionSensitive: true
+        sources:
+          - { label: "JVMS (Java SE 21) Chapter 5: Loading, Linking, and Initializing (§5.2 Java Virtual Machine Startup)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.2", kind: spec }
+          - { label: "JLS (Java SE 21) §12.1 Java Virtual Machine Startup", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.1", kind: spec }
+          - { label: "JVMS (Java SE 21) Chapter 6: getstatic, ldc, invokevirtual", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html", kind: spec }
+          - { label: "JEP 330: Launch Single-File Source-Code Programs", url: "https://openjdk.org/jeps/330", kind: jep }
+          - { label: "Java SE 21 API: ClassLoader (bootstrap, platform, system loaders)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html", kind: docs }
+      - code: L4
+        slug: java-version-history-and-release-cadence
+        title: Java version history and release cadence
+        status: complete
+        estMinutes: 30
+        javaVersion: "21"
+        objectives:
+          - Read any Java version string and know what each number means.
+          - Explain the six-month release cadence and what LTS means for choosing a version at work.
+          - Explain what preview features are, how to enable them, and why they can change or disappear.
+          - Find and read a JEP to learn what changed in a release and why.
+        outline:
+          - 6-month cadence, LTS (8, 11, 17, 21, 25)
+          - Preview features and JEPs
+          - How to read a JEP
+        prerequisites:
+          - jvm/the-big-picture/the-journey-of-hellojava
+        related:
+          - language/types-modern-java-and-the-type
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [lts, jep, preview-feature]
+        versionSensitive: true
+        sources:
+          - { label: "JEP 322: Time-Based Release Versioning", url: "https://openjdk.org/jeps/322", kind: jep }
+          - { label: "JEP 12: Preview Features", url: "https://openjdk.org/jeps/12", kind: jep }
+          - { label: "JLS (Java SE 21) §1.5 Preview Features", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-1.html#jls-1.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.1 The ClassFile Structure (minor_version 65535, preview rules)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1", kind: spec }
+          - { label: "JEP 223: New Version-String Scheme", url: "https://openjdk.org/jeps/223", kind: jep }
+          - { label: "JEP 11: Incubator Modules", url: "https://openjdk.org/jeps/11", kind: jep }
+          - { label: "JEP 445: Unnamed Classes and Instance Main Methods (Preview), JDK 21", url: "https://openjdk.org/jeps/445", kind: jep }
+          - { label: "JEP 512: Compact Source Files and Instance Main Methods, JDK 25", url: "https://openjdk.org/jeps/512", kind: jep }
+          - { label: "JEP 430: String Templates (Preview), JDK 21", url: "https://openjdk.org/jeps/430", kind: jep }
+          - { label: "JEP 465: String Templates (Preview Removed), withdrawn", url: "https://openjdk.org/jeps/465", kind: jep }
+          - { label: "Oracle Java SE Support Roadmap", url: "https://www.oracle.com/java/technologies/java-se-support-roadmap.html", kind: docs }
+          - { label: "Java SE 21 API: Runtime.Version", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.Version.html", kind: docs }
+  - code: C2
+    slug: bytecode-and-class-files
+    title: Bytecode and class files
+    lessons:
+      - code: L1
+        slug: what-javac-actually-produces
+        title: What javac actually produces
+        status: complete
+        versionSensitive: true
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Describe the stages javac goes through, and which mistakes each stage catches.
+          - Read javap output for a method and connect each instruction to a line of source.
+          - 'Recognize what javac rewrites behind your back: enhanced for loops, autoboxing, switch on String, string concatenation.'
+          - Explain why the same source can produce different bytecode with different compilers or versions.
+        outline:
+          - Lexing, parsing, attribution (light); desugaring (string concat, enhanced for, autoboxing)
+          - javap -c -v
+        prerequisites:
+          - jvm/the-big-picture/the-journey-of-hellojava
+        related:
+          - language/functional-java
+          - language/primitives-and-wrappers
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [constant-pool, desugaring]
+        sources:
+          - { label: "JLS (Java SE 21) §14.14.2 The enhanced for statement (defined by translation)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.14.2", kind: spec }
+          - { label: "JLS (Java SE 21) §5.1.7 Boxing Conversion", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.7", kind: spec }
+          - { label: "JLS (Java SE 21) §14.11 The switch Statement", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11", kind: spec }
+          - { label: "JEP 280: Indify String Concatenation (JDK 9)", url: "https://openjdk.org/jeps/280", kind: jep }
+          - { label: "Java SE 21 javap reference", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/javap.html", kind: docs }
+          - { label: "JLS (Java SE 21) §15.18.1 String Concatenation Operator +", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.18.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.10 Verification of class Files", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10", kind: spec }
+          - { label: "Integer.valueOf(int) Javadoc (Java SE 21)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html#valueOf(int)", kind: docs }
+          - { label: "JEP 358: Helpful NullPointerExceptions (JDK 14)", url: "https://openjdk.org/jeps/358", kind: jep }
+          - { label: "OpenJDK javac Compilation Overview", url: "https://openjdk.org/groups/compiler/doc/compilation-overview/index.html", kind: docs }
+          - { label: "OpenJDK javac Lower.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/jdk.compiler/share/classes/com/sun/tools/javac/comp/Lower.java", kind: source }
+      - code: L2
+        slug: class-file-structure
+        title: Class file structure
+        status: complete
+        versionSensitive: true
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - 'Walk through a class file from its first byte: magic, version, constant pool, flags, fields, methods, attributes.'
+          - Decode constant-pool entries and descriptors such as (Ljava/lang/String;I)V by hand.
+          - Explain what the Code, LineNumberTable, LocalVariableTable, StackMapTable and ConstantValue attributes are for.
+          - Use javap -v to answer real questions about a compiled class.
+        outline:
+          - Magic number, version, constant pool, access flags, fields, methods, attributes (Code, LineNumberTable, StackMapTable)
+        prerequisites:
+          - jvm/bytecode-and-class-files/what-javac-actually-produces
+        related:
+          - jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+          - jvm/the-class-loader-subsystem/loading
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [descriptor, constant-variable]
+        sources:
+          - { label: "JVMS (Java SE 21) §4.1 The ClassFile Structure", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.3 Descriptors", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.3", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.4 The Constant Pool", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.7 Attributes", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.10.1 Verification by Type Checking (StackMapTable)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.7.4 The StackMapTable Attribute", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.3.5 Deriving a Class from a class File Representation", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.4 Linking", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4", kind: spec }
+          - { label: "JLS (Java SE 21) §4.12.4 final Variables (constant variables)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.4", kind: spec }
+          - { label: "JLS (Java SE 21) §13.4.9 final Fields and static Constant Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html#jls-13.4.9", kind: spec }
+      - code: L3
+        slug: the-operand-stack-and-local-variables
+        title: The operand stack and local variables
+        status: complete
+        estMinutes: 45
+        javaVersion: "21"
+        objectives:
+          - Explain what a stack machine is, and why the JVM uses one.
+          - Execute simple bytecode by hand, tracking local-variable slots and the operand stack.
+          - Explain how loops, branches, method calls and recursion look in bytecode, frame by frame.
+          - Explain max_stack and max_locals, and why long and double take two slots.
+        outline:
+          - Stack-machine model
+          - iload, iadd, istore, invoke, return
+        prerequisites:
+          - jvm/bytecode-and-class-files/class-file-structure
+        related:
+          - jvm/runtime-data-areas
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [operand-stack, stack-frame, local-variable]
+        visualizations:
+          - bytecode-stepper
+        sources:
+          - { label: "JVMS (Java SE 21) §2.6 Frames (§2.6.1 Local Variables, §2.6.2 Operand Stacks)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.11 Instruction Set Summary", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.11", kind: spec }
+          - { label: "JVMS (Java SE 21) Chapter 6: The Instruction Set", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html", kind: spec }
+          - { label: "JLS (Java SE 21) §5.6 Numeric Contexts (numeric promotion)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.6", kind: spec }
+          - { label: "HotSpot (jdk-21.0.11-ga): templateTable.hpp (template interpreter, TOS caching)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/templateTable.hpp", kind: source }
+      - code: L4
+        slug: method-invocation-bytecodes
+        title: Method invocation bytecodes
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Name the five invoke instructions and say which Java code produces each.
+          - Explain what javac decides at compile time versus what the JVM decides at run time when a method is called.
+          - Explain how polymorphism works in bytecode (dynamic dispatch), and how HotSpot makes it fast.
+          - Explain why private methods use invokevirtual since Java 11, and what super.method() compiles to.
+        outline:
+          - invokestatic/virtual/special/interface/dynamic
+          - Connects to polymorphism (vtables as an implementation technique, labeled impl)
+        prerequisites:
+          - jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+        related:
+          - jvm/bytecode-and-class-files/invokedynamic
+          - jvm/bytecode-and-class-files/what-javac-actually-produces
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [dynamic-dispatch]
+        versionSensitive: true
+        sources:
+          - { label: "JVMS (Java SE 21) §6.5 invokestatic, invokevirtual, invokespecial, invokeinterface", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.invokevirtual", kind: spec }
+          - { label: "JLS (Java SE 21) §15.12 Method Invocation Expressions (compile-time and run-time steps)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12", kind: spec }
+          - { label: "JEP 181: Nest-Based Access Control (JDK 11)", url: "https://openjdk.org/jeps/181", kind: jep }
+          - { label: "JVMS (Java SE 21) §5.4 Linking (lazy or eager resolution)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.4.6 Method Selection", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.6", kind: spec }
+          - { label: "HotSpot (jdk-21.0.11-ga): compiledIC.hpp (inline cache states)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/compiledIC.hpp", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): klassVtable.hpp", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/klassVtable.hpp", kind: source }
+      - code: L5
+        slug: invokedynamic
+        title: invokedynamic
+        status: complete
+        depth: deep-dive
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Explain what problem invokedynamic solves that the other four invoke instructions can't.
+          - Follow an invokedynamic call site to its bootstrap method in javap -v output.
+          - Explain how string concatenation and lambdas are compiled since Java 9 and Java 8.
+          - Explain what happens the first time, and every later time, an invokedynamic instruction runs.
+        outline:
+          - Bootstrap methods
+          - How lambdas and string concatenation use it (forward link to M02)
+        prerequisites:
+          - jvm/bytecode-and-class-files/method-invocation-bytecodes
+        related:
+          - language/functional-java
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [bootstrap-method, method-handle, hidden-class]
+        sources:
+          - { label: "JVMS (Java SE 21) §6.5 invokedynamic", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.invokedynamic", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.7.23 The BootstrapMethods Attribute", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7.23", kind: spec }
+          - { label: "JEP 280: Indify String Concatenation (JDK 9)", url: "https://openjdk.org/jeps/280", kind: jep }
+          - { label: "JEP 371: Hidden Classes (JDK 15)", url: "https://openjdk.org/jeps/371", kind: jep }
+          - { label: "Java SE 21 API: java.lang.invoke.LambdaMetafactory", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/invoke/LambdaMetafactory.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.invoke.StringConcatFactory", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/invoke/StringConcatFactory.html", kind: docs }
+          - { label: "JVMS (Java SE 21) §5.4.3.6 Dynamically-Computed Constant and Call Site Resolution", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.3.6", kind: spec }
+          - { label: "JLS (Java SE 21) §15.27.4 Run-Time Evaluation of Lambda Expressions", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.27.4", kind: spec }
+          - { label: "Brian Goetz: Translation of Lambda Expressions (April 2012)", url: "https://cr.openjdk.org/~briangoetz/lambda/lambda-translation.html", kind: article }
+          - { label: "JEP 483: Ahead-of-Time Class Loading & Linking (JDK 24)", url: "https://openjdk.org/jeps/483", kind: jep }
+          - { label: "OpenJDK 21: MethodHandleNatives.linkCallSiteImpl", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/invoke/MethodHandleNatives.java#L244-L267", kind: source }
+          - { label: "OpenJDK 21: InnerClassLambdaMetafactory.java", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/invoke/InnerClassLambdaMetafactory.java", kind: source }
+        versionSensitive: true
+  - code: C3
+    slug: the-class-loader-subsystem
+    title: The class loader subsystem
+    lessons:
+      - code: L1
+        slug: loading
+        title: Loading
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Explain what loading a class means, from finding its bytes to creating its Class object.
+          - Show with a real JVM log that classes are loaded lazily, only when they are first needed.
+          - Tell loading apart from linking and initialization, the two phases that follow it.
+          - Explain where class bytes come from (class-path directories, JAR files, the jrt:/ module image).
+        outline:
+          - Finding bytes, creating the Class object
+          - Lazy loading (when a class gets loaded)
+        prerequisites:
+          - jvm/the-big-picture/the-journey-of-hellojava
+          - jvm/bytecode-and-class-files/class-file-structure
+        related:
+          - jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+          - jvm/the-class-loader-subsystem/initialization
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [class-loader, class-object, lazy-loading]
+        visualizations:
+          - class-loading-pipeline
+        sources:
+          - { label: "JVMS (Java SE 21) §5.3 Creation and Loading", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3", kind: spec }
+          - { label: "JLS (Java SE 21) §12.2 Loading of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.2", kind: spec }
+          - { label: "The java command (JDK 21): -Xlog unified logging", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.Class", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html", kind: docs }
+      - code: L2
+        slug: the-class-loader-hierarchy
+        title: The class loader hierarchy
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Name the three built-in class loaders and say which classes each one loads.
+          - Explain parent delegation, and why it protects the core Java classes.
+          - Read the real ClassLoader.loadClass source and follow a request through it.
+          - Explain how the module system (Java 9+) changed delegation for named modules.
+        outline:
+          - bootstrap, platform, application loaders
+          - Parent delegation
+          - ClassLoader.getParent()
+          - Demo printing loaders
+        prerequisites:
+          - jvm/the-class-loader-subsystem/loading
+        related:
+          - jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [bootstrap-class-loader, platform-class-loader, application-class-loader, parent-delegation, defining-loader, initiating-loader]
+        versionSensitive: true
+        visualizations:
+          - class-loading-pipeline
+        sources:
+          - { label: "Java SE 21 API: java.lang.ClassLoader (delegation model, built-in class loaders)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html", kind: docs }
+          - { label: "JVMS (Java SE 21) §5.3.1 and §5.3.2 Loading Using the Bootstrap / a User-defined Class Loader", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3.1", kind: spec }
+          - { label: "JEP 261: Module System (class loaders section)", url: "https://openjdk.org/jeps/261", kind: jep }
+      - code: L3
+        slug: linking-verification
+        title: "Linking: verification"
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Explain why the JVM doesn't trust bytecode, even from javac.
+          - Describe what the verifier checks, and read real VerifyError messages.
+          - Explain how StackMapTable frames make verification a fast, single pass.
+          - Say when verification happens, and what it costs and protects.
+        outline:
+          - Why bytecode isn't trusted
+          - Type checking with stack map frames
+          - VerifyError
+        prerequisites:
+          - jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+          - jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+        related:
+          - jvm/bytecode-and-class-files/class-file-structure
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [linking, bytecode-verifier, stack-map-frame]
+        versionSensitive: true
+        visualizations:
+          - class-loading-pipeline
+        sources:
+          - { label: "JVMS (Java SE 21) §4.10 Verification of class Files", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.4.1 Verification", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.7.4 The StackMapTable Attribute", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7.4", kind: spec }
+      - code: L4
+        slug: linking-preparation-and-resolution
+        title: "Linking: preparation and resolution"
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Explain what preparation does to static fields, and show the default values it leaves.
+          - Explain how symbolic references in the constant pool become direct references by resolution.
+          - Show with a real JVM log that HotSpot resolves references lazily, the first time they are used.
+          - Explain why a missing class fails with NoClassDefFoundError only when the code that needs it runs.
+        outline:
+          - Static fields default values
+          - Symbolic → direct references
+          - Lazy resolution
+        prerequisites:
+          - jvm/the-class-loader-subsystem/linking-verification
+        related:
+          - jvm/the-class-loader-subsystem/initialization
+          - jvm/the-class-loader-subsystem/initialization-edge-cases
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [preparation, symbolic-reference, resolution]
+        versionSensitive: true
+        sources:
+          - { label: "JVMS (Java SE 21) §5.4 Linking (§5.4.2 Preparation, §5.4.3 Resolution)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4", kind: spec }
+          - { label: "JLS (Java SE 21) §12.3 Linking of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.3", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.1 The Run-Time Constant Pool", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.1", kind: spec }
+      - code: L5
+        slug: initialization
+        title: Initialization
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Explain what class initialization runs (<clinit>), and in which order.
+          - List exactly which actions trigger initialization and which don't (JLS §12.4.1), and prove it with a run.
+          - Explain why initialization is thread-safe, and use that in the holder idiom.
+        outline:
+          - <clinit>
+          - Triggers of initialization (JLS §12.4.1)
+          - Static init order
+          - Initialization is thread-safe (→ holder idiom later)
+        prerequisites:
+          - jvm/the-class-loader-subsystem/linking-preparation-and-resolution
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [class-initialization, static-initializer]
+        visualizations:
+          - class-loading-pipeline
+        sources:
+          - { label: "JLS (Java SE 21) §12.4 Initialization of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.5 Initialization", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.9.2 Class Initialization Methods", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.9.2", kind: spec }
+          - { label: "OpenJDK HotSpot interpreterRuntime.cpp, resolve_get_put / resolve_invoke (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/interpreterRuntime.cpp", kind: source }
+          - { label: "OpenJDK HotSpot cpCache.cpp, set_direct_or_vtable_call (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/cpCache.cpp", kind: source }
+      - code: L6
+        slug: initialization-edge-cases
+        title: Initialization edge cases
+        status: complete
+        versionSensitive: true
+        depth: deep-dive
+        estMinutes: 50
+        javaVersion: "21"
+        objectives:
+          - Predict what circular static initialization produces, and explain why.
+          - Explain why compile-time constants are inlined, and the stale-constant bug it causes.
+          - Explain when interfaces are initialized.
+          - Tell apart ExceptionInInitializerError, NoClassDefFoundError and ClassNotFoundException from real stack traces.
+        outline:
+          - Circular static init, constants (static final compile-time constants inlined), interface initialization, ExceptionInInitializerError / NoClassDefFoundError vs ClassNotFoundException
+        prerequisites:
+          - jvm/the-class-loader-subsystem/initialization
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        sources:
+          - { label: "JLS (Java SE 21) §12.4.2 Detailed Initialization Procedure", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.2", kind: spec }
+          - { label: "JLS (Java SE 21) §4.12.4 final Variables (constant variables)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.4", kind: spec }
+          - { label: "JLS (Java SE 21) §13.4.9 final Fields and static Constant Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html#jls-13.4.9", kind: spec }
+          - { label: "Java SE 21 API: ExceptionInInitializerError, NoClassDefFoundError, ClassNotFoundException", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/NoClassDefFoundError.html", kind: docs }
+          - { label: "JVMS (Java SE 21) §5.5 Initialization", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.5", kind: spec }
+          - { label: "JDK-8048190: NoClassDefFoundError omits original ExceptionInInitializerError (fixed in JDK 18, backported to 17.0.7)", url: "https://bugs.openjdk.org/browse/JDK-8048190", kind: source }
+      - code: L7
+        slug: custom-class-loaders-and-why-frameworks-need
+        title: Custom class loaders and why frameworks need them
+        status: complete
+        estMinutes: 45
+        javaVersion: "21"
+        objectives:
+          - Explain why a class's identity is its name plus its defining loader, and show the ClassCastException it causes.
+          - Write a small class loader with findClass and defineClass.
+          - Explain how Tomcat isolates web applications with child-first loading, from its real source.
+          - Explain how hot reload and plugin systems use throw-away class loaders, and why that can leak memory.
+        outline:
+          - Isolation in Tomcat webapps, hot reload (Spring DevTools), plugin systems
+          - Class identity = name + loader. (Forward links M07, M10.)
+        prerequisites:
+          - jvm/the-class-loader-subsystem/initialization-edge-cases
+        related:
+          - servlets/tomcat-internals/webapp-class-loading
+          - spring-boot/project-anatomy/the-executable-fat-jar
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [context-class-loader]
+        sources:
+          - { label: "JVMS (Java SE 21) §5.3 Creation and Loading (run-time class = binary name + defining loader)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3", kind: spec }
+          - { label: "Java SE 21 API: ClassLoader.defineClass / findClass", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html", kind: docs }
+          - { label: "Apache Tomcat 11: Class Loader How-To", url: "https://tomcat.apache.org/tomcat-11.0-doc/class-loader-howto.html", kind: docs }
+          - { label: "Java SE 21 API: Thread.getContextClassLoader", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html#getContextClassLoader()", kind: docs }
+          - { label: "JEP 156: G1 GC: Reduce need for full GCs (class unloading without full GCs, JDK 8u40)", url: "https://openjdk.org/jeps/156", kind: jep }
+  - code: C4
+    slug: runtime-data-areas
+    title: Runtime data areas
+    lessons:
+      - code: L1
+        slug: overview-per-jvm-vs-per-thread-areas
+        title: "Overview: per-JVM vs per-thread areas"
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        objectives:
+          - Name the six runtime data areas of the JVM specification and say which exist once per JVM and which once per thread.
+          - For any variable, object or piece of code, say which area holds it and whether other threads can reach it.
+          - Explain why a StackOverflowError hurts one thread while a full heap hurts every thread.
+          - Map HotSpot's real memory pools and Native Memory Tracking categories onto the specification's areas, and explain why -Xmx is not the process's memory limit.
+        outline:
+          - Per-thread areas (pc register, JVM stack, native method stack) vs per-JVM areas (heap, method area, run-time constant pool)
+          - Lifetimes, sharing and the error each area throws
+          - HotSpot's view (memory pools, Native Memory Tracking)
+        prerequisites:
+          - jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need
+          - jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+        related:
+          - jvm/runtime-data-areas/the-java-stack-and-stack-frames
+          - jvm/runtime-data-areas/the-heap
+          - jvm/runtime-data-areas/method-area-and-metaspace
+          - concurrency/the-shared-state-problem
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [runtime-data-areas]
+        versionSensitive: true
+        visualizations:
+          - jvm-memory
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5 Run-Time Data Areas (§2.5.1–§2.5.6)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5", kind: spec }
+          - { label: "JLS (Java SE 21) §17.4.1 Shared Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.1", kind: spec }
+          - { label: "JLS (Java SE 21) §15.27.2 Lambda Body (effectively final captured variables)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.27.2", kind: spec }
+          - { label: "JDK 21 java launcher reference: -Xmx, -Xss, -XX:MaxRAMPercentage", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.management.MemoryType / MemoryPoolMXBean", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/MemoryType.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): instanceMirrorKlass.hpp (static fields in the Class object)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/instanceMirrorKlass.hpp", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): stackOverflow.hpp (thread stack layout)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/stackOverflow.hpp", kind: source }
+          - { label: "JEP 122: Remove the Permanent Generation", url: "https://openjdk.org/jeps/122", kind: jep }
+          - { label: "JEP 248: Make G1 the Default Garbage Collector", url: "https://openjdk.org/jeps/248", kind: jep }
+          - { label: "JEP 444: Virtual Threads", url: "https://openjdk.org/jeps/444", kind: jep }
+      - code: L2
+        slug: the-java-stack-and-stack-frames
+        title: The Java stack and stack frames
+        status: complete
+        estMinutes: 50
+        javaVersion: "21"
+        objectives:
+          - Explain how a thread's JVM stack changes when methods are called, return normally, or throw.
+          - Read the stack while a program runs (StackWalker) and read stack traces as snapshots of it.
+          - Trace recursion frame by frame, and explain why deep or endless recursion throws StackOverflowError.
+          - Explain what decides recursion depth in HotSpot (-Xss, frame size, JIT), how HotSpot detects overflow, and why stack traces stop at 1024 frames.
+        outline:
+          - frames, locals, operand stack, return
+          - StackOverflowError
+          - Recursion visualized
+        prerequisites:
+          - jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas
+          - jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+        related:
+          - jvm/runtime-data-areas/the-heap
+          - jvm/runtime-data-areas/pc-register-and-native-method-stack
+          - jvm/garbage-collection/gc-roots-and-reachability-analysis
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [jvm-stack, current-frame, stack-trace, stack-overflow-error]
+        versionSensitive: true
+        visualizations:
+          - jvm-memory
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.2 Java Virtual Machine Stacks", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.6 Frames (§2.6.4 Normal, §2.6.5 Abrupt Method Invocation Completion)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6", kind: spec }
+          - { label: "Java SE 21 API: java.lang.StackWalker", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StackWalker.html", kind: docs }
+          - { label: "Java SE 21 API: Thread.Builder.OfPlatform.stackSize / Thread(ThreadGroup, Runnable, String, long)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html", kind: docs }
+          - { label: "JDK 21 java launcher reference: -Xss", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): globals.hpp (MaxJavaStackTraceDepth)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L1286-L1289", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): stackOverflow.hpp (guard zones and stack banging)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/stackOverflow.hpp#L87-L170", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): frame_x86.hpp (interpreter frame layout)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/frame_x86.hpp#L28-L52", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): vframe.hpp (virtual frames for inlined code)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/vframe.hpp#L39-L42", kind: source }
+          - { label: "JEP 270: Reserved Stack Areas for Critical Sections", url: "https://openjdk.org/jeps/270", kind: jep }
+          - { label: "JEP 444: Virtual Threads", url: "https://openjdk.org/jeps/444", kind: jep }
+      - code: L3
+        slug: the-heap
+        title: The heap
+        status: complete
+        estMinutes: 50
+        javaVersion: "21"
+        objectives:
+          - Explain why objects live on a shared heap instead of in frames, and tell an object apart from a reference to it.
+          - Decide whether an object is still reachable, and explain when the garbage collector may reclaim it.
+          - Explain what OutOfMemoryError Java heap space means, where it is thrown, and how to investigate it.
+          - Describe HotSpot's G1 heap (sizes, regions, eden/old/humongous) and explain the waste caused by humongous objects, from real source and real GC logs.
+        outline:
+          - Where objects live
+          - References vs objects
+          - "OutOfMemoryError: Java heap space"
+          - Reachability preview
+          - G1 regions and humongous objects (impl)
+        prerequisites:
+          - jvm/runtime-data-areas/the-java-stack-and-stack-frames
+        related:
+          - jvm/objects-inside-the-jvm/references-and-reachability
+          - jvm/garbage-collection/g1
+          - jvm/garbage-collection/memory-leaks-in-a-gcd-language
+          - production/jvm-production-troubleshooting/heap-dumps-and-memory-leak-investigation
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [heap, reference, out-of-memory-error, heap-region, humongous-object]
+        versionSensitive: true
+        visualizations:
+          - jvm-memory
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "JLS (Java SE 21) §12.5 Creation of New Class Instances", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.5", kind: spec }
+          - { label: "JLS (Java SE 21) §12.6.1 Implementing Finalization (reachable objects)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1", kind: spec }
+          - { label: "JLS (Java SE 21) §4.3.1 Objects (references and null)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.1", kind: spec }
+          - { label: "Java SE 21 API: java.lang.OutOfMemoryError", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/OutOfMemoryError.html", kind: docs }
+          - { label: "JDK 21 java launcher reference: -Xms, -Xmx, -XX:MaxRAMPercentage, -XX:G1HeapRegionSize, -XX:+HeapDumpOnOutOfMemoryError", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Garbage-First (G1) Garbage Collector (regions, humongous objects)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): heapRegion.cpp (setup_heap_region_size)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/heapRegion.cpp#L68-L82", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1CollectedHeap.hpp (is_humongous)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.hpp#L1170-L1182", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): memAllocator.cpp (check_out_of_memory)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/memAllocator.cpp#L115-L140", kind: source }
+          - { label: "JEP 248: Make G1 the Default Garbage Collector", url: "https://openjdk.org/jeps/248", kind: jep }
+      - code: L4
+        slug: stack-vs-heap-with-real-code
+        title: Stack vs heap with real code
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        objectives:
+          - For any line of code, say which values live in a stack frame and which live inside an object on the heap.
+          - Explain why changing an object through one variable is visible through another (aliasing).
+          - Explain why reassigning a parameter never affects the caller, even for objects (pass-by-value of references).
+          - Separate what the JVM specification guarantees about stacks and the heap from what HotSpot actually does.
+        outline:
+          - Primitives vs references in locals
+          - Passing references to methods ("Java is pass-by-value of references")
+        prerequisites:
+          - jvm/runtime-data-areas/the-java-stack-and-stack-frames
+          - jvm/runtime-data-areas/the-heap
+        related:
+          - jvm/objects-inside-the-jvm
+          - jvm/garbage-collection
+          - language/strings
+          - concurrency/the-shared-state-problem
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [pass-by-value, aliasing]
+        visualizations:
+          - jvm-memory
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.2 Java Virtual Machine Stacks", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.6 Frames and §2.6.1 Local Variables", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6", kind: spec }
+          - { label: "JLS (Java SE 21) §4.3.1 Objects (references and null)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.1", kind: spec }
+          - { label: "JLS (Java SE 21) §8.4.1 Formal Parameters (parameters are new variables initialized with argument values)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.1", kind: spec }
+          - { label: "Java SE 21 HotSpot VM guide: Escape analysis", url: "https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html", kind: docs }
+          - { label: "JEP 444: Virtual Threads (stacks stored in the heap as stack chunk objects)", url: "https://openjdk.org/jeps/444", kind: jep }
+          - { label: "Java SE 21 `java` launcher reference: -Xss", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "JLS (Java SE 21) §6.3 Scope of a Declaration (a local variable's scope starts with its own initializer)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3", kind: spec }
+          - { label: "JLS (Java SE 21) §12.6.1 Implementing Finalization (optimizations may make objects unreachable earlier)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1", kind: spec }
+          - { label: "JLS (Java SE 21) Chapter 16 Definite Assignment", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-16.html", kind: spec }
+      - code: L5
+        slug: pc-register-and-native-method-stack
+        title: PC register and native method stack
+        status: complete
+        estMinutes: 45
+        javaVersion: "21"
+        objectives:
+          - Explain what the pc register holds for each thread, and why it is undefined while a native method runs (JVMS §2.5.1).
+          - Read bytecode indexes and line numbers of every frame with StackWalker, and match them to real javap output.
+          - Explain what a native method is, how JNI binds it to C code, and why a missing implementation fails with UnsatisfiedLinkError.
+          - Separate the spec's native method stacks from HotSpot's single thread stack shared by Java and native frames.
+        outline:
+          - What "current instruction" means per thread
+          - JNI and native methods (brief)
+        prerequisites:
+          - jvm/runtime-data-areas/the-java-stack-and-stack-frames
+        related:
+          - jvm/bytecode-and-class-files/method-invocation-bytecodes
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+          - concurrency/modern-concurrency/virtual-threads
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [pc-register, native-method, native-method-stack, jni]
+        versionSensitive: true
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.1 The pc Register", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.5.6 Native Method Stacks", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.6", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.6 Frames (current frame, current method)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.11 Instruction Set Summary (interpreter inner loop)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.11", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.6 Binding Native Method Implementations", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.6", kind: spec }
+          - { label: "Java SE 21 JNI Specification: Resolving Native Method Names", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html", kind: spec }
+          - { label: "Java SE 21 API: StackWalker.StackFrame.getByteCodeIndex", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StackWalker.StackFrame.html", kind: docs }
+          - { label: "Java SE 21 Troubleshooting Guide: Crash Due to Stack Overflow (Java and native frames share the stack)", url: "https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-system-crashes.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): frame.hpp (C or Java frames)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/frame.hpp#L57-L61", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): assembler_aarch64.hpp (rbcp = r22, bytecode pointer)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/assembler_aarch64.hpp#L145", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): frame.cpp interpreter_frame_bci", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/frame.cpp#L421-L425", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): pcDesc.hpp (machine pc → bytecode index)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/pcDesc.hpp#L29-L30", kind: source }
+          - { label: "JEP 444: Virtual Threads (pinning in native methods)", url: "https://openjdk.org/jeps/444", kind: jep }
+          - { label: "JEP 454: Foreign Function & Memory API (JDK 22)", url: "https://openjdk.org/jeps/454", kind: jep }
+      - code: L6
+        slug: method-area-and-metaspace
+        title: Method area and Metaspace
+        status: complete
+        estMinutes: 50
+        javaVersion: "21"
+        objectives:
+          - Explain what the method area stores and what the run-time constant pool is, from the JVMS text.
+          - Measure Metaspace growing as classes are defined and shrinking when their loaders are unloaded.
+          - Explain where HotSpot keeps class metadata, static fields and interned strings since JDK 7 and 8, and why.
+          - Diagnose OutOfMemoryError Metaspace and Compressed class space, and explain why PermGen flags break modern JVMs.
+        outline:
+          - Class metadata, runtime constant pool
+          - PermGen → Metaspace (JDK 8) history
+          - "OutOfMemoryError: Metaspace and classloader leaks"
+        prerequisites:
+          - jvm/runtime-data-areas/the-heap
+          - jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need
+        related:
+          - jvm/the-class-loader-subsystem/linking-preparation-and-resolution
+          - jvm/objects-inside-the-jvm/object-memory-layout
+          - language/strings/the-string-pool
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [method-area, run-time-constant-pool, metaspace, compressed-class-space, permgen]
+        versionSensitive: true
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.4 Method Area", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.5.5 Run-Time Constant Pool", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.1 The Run-Time Constant Pool (string constants)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.1", kind: spec }
+          - { label: "JEP 122: Remove the Permanent Generation (JDK 8)", url: "https://openjdk.org/jeps/122", kind: jep }
+          - { label: "JEP 387: Elastic Metaspace (JDK 16)", url: "https://openjdk.org/jeps/387", kind: jep }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Class Metadata", url: "https://docs.oracle.com/en/java/javase/21/gctuning/other-considerations.html", kind: docs }
+          - { label: "JDK 7 release notes (RFE 6962931: interned strings moved to the main heap)", url: "https://www.oracle.com/java/technologies/javase/jdk7-relnotes.html", kind: docs }
+          - { label: "Java SE 21 java launcher reference: -XX:MaxMetaspaceSize, -XX:MetaspaceSize", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): instanceMirrorKlass.hpp (static fields in the Class mirror)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/instanceMirrorKlass.hpp#L35-L40", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): classLoaderData.hpp (per-loader metaspace)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/classLoaderData.hpp#L48-L50", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): metaspace.cpp (allocate, GC retry, OOM message)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/metaspace.cpp#L918-L986", kind: source }
+          - { label: "HotSpot (jdk-16.0.2-ga): arguments.cpp obsolete PermSize/MaxPermSize flags (gone in JDK 17)", url: "https://github.com/openjdk/jdk16u/blob/jdk-16.0.2-ga/src/hotspot/share/runtime/arguments.cpp#L540-L541", kind: source }
+          - { label: "JLS (Java SE 21) §17.4.1 Shared Variables (static fields are heap memory)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.1", kind: spec }
+      - code: L7
+        slug: code-cache-and-direct-memory
+        title: Code cache and direct memory
+        status: complete
+        depth: deep-dive
+        estMinutes: 45
+        javaVersion: "21"
+        objectives:
+          - Explain what the code cache stores and how HotSpot splits it into three CodeHeaps since JDK 9.
+          - Read a -XX:+PrintCompilation log and say which CodeHeap each compiled version goes to.
+          - Explain how ByteBuffer.allocateDirect reserves, allocates and frees native memory, from the real JDK source.
+          - Size and troubleshoot direct memory (MaxDirectMemorySize, the System.gc() retry, DisableExplicitGC) and code cache limits.
+        outline:
+          - JIT code storage
+          - off-heap ByteBuffer.allocateDirect (forward M05 NIO)
+        prerequisites:
+          - jvm/runtime-data-areas/method-area-and-metaspace
+        related:
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+          - networking/networking-in-java/nio-channels-buffers-and-selectors
+          - jvm/garbage-collection/reference-types
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [code-cache, direct-buffer]
+        versionSensitive: true
+        sources:
+          - { label: "JEP 197: Segmented Code Cache (JDK 9)", url: "https://openjdk.org/jeps/197", kind: jep }
+          - { label: "Java SE 21 API: java.nio.ByteBuffer (direct vs non-direct buffers)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html", kind: docs }
+          - { label: "Java SE 21 java launcher reference: -XX:ReservedCodeCacheSize, -XX:+SegmentedCodeCache, -XX:MaxDirectMemorySize", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "JVMS (Java SE 21) §2.5.4 Method Area (compiled code policies not mandated)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.4", kind: spec }
+          - { label: "Java SE 21 API: java.lang.management.BufferPoolMXBean", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): codeCache.hpp (CodeHeap types)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.hpp#L43-L65", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): codeCache.cpp report_codemem_full", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.cpp#L1418-L1448", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): compileBroker.cpp handle_full_code_cache (stop vs disable forever)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compileBroker.cpp#L2422-L2431", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): codeCache.cpp gc_on_allocation and maybe_restart_compiler", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.cpp#L795-L836", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): compiler_globals.hpp Tier3BackEdgeThreshold", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compiler_globals.hpp#L193", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): c2_globals_x86.hpp NonNMethodCodeHeapSize (5 MB)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/c2_globals_x86.hpp#L84", kind: source }
+          - { label: "OpenJDK (jdk-21.0.11-ga): Direct-X-Buffer.java.template (source of the generated DirectByteBuffer.java)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/nio/Direct-X-Buffer.java.template#L78-L140", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): compilerDefinitions.hpp (compilation tiers)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compilerDefinitions.hpp#L55-L63", kind: source }
+  - code: C5
+    slug: objects-inside-the-jvm
+    title: Objects inside the JVM
+    lessons:
+      - code: L1
+        slug: what-new-really-does
+        title: What new really does
+        status: complete
+        estMinutes: 55
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Read the bytecode of a new expression (new, dup, arguments, invokespecial <init>) and explain why dup is needed.
+          - List what the new instruction does before any constructor runs (class initialization check, allocation, default values) and what HotSpot adds (object header).
+          - Predict the exact order of constructor calls, field initializers, initializer blocks and constructor bodies across a class hierarchy, including this(...) delegation (JLS §12.5).
+          - Explain why an overridable method called from a constructor sees default values, and avoid it and this-escape.
+          - Explain how the verifier forbids using an object before its <init> has run, and trace HotSpot 21's new from TemplateTable::_new to MemAllocator.
+          - Tell which object-creation paths skip constructors (deserialization) and which don't (reflection, frameworks).
+        outline:
+          - New bytecode → class init check → allocate → zero → header → <init> constructor chain
+        prerequisites:
+          - jvm/runtime-data-areas/stack-vs-heap-with-real-code
+          - jvm/the-class-loader-subsystem/initialization
+        related:
+          - jvm/bytecode-and-class-files/method-invocation-bytecodes
+          - jvm/the-class-loader-subsystem/linking-verification
+          - jvm/runtime-data-areas/the-heap
+          - jvm/objects-inside-the-jvm/object-memory-layout
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - language/java-io-and-serialization/serialization
+          - concurrency/the-shared-state-problem/the-java-memory-model-and-happens-before
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [instance-initialization-method, instance-initializer, default-value, constructor-chaining, this-escape]
+        visualizations:
+          - object-creation
+        sources:
+          - { label: "JVMS (Java SE 21) §6.5 new", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.new", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.9.1 Instance Initialization Methods", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.9.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.10.2.4 Instance Initialization Methods and Newly Created Objects", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10.2.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.10.1.9 Type Checking Instructions: invokespecial", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10.1.9.invokespecial", kind: spec }
+          - { label: "JLS (Java SE 21) §12.5 Creation of New Class Instances", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.5", kind: spec }
+          - { label: "JLS (Java SE 21) §15.9.4 Run-Time Evaluation of Class Instance Creation Expressions", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.9.4", kind: spec }
+          - { label: "JLS (Java SE 21) §4.12.5 Initial Values of Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.5", kind: spec }
+          - { label: "JLS (Java SE 21) §17.5 final Field Semantics", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.5", kind: spec }
+          - { label: "Java Object Serialization Specification (Java SE 21) §3.1 The ObjectInputStream Class", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/input.html#the-objectinputstream-class", kind: spec }
+          - { label: "HotSpot (jdk-21.0.11-ga): templateTable_aarch64.cpp TemplateTable::_new", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/templateTable_aarch64.cpp#L3535-L3632", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): templateTable_x86.cpp TemplateTable::_new", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/templateTable_x86.cpp#L3982-L4101", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): interpreterRuntime.cpp InterpreterRuntime::_new", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/interpreterRuntime.cpp#L219-L245", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): instanceKlass.cpp InstanceKlass::allocate_instance", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/instanceKlass.cpp#L1479-L1490", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): memAllocator.cpp allocate / mem_clear / finish", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/memAllocator.cpp#L360-L398", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): verifier.cpp is_eligible_for_verification", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/verifier.cpp#L275-L305", kind: source }
+          - { label: "JEP 450: Compact Object Headers (Experimental)", url: "https://openjdk.org/jeps/450", kind: jep }
+          - { label: "JEP 519: Compact Object Headers", url: "https://openjdk.org/jeps/519", kind: jep }
+          - { label: "JEP 534: Compact Object Headers by Default", url: "https://openjdk.org/jeps/534", kind: jep }
+          - { label: "JVMS (Java SE 21) §2.4 Reference Types and Values (encoding of null)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.4", kind: spec }
+          - { label: "JLS (Java SE 21) §8.6 Instance Initializers", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.6", kind: spec }
+          - { label: "JLS (Java SE 21) §8.3.2 Field Initialization", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.3.2", kind: spec }
+          - { label: "HotSpot (jdk-21.0.11-ga): classFileParser.cpp (fast-path allocation bit)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/classFileParser.cpp#L4131-L4141", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): rewriter.cpp (RegisterFinalizersAtInit)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/rewriter.cpp#L507", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): c1_LIRGenerator.cpp LIRGenerator::new_instance", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/c1/c1_LIRGenerator.cpp#L652-L673", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): opto/macro.cpp expand_allocate_common, scalar_replacement", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L1188", kind: source }
+      - code: L2
+        slug: object-memory-layout
+        title: Object memory layout (HotSpot)
+        status: complete
+        estMinutes: 55
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain that the JVMS mandates no object layout (§2.7), so every size in the lesson is HotSpot 21 (64-bit) behavior.
+          - Measure an object's header, field offsets, padding and instance size with JOL, and read every row of its output.
+          - Describe the mark word (identity hash, GC age, lock bits) and class word from markWord.hpp and oop.hpp, and show that the identity hash is installed lazily.
+          - Predict a class's field layout from HotSpot's rules (primitives biggest first by best fit, references after, superclass fields first).
+          - Explain compressed oops and compressed class pointers, and predict how -XX:-UseCompressedOops, -XX:-UseCompressedClassPointers, ObjectAlignmentInBytes and a heap above 32 GB change object sizes.
+          - Explain compact object headers (JEP 450 in JDK 24, JEP 519 in JDK 25) and why they are not available on JDK 21.
+          - Estimate real memory use with shallow vs retained size, including String's byte[] and compact strings.
+        outline:
+          - Mark word, class pointer, fields, padding, alignment
+          - Compact object headers (JDK 25, JEP 519)
+          - Measuring with JOL. Labeled impl
+        prerequisites:
+          - jvm/runtime-data-areas/the-heap
+          - jvm/runtime-data-areas/method-area-and-metaspace
+          - jvm/objects-inside-the-jvm/what-new-really-does
+        related:
+          - jvm/objects-inside-the-jvm/arrays-in-memory
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - language/javalangobject/hashcode-and-the-equalshashcode-contract
+          - language/strings/string-internals
+          - concurrency/locks-and-coordination/how-monitors-work-in-hotspot
+          - production/jvm-production-troubleshooting/heap-dumps-and-memory-leak-investigation
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [object-header, mark-word, class-word, compressed-oops, object-alignment, identity-hash-code, shallow-size, retained-size, compact-object-headers, jol]
+        sources:
+          - { label: "JVMS (Java SE 21) §2.7 Representation of Objects", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.7", kind: spec }
+          - { label: "JLS (Java SE 21) §4.3.1 Objects", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.1", kind: spec }
+          - { label: "Java SE 21 API: Object.hashCode()", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#hashCode()", kind: docs }
+          - { label: "Java SE 21 API: System.identityHashCode", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#identityHashCode(java.lang.Object)", kind: docs }
+          - { label: "Java SE 21 java launcher reference: -XX:-UseCompressedOops, -XX:ObjectAlignmentInBytes", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): oop.hpp oopDesc (_mark, _metadata)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/oop.hpp#L52-L60", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): markWord.hpp bit format", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L34-L64", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): markWord.hpp bit constants", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L104-L113", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): synchronizer.cpp FastHashCode (lazy identity hash)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/synchronizer.cpp#L926-L936", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): fieldLayoutBuilder.cpp compute_regular_layout", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/fieldLayoutBuilder.cpp#L609-L627", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): globals.hpp UseEmptySlotsInSupers", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L1970-L1971", kind: source }
+          - { label: "JDK-8237767: Field layout computation overhaul (JDK 15)", url: "https://bugs.openjdk.org/browse/JDK-8237767", kind: docs }
+          - { label: "JDK-8241825: Make compressed oops and compressed class pointers independent (JDK 15)", url: "https://bugs.openjdk.org/browse/JDK-8241825", kind: docs }
+          - { label: "JDK-8319251: Change LockingMode default from LM_LEGACY to LM_LIGHTWEIGHT (JDK 23)", url: "https://bugs.openjdk.org/browse/JDK-8319251", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): metaspaceShared.cpp (CDS archive and class space share the encoding range)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/cds/metaspaceShared.cpp#L1172-L1183", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): virtualspace.cpp noaccess prefix for null checks", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/virtualspace.cpp#L579-L580", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): os.cpp _rand_seed and thread.cpp _hashStateX (fixed-seed hash generator)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/os.cpp#L88", kind: source }
+          - { label: "JEP 374: Deprecate and Disable Biased Locking (JDK 15)", url: "https://openjdk.org/jeps/374", kind: jep }
+          - { label: "JEP 450: Compact Object Headers (Experimental), JDK 24", url: "https://openjdk.org/jeps/450", kind: jep }
+          - { label: "JEP 519: Compact Object Headers, JDK 25", url: "https://openjdk.org/jeps/519", kind: jep }
+          - { label: "JEP 534: Compact Object Headers by Default, JDK 27", url: "https://openjdk.org/jeps/534", kind: jep }
+          - { label: "JEP 254: Compact Strings (JDK 9)", url: "https://openjdk.org/jeps/254", kind: jep }
+          - { label: "JOL (Java Object Layout) 0.17, org.openjdk.jol:jol-core", url: "https://github.com/openjdk/jol", kind: docs }
+      - code: L3
+        slug: arrays-in-memory
+        title: Arrays in memory
+        status: complete
+        estMinutes: 50
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain from JLS chapter 10 what an array is (an object with a fixed length, 0-based checked indexes, default values, a JVM-created class).
+          - Measure array headers and sizes with JOL and compute any array's size on 64-bit HotSpot 21 (16 + n × element size, rounded to 8).
+          - Explain where HotSpot stores the length (the klass gap) and how the layout changes without compressed class pointers, from arrayOop.hpp.
+          - Read newarray, anewarray, multianewarray, arraylength, iaload/iastore and aastore in real javap output and say what each checks.
+          - Explain array covariance and ArrayStoreException, bounds checks, array class names and shallow clone().
+          - Compare int[] with Integer[] and List<Integer> in bytes and objects, including the Integer cache, and explain why multidimensional arrays are arrays of arrays.
+          - Explain HotSpot's maximum array length (Integer.MAX_VALUE - 2 for every element type with default flags, - 3 without compressed class pointers) and the two OutOfMemoryError messages.
+        outline:
+          - Array header + length
+          - Contiguous elements
+          - Why int[] vs Integer[] matters (forward to Collections)
+        prerequisites:
+          - jvm/objects-inside-the-jvm/object-memory-layout
+          - jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+        related:
+          - jvm/runtime-data-areas/the-heap
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - language/primitives-and-wrappers/autoboxingunboxing-internals
+          - language/generics/type-erasure
+          - collections/data-structures-primer/memory-reality
+          - collections/lists/arraylist-internals
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [array-covariance, jagged-array]
+        sources:
+          - { label: "JLS (Java SE 21) Chapter 10 Arrays (§10.2–§10.8)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-10.html", kind: spec }
+          - { label: "JLS (Java SE 21) §10.5 Array Store Exception", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-10.html#jls-10.5", kind: spec }
+          - { label: "JLS (Java SE 21) §15.10.2 Run-Time Evaluation of Array Creation Expressions", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.10.2", kind: spec }
+          - { label: "JLS (Java SE 21) §4.12.5 Initial Values of Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.7 Representation of Objects", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.7", kind: spec }
+          - { label: "JVMS (Java SE 21) §6.5 newarray, anewarray, multianewarray, arraylength, iaload, aastore", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.newarray", kind: spec }
+          - { label: "Java SE 21 API: Class.getName (array class names)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html#getName()", kind: docs }
+          - { label: "Java SE 21 API: Integer.valueOf(int) (cache -128..127)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html#valueOf(int)", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): arrayOop.hpp layout, length offset, header size", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L35-L134", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): arrayOop.hpp max_array_length", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L140-L156", kind: source }
+          - { label: "OpenJDK (jdk-21.0.11-ga): ArraysSupport.SOFT_MAX_ARRAY_LENGTH", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/jdk/internal/util/ArraysSupport.java#L680-L692", kind: source }
+          - { label: "OpenJDK (jdk-21.0.11-ga): ArrayList growth (oldCapacity >> 1)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/ArrayList.java#L236", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): loopTransform.cpp PhaseIdealLoop::do_range_check (C2 range-check elimination)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/loopTransform.cpp#L2889-L2890", kind: source }
+          - { label: "JOL (Java Object Layout) 0.17, org.openjdk.jol:jol-core", url: "https://github.com/openjdk/jol", kind: docs }
+      - code: L4
+        slug: fast-allocation-tlabs-and-bump-the-pointer
+        title: "Fast allocation: TLABs and bump-the-pointer"
+        status: complete
+        depth: deep-dive
+        estMinutes: 55
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain bump-the-pointer allocation and why it needs contiguous free space.
+          - Explain why one shared allocation pointer causes contention with many threads, and how CAS makes it safe but not free.
+          - Describe HotSpot's TLABs (start/top/end in each thread, carved from G1 eden regions) and trace the fast path, refill, outside-TLAB and humongous allocation paths in the real source.
+          - Explain how HotSpot 21 sizes TLABs (TLABWasteTargetPercent, 50 target refills, ResizeTLAB, refill waste limit) and read -XX:+PrintFlagsFinal, -Xlog:gc+tlab=trace and JFR allocation events.
+          - Explain how C2's escape analysis can remove allocations entirely (scalar replacement, not stack allocation), and measure it.
+        outline:
+          - Why allocation must be fast; bump-the-pointer in a contiguous space
+          - The multi-thread problem (shared top pointer, CAS, contention)
+          - TLABs carved from eden; refill, waste, outside-TLAB and humongous allocation
+          - Sizing and ergonomics (TLABSize, ResizeTLAB, MinTLABSize, TLABWasteTargetPercent)
+          - Real logs (-Xlog:gc+tlab=trace) and JFR events; -XX:-UseTLAB measurement
+          - Escape analysis and scalar replacement (C2)
+        prerequisites:
+          - jvm/runtime-data-areas/the-heap
+          - jvm/objects-inside-the-jvm/what-new-really-does
+        related:
+          - jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+          - jvm/garbage-collection/g1
+          - jvm/the-execution-engine/what-the-jit-optimizes
+          - jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+          - concurrency/lock-free-programming/compare-and-swap
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [bump-the-pointer, tlab, compare-and-swap, escape-analysis]
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "JVMS (Java SE 21) Chapter 2 introduction (memory layout and GC left to the implementor)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html", kind: spec }
+          - { label: "JLS (Java SE 21) §4.12.5 Initial Values of Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.5", kind: spec }
+          - { label: "Java SE 21 HotSpot VM guide: Escape Analysis", url: "https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html", kind: docs }
+          - { label: "Java SE 21 API: com.sun.management.ThreadMXBean.getCurrentThreadAllocatedBytes", url: "https://docs.oracle.com/en/java/javase/21/docs/api/jdk.management/com/sun/management/ThreadMXBean.html", kind: docs }
+          - { label: "Java SE 21 API: jdk.jfr.Recording / jdk.jfr.consumer.RecordingFile", url: "https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Recording.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): tlab_globals.hpp (TLAB flags)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/tlab_globals.hpp#L40-L89", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): threadLocalAllocBuffer.hpp (fields)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.hpp#L46-L60", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): threadLocalAllocBuffer.inline.hpp allocate / compute_size", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.inline.hpp#L38-L71", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): threadLocalAllocBuffer.cpp (sizing, resize, print_stats)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.cpp#L155-L314", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): memAllocator.cpp (inside/outside TLAB paths)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/memAllocator.cpp#L238-L358", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): heapRegion.inline.hpp par_allocate_impl (CAS)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/heapRegion.inline.hpp#L62-L84", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1CollectedHeap.cpp allocate_new_tlab / mem_allocate / max_tlab_size", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L383-L406", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): barrierSetAssembler_aarch64.cpp tlab_allocate", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/gc/shared/barrierSetAssembler_aarch64.cpp#L236-L266", kind: source }
+      - code: L5
+        slug: references-and-reachability
+        title: References and reachability
+        status: complete
+        estMinutes: 50
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Describe the object graph and decide, by tracing paths from roots, which objects are reachable, including cycles.
+          - Quote and explain the JLS §12.6.1 definitions (reachable, finalizer-reachable, unreachable) and the java.lang.ref ladder (strongly, softly, weakly, phantom reachable).
+          - Explain why reachability is not scope in both directions, with a real JIT run, Reference.reachabilityFence and hidden references (captured this, inner classes).
+          - Recognize and fix the common leak paths (static collections, listeners, inner classes and lambdas, ThreadLocal on pool threads) and find them with class histograms and heap dumps.
+        outline:
+          - Strong references
+          - Object graphs
+          - What "reachable" means
+          - Reachability is not scope (JIT, reachabilityFence)
+          - Leaks are forgotten paths
+        prerequisites:
+          - jvm/runtime-data-areas/stack-vs-heap-with-real-code
+          - jvm/runtime-data-areas/the-heap
+        related:
+          - jvm/garbage-collection/gc-roots-and-reachability-analysis
+          - jvm/garbage-collection/reference-types
+          - jvm/garbage-collection/memory-leaks-in-a-gcd-language
+          - jvm/runtime-data-areas/method-area-and-metaspace
+          - production/jvm-production-troubleshooting/heap-dumps-and-memory-leak-investigation
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [strong-reference, object-graph, reachability]
+        visualizations:
+          - jvm-memory
+        sources:
+          - { label: "JLS (Java SE 21) §12.6.1 Implementing Finalization (reachable, finalizer-reachable, unreachable)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1", kind: spec }
+          - { label: "JLS (Java SE 21) §12.6.2 Interaction with the Memory Model (static fields, reachable class loaders)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.2", kind: spec }
+          - { label: "JLS (Java SE 21) §6.3 Scope of a Declaration", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.3", kind: spec }
+          - { label: "Java SE 21 API: package java.lang.ref (Reachability)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.Reference (get, refersTo, reachabilityFence)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Reference.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.SoftReference", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/SoftReference.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.System.gc", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#gc()", kind: docs }
+          - { label: "JEP 421: Deprecate Finalization for Removal (JDK 18)", url: "https://openjdk.org/jeps/421", kind: jep }
+          - { label: "JDK-8271623: Omit enclosing instance fields from inner classes that don't use it (JDK 18)", url: "https://bugs.openjdk.org/browse/JDK-8271623", kind: docs }
+          - { label: "JDK 21 jcmd reference: GC.class_histogram, GC.heap_dump", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): oopMap.hpp (compiled-frame oop maps)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/oopMap.hpp#L35-L40", kind: source }
+  - code: C6
+    slug: garbage-collection
+    title: Garbage collection
+    lessons:
+      - code: L1
+        slug: why-automatic-memory-management
+        title: Why automatic memory management
+        status: review
+        estMinutes: 40
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain the three classic manual-memory bugs (leak, dangling pointer / use-after-free, double free) and why the last two are undefined behavior in C.
+          - Show which Java rules make them impossible (no explicit deallocation, opaque typed references, zeroed new objects, checked access) and which failures remain (reachable-object leaks, NullPointerException, OutOfMemoryError, unclosed resources).
+          - Describe what a garbage collector must do, what JVMS §2.5.3 promises and leaves to the implementation, and how HotSpot 21 plugs several collectors behind CollectedHeap.
+          - Weigh the costs of garbage collection (throughput, latency, footprint, promptness), read a -Xlog:gc line, and explain why more heap headroom means fewer collections.
+        outline:
+          - Manual memory bugs (dangling pointers, double free, leaks), illustrated in C
+          - The Java equivalents that can't happen, and defined exceptions instead of undefined behavior
+          - What a GC does; JVMS §2.5.3; HotSpot's collectors and the CollectedHeap interface
+          - The price - throughput, latency, footprint, promptness; heap headroom measured
+        prerequisites:
+          - jvm/runtime-data-areas/the-heap
+          - jvm/objects-inside-the-jvm/references-and-reachability
+        related:
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+          - jvm/garbage-collection/memory-leaks-in-a-gcd-language
+          - jvm/garbage-collection/reference-types
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [garbage-collector, memory-leak, dangling-pointer, double-free]
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "JLS (Java SE 21) §4.3.1 Objects (reference values)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.1", kind: spec }
+          - { label: "JLS (Java SE 21) §4.12.5 Initial Values of Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.5", kind: spec }
+          - { label: "Java SE 21 API: java.lang.System.gc", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#gc()", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Introduction (What Is a Garbage Collector?)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/introduction-garbage-collection-tuning.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Garbage Collector Implementation (throughput, latency, footprint, promptness)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Available Collectors", url: "https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html", kind: docs }
+          - { label: "JEP 304: Garbage Collector Interface (JDK 10)", url: "https://openjdk.org/jeps/304", kind: jep }
+          - { label: "JEP 318: Epsilon, A No-Op Garbage Collector (JDK 11)", url: "https://openjdk.org/jeps/318", kind: jep }
+          - { label: "JEP 358: Helpful NullPointerExceptions (JDK 14)", url: "https://openjdk.org/jeps/358", kind: jep }
+          - { label: "JEP 421: Deprecate Finalization for Removal (JDK 18)", url: "https://openjdk.org/jeps/421", kind: jep }
+          - { label: "JEP 454: Foreign Function & Memory API (JDK 22)", url: "https://openjdk.org/jeps/454", kind: jep }
+          - { label: "HotSpot (jdk-21.0.11-ga): collectedHeap.hpp (CollectedHeap, mem_allocate, collect, Name)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/collectedHeap.hpp#L43-L46", kind: source }
+          - { label: "McCarthy (1960): Recursive Functions of Symbolic Expressions and Their Computation by Machine, Part I", url: "http://www-formal.stanford.edu/jmc/recursive.pdf", kind: docs }
+      - code: L2
+        slug: gc-roots-and-reachability-analysis
+        title: GC roots and reachability analysis
+        status: review
+        estMinutes: 50
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - List HotSpot 21's GC roots (thread stacks and JNI locals, the class loader data graph, strong OopStorages, code and heap roots), read them in G1's -Xlog:gc+phases=trace output, and predict which holders keep an object alive in a real run.
+          - Explain why static fields are roots only while their class's loader is reachable (JLS §12.6.2, §12.7).
+          - Trace the mark phase with tri-colour marking, state its invariant, and connect it to HotSpot's real marking loop (MarkSweep::mark_and_push, G1's grey objects) and to why concurrent marking needs write barriers (SATB).
+          - Compare tracing with reference counting (cycles, per-write cost, promptness) and explain, with a measured run, why marking cost grows with live data rather than garbage.
+        outline:
+          - What the roots are - thread stacks, statics and class loaders, JNI handles, VM internals, OopStorage
+          - Real run - seven holders, which keep an object alive
+          - Mark phase - tri-colour marking, invariant, HotSpot's marking loop
+          - Reachability analysis vs reference counting (cycles)
+          - Marking cost grows with live data; concurrent marking and SATB (intuition)
+        prerequisites:
+          - jvm/objects-inside-the-jvm/references-and-reachability
+          - jvm/garbage-collection/why-automatic-memory-management
+        related:
+          - jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+          - jvm/garbage-collection/g1
+          - jvm/garbage-collection/memory-leaks-in-a-gcd-language
+          - jvm/garbage-collection/reference-types
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [gc-root, tracing-collection, tri-color-marking, reference-counting]
+        visualizations:
+          - gc-algorithms
+        sources:
+          - { label: "JLS (Java SE 21) §12.6.1 Implementing Finalization (reachable; circular groups)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1", kind: spec }
+          - { label: "JLS (Java SE 21) §12.6.2 Interaction with the Memory Model (reachable classloader)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.2", kind: spec }
+          - { label: "JLS (Java SE 21) §12.7 Unloading of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.7", kind: spec }
+          - { label: "JNI Specification (Java SE 21): Global and Local References", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#global-and-local-references", kind: spec }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Garbage-First (G1) Garbage Collector (root references, SATB)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Garbage Collector Implementation", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1RootProcessor.cpp process_java_roots / process_vm_roots", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1RootProcessor.cpp#L145-L200", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): javaThread.cpp oops_do_no_frames / oops_do_frames", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/javaThread.cpp#L1321-L1382", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): oopStorageSet.hpp strong_count", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/oopStorageSet.hpp#L40", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): universe.cpp VM Global OopStorage", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/universe.cpp#L920", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): jniHandles.cpp JNI Global OopStorage", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/jniHandles.cpp#L54", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): markSweep.cpp mark_and_push / follow_stack", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/markSweep.cpp#L109-L196", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1ConcurrentMark.inline.hpp make_reference_grey", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1ConcurrentMark.inline.hpp#L220-L259", kind: source }
+      - code: L3
+        slug: core-algorithms
+        title: Core algorithms
+        status: review
+        estMinutes: 55
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain mark-sweep, sliding mark-compact and copying (Cheney) collection step by step, including free lists, forwarding addresses, reference adjustment and the scan/free pointers.
+          - Explain fragmentation and why compaction or copying removes it, and predict when an allocation fails after a sweep.
+          - Map HotSpot 21's collectors onto the algorithms (Serial/Parallel/G1 young = copying; Serial, Parallel and G1 full = mark-compact; CMS removed) using real -Xlog:gc+phases output and the real source (GenMarkSweep phases, ContiguousSpace::forward, DefNewGeneration, dead wood).
+          - Compare the algorithms' costs (time vs live data and heap size, space overhead, allocation speed, locality) with a measured phase-by-phase run, and explain why young collections copy and full collections compact.
+        outline:
+          - mark-sweep, mark-compact, copying
+          - Fragmentation
+          - Which HotSpot collector uses which (real logs, real source); objects really move
+          - trade-offs (time, space, allocation, locality), measured
+        prerequisites:
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - jvm/garbage-collection/gc-roots-and-reachability-analysis
+        related:
+          - jvm/objects-inside-the-jvm/object-memory-layout
+          - jvm/runtime-data-areas/the-heap
+          - jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+          - jvm/garbage-collection/g1
+          - jvm/garbage-collection/zgc-and-low-latency-collection
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [mark-sweep, free-list, fragmentation, mark-compact, forwarding-pointer, copying-collection]
+        visualizations:
+          - gc-algorithms
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "JNI Specification (Java SE 21): Global and Local References (moving objects)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#global-and-local-references", kind: spec }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Garbage-First (G1) Garbage Collector (evacuation, full GC compaction)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Parallel Collector (promotion buffers)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/parallel-collector3.html", kind: docs }
+          - { label: "JDK 8 GC Tuning Guide: Concurrent Mark Sweep (CMS) Collector (history)", url: "https://docs.oracle.com/javase/8/docs/technotes/guides/vm/gctuning/cms.html", kind: docs }
+          - { label: "JEP 291: Deprecate the Concurrent Mark Sweep (CMS) Garbage Collector (JDK 9)", url: "https://openjdk.org/jeps/291", kind: jep }
+          - { label: "JEP 363: Remove the Concurrent Mark Sweep (CMS) Garbage Collector (JDK 14)", url: "https://openjdk.org/jeps/363", kind: jep }
+          - { label: "HotSpot (jdk-21.0.11-ga): genMarkSweep.cpp phases 1-4", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/genMarkSweep.cpp#L89-L101", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): space.cpp forward / prepare_for_compaction / adjust_pointers / compact", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/space.cpp#L248-L470", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): space.inline.hpp DeadSpacer and oop_since_save_marks_iterate", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/space.inline.hpp#L80-L185", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): defNewGeneration.cpp copy_to_survivor_space", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L921-L965", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): psParallelCompact.hpp phases and dense prefix", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psParallelCompact.hpp#L876-L935", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1FullCollector.cpp phases 1-5", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1FullCollector.cpp#L206-L224", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): markWord.hpp must_be_preserved", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L164-L166", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): gc_globals.hpp MarkSweepDeadRatio, MarkSweepAlwaysCompactCount", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L663-L681", kind: source }
+      - code: L4
+        slug: generational-hypothesis-and-the-youngold-split
+        title: Generational hypothesis and the young/old split
+        status: review
+        estMinutes: 55
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - State the weak generational hypothesis, say why it is an observation rather than a Java rule, and show it in a real run (233 MB allocated, 36 cheap young GCs, no full GC).
+          - Describe HotSpot's young generation (eden + two survivor spaces that swap roles) and old generation, and trace an object from allocation through survivor copies to promotion.
+          - Explain the age (4 mark-word bits) and the tenuring threshold, including HotSpot's dynamic threshold (TargetSurvivorRatio) and premature promotion on survivor overflow, and predict them from -Xlog:gc+age output.
+          - Distinguish minor (young) from major/full collections and explain why full GCs cost more, using a real Serial log.
+          - Explain how the card table and write barrier let young GCs find old→young references, and why a dead old object can keep a young one alive until a full GC.
+        outline:
+          - eden, survivor spaces, promotion, tenuring threshold
+          - Minor vs major/full GC
+          - Card table and old→young references (intuition)
+        prerequisites:
+          - jvm/garbage-collection/core-algorithms
+          - jvm/objects-inside-the-jvm/object-memory-layout
+        related:
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - jvm/runtime-data-areas/the-heap
+          - jvm/garbage-collection/g1
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+          - jvm/garbage-collection/memory-leaks-in-a-gcd-language
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [generational-hypothesis, young-generation, old-generation, eden, survivor-space, minor-gc, full-gc, promotion, premature-promotion, tenuring-threshold, card-table, write-barrier]
+        visualizations:
+          - gc-generational
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap (storage management technique left to the implementor)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "Java SE 21 API: System.gc", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#gc()", kind: docs }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), ch. 3: Garbage Collector Implementation (weak generational hypothesis, generations, minor/major collections)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html", kind: docs }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), ch. 4: Factors Affecting GC Performance (survivor space sizing, threshold keeps survivors half full)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/factors-affecting-garbage-collection-performance1.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): defNewGeneration.cpp copy_to_survivor_space", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L921-L965", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): defNewGeneration.cpp adjust_desired_tenuring_threshold, collection_attempt_is_safe", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L711-L742", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): ageTable.cpp compute_tenuring_threshold", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/ageTable.cpp#L80-L106", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): markWord.hpp age bits, incr_age", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L104-L239", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): gc_globals.hpp MaxTenuringThreshold, InitialTenuringThreshold, TargetSurvivorRatio, GCCardSizeInBytes", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L649-L693", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): cardTableBarrierSet.inline.hpp write_ref_field_post", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/cardTableBarrierSet.inline.hpp#L34-L37", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): serialHeap.cpp young_process_roots, allocate_loaded_archive_space", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/serialHeap.cpp#L96-L122", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): tenuredGeneration.cpp promotion_attempt_is_safe", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/tenuredGeneration.cpp#L423-L432", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): psScavenge.cpp initial tenuring threshold (Parallel)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psScavenge.cpp#L748-L749", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1Policy.cpp _tenuring_threshold, update_survivors_policy", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Policy.cpp#L1136-L1147", kind: source }
+      - code: L5
+        slug: stop-the-world-safepoints-throughput-vs-latency
+        title: Stop-the-world, safepoints, throughput vs latency
+        status: review
+        estMinutes: 50
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain what a stop-the-world pause is and why HotSpot's collectors need one to move objects.
+          - Explain safepoints (VM thread, VM operations, per-thread polls in interpreted and compiled code, native and blocked threads) and read every field of -Xlog:safepoint.
+          - Explain time to safepoint, reproduce a long one with a C2-compiled counted loop, and explain how UseCountedLoopSafepoints / loop strip mining (G1's default) fixes it.
+          - Explain why pauses hit tail latency (percentiles) rather than the median, and why fan-out makes that matter to a web application.
+          - Explain the throughput vs latency vs footprint trade-off and how heap size and collector choice move along it.
+        outline:
+          - What a pause is
+          - Safepoints, polls, time to safepoint, -Xlog:safepoint
+          - Why it matters to a web app (latency percentiles)
+          - Throughput vs latency vs footprint
+        prerequisites:
+          - jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+          - jvm/objects-inside-the-jvm/references-and-reachability
+        related:
+          - jvm/garbage-collection/g1
+          - jvm/garbage-collection/zgc-and-low-latency-collection
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [stop-the-world, safepoint, time-to-safepoint, tail-latency]
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap and Chapter 2 introduction", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), ch. 2: Ergonomics (pause time, throughput goal)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/ergonomics1.html", kind: docs }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), ch. 3: throughput, latency, footprint", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html", kind: docs }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), ch. 8: G1 tuning (GCTimeRatio default)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html", kind: docs }
+          - { label: "JEP 312: Thread-Local Handshakes (JDK 10)", url: "https://openjdk.org/jeps/312", kind: jep }
+          - { label: "HotSpot (jdk-21.0.11-ga): safepoint.cpp arm_safepoint, begin", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/safepoint.cpp#L296-L394", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): safepoint.cpp -Xlog:safepoint line", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/safepoint.cpp#L1165-L1180", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): c2_globals.hpp UseCountedLoopSafepoints, LoopStripMiningIter", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/c2_globals.hpp#L223-L749", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1Arguments.cpp enables loop strip mining", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Arguments.cpp#L238-L246", kind: source }
+      - code: L6
+        slug: g1
+        title: G1 (the default collector)
+        status: review
+        estMinutes: 60
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain how G1 collects a collection set of regions per pause, and name its pause types (Normal, Concurrent Start, Remark, Cleanup, Prepare Mixed, Mixed, Full) in a real log.
+          - Explain remembered sets (intuition) and G1's filtering post-write barrier, and read Merge/Scan Heap Roots in -Xlog:gc+phases.
+          - Trace a concurrent marking cycle from the IHOP decision to the last mixed collection, including adaptive IHOP, candidate pruning (G1HeapWastePercent) and G1MixedGCCountTarget.
+          - Explain what -XX:MaxGCPauseMillis controls (eden sizing) and its trade-offs, and why fixing -Xmn disables it.
+          - Explain evacuation failure ((Evacuation Failure) in JDK 21, To-space exhausted in JDK 17) and the full GC fallback, and how to prevent it.
+        outline:
+          - regions, remembered sets (intuition), mixed collections, pause-time goal
+          - Concurrent marking cycle and IHOP
+          - Evacuation failure and full GC fallback
+        prerequisites:
+          - jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+          - jvm/runtime-data-areas/the-heap
+        related:
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - jvm/garbage-collection/zgc-and-low-latency-collection
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [collection-set, remembered-set, concurrent-marking, ihop, mixed-collection, evacuation-failure, pause-time-goal]
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), ch. 7: Garbage-First (G1) Garbage Collector", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html", kind: docs }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), ch. 8: Garbage-First Garbage Collector Tuning", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1Policy.cpp need_to_start_conc_mark", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Policy.cpp#L703-L721", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1Policy.cpp next_gc_should_be_mixed, calc_min_old_cset_length", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Policy.cpp#L1369-L1399", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1IHOPControl.cpp adaptive IHOP", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1IHOPControl.cpp#L100-L148", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1Arguments.cpp MaxGCPauseMillis default", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Arguments.cpp#L217-L227", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1YoungCollector.cpp pause name with (Evacuation Failure)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1YoungCollector.cpp#L78-L86", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1BarrierSetAssembler_aarch64.cpp G1 post-write barrier", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/gc/g1/g1BarrierSetAssembler_aarch64.cpp#L206-L250", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1_globals.hpp G1AdaptiveIHOPNumInitialSamples, G1MaxNewSizePercent", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1_globals.hpp#L110-L242", kind: source }
+      - code: L7
+        slug: zgc-and-low-latency-collection
+        title: ZGC and low-latency collection
+        status: review
+        depth: deep-dive
+        estMinutes: 60
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain why stop-the-world collectors pause to move objects, and what concurrent compaction needs to move them while application threads run.
+          - Explain colored pointers and load barriers, first as an idea, then in HotSpot 21's source (zpointer metadata bits, the AArch64 fast path, the slow path and self-healing), and why Generational ZGC adds store barriers.
+          - Select Serial, Parallel, G1, ZGC (both JDK 21 modes) and Shenandoah with the right flags, and state what changed in JDK 23 (JEP 474) and JDK 24 (JEP 490) and when CMS was deprecated and removed.
+          - Read ZGC's -Xlog:gc and gc+phases output (cycles, pauses, concurrent phases, allocation stalls).
+          - Compare collectors on pauses, throughput and memory from a real measurement, and explain ZGC's costs (barriers, headroom, no compressed oops).
+        outline:
+          - Concurrent compaction, colored pointers/load barriers (intuition)
+          - Generational ZGC (non-generational mode removed in JDK 24). Parallel, Serial, Shenandoah
+          - History (CMS removed in JDK 14)
+        prerequisites:
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - jvm/garbage-collection/core-algorithms
+          - jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+          - jvm/garbage-collection/g1
+        related:
+          - jvm/objects-inside-the-jvm/object-memory-layout
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+          - jvm/garbage-collection/reference-types
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [concurrent-compaction, colored-pointer, load-barrier, allocation-stall]
+        sources:
+          - { label: "JVMS (Java SE 21) Chapter 2 introduction and §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "JEP 439: Generational ZGC (JDK 21)", url: "https://openjdk.org/jeps/439", kind: jep }
+          - { label: "JEP 474: ZGC: Generational Mode by Default (JDK 23)", url: "https://openjdk.org/jeps/474", kind: jep }
+          - { label: "JEP 490: ZGC: Remove the Non-Generational Mode (JDK 24)", url: "https://openjdk.org/jeps/490", kind: jep }
+          - { label: "JEP 333: ZGC (Experimental, JDK 11)", url: "https://openjdk.org/jeps/333", kind: jep }
+          - { label: "JEP 377: ZGC (Production, JDK 15)", url: "https://openjdk.org/jeps/377", kind: jep }
+          - { label: "JEP 376: ZGC Concurrent Thread-Stack Processing (JDK 16)", url: "https://openjdk.org/jeps/376", kind: jep }
+          - { label: "JEP 189: Shenandoah (Experimental, JDK 12)", url: "https://openjdk.org/jeps/189", kind: jep }
+          - { label: "JEP 379: Shenandoah (Production, JDK 15)", url: "https://openjdk.org/jeps/379", kind: jep }
+          - { label: "JEP 291: Deprecate CMS (JDK 9)", url: "https://openjdk.org/jeps/291", kind: jep }
+          - { label: "JEP 363: Remove CMS (JDK 14)", url: "https://openjdk.org/jeps/363", kind: jep }
+          - { label: "JEP 248: Make G1 the Default Garbage Collector (JDK 9)", url: "https://openjdk.org/jeps/248", kind: jep }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Available Collectors", url: "https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: The Z Garbage Collector", url: "https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Introduction", url: "https://docs.oracle.com/en/java/javase/21/gctuning/introduction-garbage-collection-tuning.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): zAddress.hpp (colored pointer layout)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zAddress.hpp#L42-L170", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): zBarrier.inline.hpp (barrier, self_heal)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zBarrier.inline.hpp#L72-L348", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): zBarrierSetAssembler_aarch64.cpp load_at", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/gc/z/zBarrierSetAssembler_aarch64.cpp#L105-L165", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): xGlobals.hpp (non-generational ZGC masks)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/x/xGlobals.hpp#L81-L90", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): zSharedArguments.cpp (x/z selection)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/shared/zSharedArguments.cpp#L73-L79", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): shenandoahForwarding.inline.hpp", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shenandoah/shenandoahForwarding.inline.hpp#L39-L52", kind: source }
+      - code: L8
+        slug: reading-gc-logs-and-choosing-a-collector
+        title: Reading GC logs and choosing a collector
+        status: review
+        estMinutes: 55
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Configure unified JVM logging (-Xlog tag selection, levels, outputs, decorators, file rotation) and change it at run time with jcmd VM.log.
+          - Read a real G1 log line by line, from -Xlog:gc summaries to the phases, region transitions and User/Sys/Real times of one pause, and recognize evacuation failures and full GCs.
+          - Explain HotSpot 21's ergonomics (server-class machine, default collector, 1/4 and 1/64 heap sizing, MaxRAMPercentage, container awareness) and verify it with PrintFlagsFinal and HotSpotDiagnosticMXBean.
+          - Observe a running JVM's GC with jstat -gc, jcmd GC.heap_info, GarbageCollectorMXBean/MemoryPoolMXBean and JFR GC events.
+          - Choose a collector by goal (throughput, latency, footprint) and tune by measuring first and changing one thing at a time.
+        outline:
+          - -Xlog:gc
+          - -Xms/-Xmx
+          - Basic tuning philosophy ("measure first")
+        prerequisites:
+          - jvm/garbage-collection/g1
+          - jvm/garbage-collection/zgc-and-low-latency-collection
+        related:
+          - jvm/runtime-data-areas/the-heap
+          - jvm/runtime-data-areas/code-cache-and-direct-memory
+          - jvm/garbage-collection/memory-leaks-in-a-gcd-language
+          - jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+          - jvm/putting-it-together/jvm-tools-youll-use-forever
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [unified-logging, gc-ergonomics, server-class-machine]
+        sources:
+          - { label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3", kind: spec }
+          - { label: "JEP 158: Unified JVM Logging (JDK 9)", url: "https://openjdk.org/jeps/158", kind: jep }
+          - { label: "JEP 271: Unified GC Logging (JDK 9)", url: "https://openjdk.org/jeps/271", kind: jep }
+          - { label: "JEP 307: Parallel Full GC for G1 (JDK 10)", url: "https://openjdk.org/jeps/307", kind: jep }
+          - { label: "JEP 523: Make G1 the Default Garbage Collector in All Environments (JDK 27)", url: "https://openjdk.org/jeps/523", kind: jep }
+          - { label: "JDK 21 java command manual (-Xlog, -Xms, -Xmx, MaxRAM, MaxRAMPercentage, UseContainerSupport)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "JDK 21 jstat manual", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html", kind: docs }
+          - { label: "JDK 21 jcmd manual (VM.log, GC.heap_info)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Ergonomics", url: "https://docs.oracle.com/en/java/javase/21/gctuning/ergonomics1.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Available Collectors (Selecting a Collector)", url: "https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html", kind: docs }
+          - { label: "Java SE 21 HotSpot GC Tuning Guide: Garbage-First Garbage Collector Tuning", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html", kind: docs }
+          - { label: "Java SE 21 API: System.gc, java.lang.management", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#gc()", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): os.cpp is_server_class_machine", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/os.cpp#L1894-L1927", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): gcConfig.cpp select_gc_ergonomically", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gcConfig.cpp#L98-L111", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): arguments.cpp set_heap_size", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/arguments.cpp#L1537-L1601", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): gcTraceTime.cpp (pause line, CPU times)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gcTraceTime.cpp#L50-L99", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1HeapTransition.cpp (region transitions)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1HeapTransition.cpp#L133-L170", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1YoungCollector.cpp (young pause name)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1YoungCollector.cpp#L78-L86", kind: source }
+      - code: L9
+        slug: memory-leaks-in-a-gcd-language
+        title: Memory leaks in a GC'd language
+        status: planned
+        outline:
+          - Builds on C5 L5 (leak = forgotten path; listener, inner-class and ThreadLocal examples); go deeper, don't repeat
+          - Production heap-dump workflow (Eclipse MAT, retained size, dominator tree, path to GC roots)
+          - WeakHashMap and weak-cache pitfalls (values referencing keys)
+          - Classloader leaks in containers and on redeploy
+          - Detecting leaks over time (heap after GC, class histogram diffs, JFR OldObjectSample) (forward M15 heap dumps)
+      - code: L10
+        slug: reference-types
+        title: Reference types
+        status: planned
+        outline:
+          - soft, weak, phantom
+          - ReferenceQueue
+          - Cleaner vs deprecated finalize(). (→ WeakHashMap in M03)
+        visualizations:
+          - reference-types
+  - code: C7
+    slug: the-execution-engine
+    title: The execution engine
+    lessons:
+      - code: L1
+        slug: interpreter
+        title: Interpreter
+        status: planned
+        outline:
+          - How bytecode is executed instruction by instruction
+      - code: L2
+        slug: jit-compilation-and-tiered-compilation
+        title: JIT compilation and tiered compilation
+        status: planned
+        outline:
+          - C1/C2, profiling, hot methods, warm-up
+          - -XX:+PrintCompilation
+        visualizations:
+          - tiered-jit
+      - code: L3
+        slug: what-the-jit-optimizes
+        title: What the JIT optimizes
+        status: planned
+        depth: deep-dive
+        outline:
+          - inlining, escape analysis & scalar replacement, lock elision, loop optimizations, deoptimization
+      - code: L4
+        slug: why-microbenchmarks-lie-and-jmh
+        title: Why microbenchmarks lie, and JMH
+        status: planned
+        outline:
+          - Dead code elimination, warm-up
+          - Intro to JMH
+      - code: L5
+        slug: aot-cds-and-startup
+        title: AOT, CDS and startup
+        status: planned
+        depth: deep-dive
+        outline:
+          - Class data sharing, AOT cache (Project Leyden JEPs, version-dependent), GraalVM native image overview. (Forward to M10 startup.)
+  - code: C8
+    slug: putting-it-together
+    title: Putting it together
+    lessons:
+      - code: L1
+        slug: trace-a-full-program-run
+        title: Trace a full program run
+        status: planned
+        outline:
+          - "walk-through of a small program from launch to exit: loaders, frames, heap, GC, JIT"
+        visualizations:
+          - end-to-end
+      - code: L2
+        slug: jvm-tools-youll-use-forever
+        title: JVM tools you'll use forever
+        status: planned
+        outline:
+          - jcmd, jps, jstat, jinfo, JFR + JMC (intro
+          - Depth in M15)
+      - code: L3
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

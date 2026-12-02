@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/Reflective.java",
+  "command": "java Reflective.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T08:00:15.833Z",
+  "exitCode": 0,
+  "stdout": "Constructor.newInstance(\"Dune\"):\n  Book() runs, title=untitled\n  Book(String) runs, title=Dune\n  got a Book titled Dune\nan abstract class:\n  java.lang.InstantiationException\n",
+  "stderr": "",
+  "nondeterministic": false
+}

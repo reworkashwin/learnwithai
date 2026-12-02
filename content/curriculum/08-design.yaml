@@ -1,0 +1,182 @@
+code: M08
+slug: design
+order: 8
+title: Software Design & Patterns
+shortTitle: Software Design & Patterns
+evolutionStage: 3
+why: Spring is applied design principles at scale. DI is dependency inversion, AOP is the Proxy pattern, JdbcTemplate is Template Method, and the BeanFactory is Factory. Teaching these first makes Spring obvious instead of magical.
+requires: M02.C8 (proxies), M07
+chapters:
+  - code: C1
+    slug: design-quality
+    title: Design quality
+    lessons:
+      - code: L1
+        slug: coupling-and-cohesion
+        title: Coupling and cohesion
+        status: planned
+        outline:
+          - Measuring pain
+          - Bookshelf's new web
+        visualizations:
+          - coupling-graph
+      - code: L2
+        slug: separation-of-concerns
+        title: Separation of concerns
+        status: planned
+      - code: L3
+        slug: dry-kiss-yagni
+        title: DRY, KISS, YAGNI
+        status: planned
+        outline:
+          - And their misuse
+  - code: C2
+    slug: solid
+    title: SOLID
+    lessons:
+      - code: L1
+        slug: single-responsibility
+        title: Single responsibility
+        status: planned
+      - code: L2
+        slug: openclosed
+        title: Open/closed
+        status: planned
+      - code: L3
+        slug: liskov-substitution
+        title: Liskov substitution
+        status: planned
+      - code: L4
+        slug: interface-segregation
+        title: Interface segregation
+        status: planned
+      - code: L5
+        slug: dependency-inversion
+        title: Dependency inversion
+        status: planned
+        outline:
+          - Depend on abstractions
+          - Who creates the concrete object? → the question IoC answers
+  - code: C3
+    slug: creational-patterns
+    title: Creational patterns
+    lessons:
+      - code: L1
+        slug: factory-method-and-abstract-factory
+        title: Factory method and abstract factory
+        status: planned
+      - code: L2
+        slug: singleton
+        title: Singleton
+        status: planned
+        outline:
+          - Implementations
+          - Why it's often an anti-pattern
+          - Contrast with "Spring singleton" (forward)
+        prerequisites:
+          - jvm/the-class-loader-subsystem/initialization
+      - code: L3
+        slug: builder
+        title: Builder
+        status: planned
+  - code: C4
+    slug: structural-patterns
+    title: Structural patterns
+    lessons:
+      - code: L1
+        slug: adapter
+        title: Adapter
+        status: planned
+      - code: L2
+        slug: decorator
+        title: Decorator
+        status: planned
+        outline:
+          - java.io revisited
+        related:
+          - language/java-io-and-serialization
+      - code: L3
+        slug: proxy
+        title: Proxy
+        status: planned
+        outline:
+          - Static proxy → dynamic proxy
+          - cross-cutting concerns
+        prerequisites:
+          - language/annotations-reflection-and-dynamic-proxies/dynamic-proxies
+        visualizations:
+          - proxy-call-flow
+      - code: L4
+        slug: facade
+        title: Facade
+        status: planned
+  - code: C5
+    slug: behavioral-patterns
+    title: Behavioral patterns
+    lessons:
+      - code: L1
+        slug: strategy
+        title: Strategy
+        status: planned
+        outline:
+          - Comparator revisited
+          - Map<String, Strategy> registries
+      - code: L2
+        slug: observer
+        title: Observer
+        status: planned
+        outline:
+          - Listeners
+          - Events
+      - code: L3
+        slug: template-method
+        title: Template method
+        status: planned
+        outline:
+          - JDBC boilerplate → JdbcTemplate idea
+      - code: L4
+        slug: chain-of-responsibility
+        title: Chain of responsibility
+        status: planned
+        outline:
+          - Filters revisited
+        related:
+          - servlets/filters-and-listeners
+      - code: L5
+        slug: command
+        title: Command
+        status: planned
+        depth: optional
+  - code: C6
+    slug: application-architecture
+    title: Application architecture
+    lessons:
+      - code: L1
+        slug: layered-architecture
+        title: Layered architecture
+        status: planned
+        outline:
+          - controller/service/repository
+          - Dependency direction
+      - code: L2
+        slug: entities-dtos-and-mappers
+        title: Entities, DTOs and mappers
+        status: planned
+        outline:
+          - Why not expose entities
+      - code: L3
+        slug: repository-and-service-layer-patterns
+        title: Repository and service layer patterns
+        status: planned
+      - code: L4
+        slug: clean-architecture-and-hexagonal
+        title: Clean architecture and hexagonal (ports & adapters)
+        status: planned
+        outline:
+          - With honest trade-offs
+      - code: L5
+        slug: refactor-bookshelf-by-hand
+        title: Refactor Bookshelf by hand
+        status: planned
+        outline:
+          - Interfaces + a hand-written "assembler" class that wires everything. This is a manual IoC container and the final bridge into Spring

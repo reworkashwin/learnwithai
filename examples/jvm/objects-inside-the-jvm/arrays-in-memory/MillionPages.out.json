@@ -1,0 +1,15 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/MillionPages.java",
+  "command": "javac -cp <jol jars> MillionPages.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> MillionPages | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:30.574Z",
+  "exitCode": 0,
+  "stdout": "int[]         : 1 object(s), 4000016 bytes\njava.util.ArrayList@4617c264d footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         1   4861968   4861968   [Ljava.lang.Object;\n    968892        16  15502272   java.lang.Integer\n         1        24        24   java.util.ArrayList\n    968894            20364264   (total)\n\n\nList<Integer> : 968894 object(s), 20364264 bytes\n\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "JOL names the root object with its identity hash code (java.util.ArrayList@…), which can differ between runs"
+}

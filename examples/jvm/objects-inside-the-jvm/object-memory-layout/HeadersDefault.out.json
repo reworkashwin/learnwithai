@@ -1,0 +1,14 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/HeadersDefault.java",
+  "command": "javac -cp <jol jars> HeadersDefault.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> HeadersDefault | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:37.748Z",
+  "exitCode": 0,
+  "stdout": "# VM mode: 64 bits\n# Compressed references (oops): 3-bit shift\n# Compressed class pointers: 3-bit shift\n# Object alignment: 8 bytes\n#                       ref, bool, byte, char, shrt,  int,  flt,  lng,  dbl\n# Field sizes:            4,    1,    1,    2,    2,    4,    4,    8,    8\n# Array element sizes:    4,    1,    1,    2,    2,    4,    4,    8,    8\n# Array base offsets:    16,   16,   16,   16,   16,   16,   16,   16,   16\n\njava.lang.Object object internals:\nOFF  SZ   TYPE DESCRIPTION               VALUE\n  0   8        (object header: mark)     N/A\n  8   4        (object header: class)    N/A\n 12   4        (object alignment gap)    \nInstance size: 16 bytes\nSpace losses: 0 bytes internal + 4 bytes external = 4 bytes total\n\nHeadersDefault$Book object internals:\nOFF  SZ               TYPE DESCRIPTION               VALUE\n  0   8                    (object header: mark)     N/A\n  8   4                    (object header: class)    N/A\n 12   4                int Book.pages                N/A\n 16   1            boolean Book.inStock              N/A\n 17   3                    (alignment/padding gap)   \n 20   4   java.lang.String Book.title                N/A\nInstance size: 24 bytes\nSpace losses: 3 bytes internal + 0 bytes external = 3 bytes total\n\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

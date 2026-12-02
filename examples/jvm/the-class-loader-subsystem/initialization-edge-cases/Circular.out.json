@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/Circular.java",
+  "command": "java Circular.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:46.102Z",
+  "exitCode": 0,
+  "stdout": "first use: Author.books\n  Publisher initialized: authors = 1\n  Author initialized: books = 2\nAuthor.books = 2, Publisher.authors = 1\n",
+  "stderr": "",
+  "nondeterministic": false
+}

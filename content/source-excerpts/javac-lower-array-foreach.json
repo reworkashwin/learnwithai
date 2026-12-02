@@ -1,0 +1,172 @@
+{
+  "id": "javac-lower-array-foreach",
+  "file": "com/sun/tools/javac/comp/Lower.java",
+  "from": 3510,
+  "to": 3553,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK javac",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/jdk.compiler/share/classes/com/sun/tools/javac/comp/Lower.java#L3510-L3553",
+  "rows": [
+    {
+      "line": 3510,
+      "text": "/**"
+    },
+    {
+      "line": 3511,
+      "text": " * A statement of the form"
+    },
+    {
+      "line": 3512,
+      "text": " *"
+    },
+    {
+      "line": 3513,
+      "text": " * <pre>"
+    },
+    {
+      "line": 3514,
+      "text": " *     for ( T v : arrayexpr ) stmt;"
+    },
+    {
+      "line": 3515,
+      "text": " * </pre>"
+    },
+    {
+      "line": 3516,
+      "text": " *"
+    },
+    {
+      "line": 3517,
+      "text": " * (where arrayexpr is of an array type) gets translated to"
+    },
+    {
+      "line": 3518,
+      "text": " *"
+    },
+    {
+      "line": 3519,
+      "text": " * <pre>{@code"
+    },
+    {
+      "line": 3520,
+      "text": " *     for ( { arraytype #arr = arrayexpr;"
+    },
+    {
+      "line": 3521,
+      "text": " *             int #len = array.length;"
+    },
+    {
+      "line": 3522,
+      "text": " *             int #i = 0; };"
+    },
+    {
+      "line": 3523,
+      "text": " *           #i < #len; i$++ ) {"
+    },
+    {
+      "line": 3524,
+      "text": " *         T v = arr$[#i];"
+    },
+    {
+      "line": 3525,
+      "text": " *         stmt;"
+    },
+    {
+      "line": 3526,
+      "text": " *     }"
+    },
+    {
+      "line": 3527,
+      "text": " * }</pre>"
+    },
+    {
+      "line": 3528,
+      "text": " *"
+    },
+    {
+      "line": 3529,
+      "text": " * where #arr, #len, and #i are freshly named synthetic local variables."
+    },
+    {
+      "line": 3530,
+      "text": " */"
+    },
+    {
+      "line": 3531,
+      "text": "private void visitArrayForeachLoop(JCEnhancedForLoop tree) {"
+    },
+    {
+      "line": 3532,
+      "text": "// …"
+    },
+    {
+      "line": 3533,
+      "text": "    VarSymbol arraycache = new VarSymbol(SYNTHETIC,"
+    },
+    {
+      "line": 3534,
+      "text": "                                         names.fromString(\"arr\" + target.syntheticNameChar()),"
+    },
+    {
+      "line": 3535,
+      "text": "                                         tree.expr.type,"
+    },
+    {
+      "line": 3536,
+      "text": "                                         currentMethodSym);"
+    },
+    {
+      "line": 3537,
+      "text": "// …"
+    },
+    {
+      "line": 3538,
+      "text": "    VarSymbol lencache = new VarSymbol(SYNTHETIC,"
+    },
+    {
+      "line": 3539,
+      "text": "                                       names.fromString(\"len\" + target.syntheticNameChar()),"
+    },
+    {
+      "line": 3540,
+      "text": "                                       syms.intType,"
+    },
+    {
+      "line": 3541,
+      "text": "                                       currentMethodSym);"
+    },
+    {
+      "line": 3542,
+      "text": "// …"
+    },
+    {
+      "line": 3544,
+      "text": "    VarSymbol index = new VarSymbol(SYNTHETIC,"
+    },
+    {
+      "line": 3545,
+      "text": "                                    names.fromString(\"i\" + target.syntheticNameChar()),"
+    },
+    {
+      "line": 3546,
+      "text": "                                    syms.intType,"
+    },
+    {
+      "line": 3547,
+      "text": "                                    currentMethodSym);"
+    },
+    {
+      "line": 3548,
+      "text": "// …"
+    },
+    {
+      "line": 3552,
+      "text": "    List<JCStatement> loopinit = List.of(arraycachedef, lencachedef, indexdef);"
+    },
+    {
+      "line": 3553,
+      "text": "    JCBinary cond = makeBinary(LT, make.Ident(index), make.Ident(lencache));"
+    }
+  ]
+}

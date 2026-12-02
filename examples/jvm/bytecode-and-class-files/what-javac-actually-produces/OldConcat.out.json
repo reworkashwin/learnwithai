@@ -1,0 +1,14 @@
+{
+  "file": "jvm/bytecode-and-class-files/what-javac-actually-produces/OldConcat.java",
+  "command": "javac -XDstringConcat=inline OldConcat.java   (JDK 21.0.11)\n$ java -cp <classes> OldConcat   (JDK 21.0.11)",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:55:00.082Z",
+  "exitCode": 0,
+  "stdout": "Dune (412 pages)\n",
+  "stderr": "",
+  "nondeterministic": false,
+  "javap": {
+    "OldConcat": "public class OldConcat {\n  public OldConcat();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 2: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LOldConcat;\n\n  static java.lang.String label(java.lang.String, int);\n    Code:\n       0: new           #7                  // class java/lang/StringBuilder\n       3: dup\n       4: invokespecial #9                  // Method java/lang/StringBuilder.\"<init>\":()V\n       7: aload_0\n       8: invokevirtual #10                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      11: ldc           #14                 // String  (\n      13: invokevirtual #10                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      16: iload_1\n      17: invokevirtual #16                 // Method java/lang/StringBuilder.append:(I)Ljava/lang/StringBuilder;\n      20: ldc           #19                 // String  pages)\n      22: invokevirtual #10                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      25: invokevirtual #21                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n      28: areturn\n    LineNumberTable:\n      line 4: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0      29     0 title   Ljava/lang/String;\n          0      29     1 pages   I\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: getstatic     #25                 // Field java/lang/System.out:Ljava/io/PrintStream;\n       3: ldc           #31                 // String Dune\n       5: sipush        412\n       8: invokestatic  #33                 // Method label:(Ljava/lang/String;I)Ljava/lang/String;\n      11: invokevirtual #39                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V\n      14: return\n    LineNumberTable:\n      line 7: 0\n      line 8: 14\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0      15     0  args   [Ljava/lang/String;\n}\n"
+  }
+}

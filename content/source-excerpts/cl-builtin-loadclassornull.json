@@ -1,0 +1,184 @@
+{
+  "id": "cl-builtin-loadclassornull",
+  "file": "jdk/internal/loader/BuiltinClassLoader.java",
+  "from": 650,
+  "to": 692,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/jdk/internal/loader/BuiltinClassLoader.java#L650-L692",
+  "rows": [
+    {
+      "line": 650,
+      "text": "protected Class<?> loadClassOrNull(String cn, boolean resolve) {"
+    },
+    {
+      "line": 651,
+      "text": "    synchronized (getClassLoadingLock(cn)) {"
+    },
+    {
+      "line": 652,
+      "text": "        // check if already loaded"
+    },
+    {
+      "line": 653,
+      "text": "        Class<?> c = findLoadedClass(cn);"
+    },
+    {
+      "line": 654,
+      "text": ""
+    },
+    {
+      "line": 655,
+      "text": "        if (c == null) {"
+    },
+    {
+      "line": 656,
+      "text": ""
+    },
+    {
+      "line": 657,
+      "text": "            // find the candidate module for this class"
+    },
+    {
+      "line": 658,
+      "text": "            LoadedModule loadedModule = findLoadedModule(cn);"
+    },
+    {
+      "line": 659,
+      "text": "            if (loadedModule != null) {"
+    },
+    {
+      "line": 660,
+      "text": ""
+    },
+    {
+      "line": 661,
+      "text": "                // package is in a module"
+    },
+    {
+      "line": 662,
+      "text": "                BuiltinClassLoader loader = loadedModule.loader();"
+    },
+    {
+      "line": 663,
+      "text": "                if (loader == this) {"
+    },
+    {
+      "line": 664,
+      "text": "                    if (VM.isModuleSystemInited()) {"
+    },
+    {
+      "line": 665,
+      "text": "                        c = findClassInModuleOrNull(loadedModule, cn);"
+    },
+    {
+      "line": 666,
+      "text": "                    }"
+    },
+    {
+      "line": 667,
+      "text": "                } else {"
+    },
+    {
+      "line": 668,
+      "text": "                    // delegate to the other loader"
+    },
+    {
+      "line": 669,
+      "text": "                    c = loader.loadClassOrNull(cn);"
+    },
+    {
+      "line": 670,
+      "text": "                }"
+    },
+    {
+      "line": 671,
+      "text": ""
+    },
+    {
+      "line": 672,
+      "text": "            } else {"
+    },
+    {
+      "line": 673,
+      "text": ""
+    },
+    {
+      "line": 674,
+      "text": "                // check parent"
+    },
+    {
+      "line": 675,
+      "text": "                if (parent != null) {"
+    },
+    {
+      "line": 676,
+      "text": "                    c = parent.loadClassOrNull(cn);"
+    },
+    {
+      "line": 677,
+      "text": "                }"
+    },
+    {
+      "line": 678,
+      "text": ""
+    },
+    {
+      "line": 679,
+      "text": "                // check class path"
+    },
+    {
+      "line": 680,
+      "text": "                if (c == null && hasClassPath() && VM.isModuleSystemInited()) {"
+    },
+    {
+      "line": 681,
+      "text": "                    c = findClassOnClassPathOrNull(cn);"
+    },
+    {
+      "line": 682,
+      "text": "                }"
+    },
+    {
+      "line": 683,
+      "text": "            }"
+    },
+    {
+      "line": 684,
+      "text": ""
+    },
+    {
+      "line": 685,
+      "text": "        }"
+    },
+    {
+      "line": 686,
+      "text": ""
+    },
+    {
+      "line": 687,
+      "text": "        if (resolve && c != null)"
+    },
+    {
+      "line": 688,
+      "text": "            resolveClass(c);"
+    },
+    {
+      "line": 689,
+      "text": ""
+    },
+    {
+      "line": 690,
+      "text": "        return c;"
+    },
+    {
+      "line": 691,
+      "text": "    }"
+    },
+    {
+      "line": 692,
+      "text": "}"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/the-heap/TightBuffers.java",
+  "command": "javac TightBuffers.java   (JDK 21.0.11)\n$ java -Xmx64m -cp <classes> TightBuffers   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:14:58.834Z",
+  "exitCode": 0,
+  "stdout": "(256 KB - 64 bytes) arrays: 249 fit, about 62 MB of data\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "exact counts depend on the JVM build and GC ergonomics; on HotSpot 21 with G1 these arrays pack four to a region"
+}

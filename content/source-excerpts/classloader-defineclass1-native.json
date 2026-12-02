@@ -1,0 +1,20 @@
+{
+  "id": "classloader-defineclass1-native",
+  "file": "java/lang/ClassLoader.java",
+  "from": 1123,
+  "to": 1124,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ClassLoader.java#L1123-L1124",
+  "rows": [
+    {
+      "line": 1123,
+      "text": "static native Class<?> defineClass1(ClassLoader loader, String name, byte[] b, int off, int len,"
+    },
+    {
+      "line": 1124,
+      "text": "                                    ProtectionDomain pd, String source);"
+    }
+  ]
+}

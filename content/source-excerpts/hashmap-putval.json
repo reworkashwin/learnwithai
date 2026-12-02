@@ -1,0 +1,180 @@
+{
+  "id": "hashmap-putval",
+  "file": "java/util/HashMap.java",
+  "from": 631,
+  "to": 672,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java#L631-L672",
+  "rows": [
+    {
+      "line": 631,
+      "text": "final V putVal(int hash, K key, V value, boolean onlyIfAbsent,"
+    },
+    {
+      "line": 632,
+      "text": "               boolean evict) {"
+    },
+    {
+      "line": 633,
+      "text": "    Node<K,V>[] tab; Node<K,V> p; int n, i;"
+    },
+    {
+      "line": 634,
+      "text": "    if ((tab = table) == null || (n = tab.length) == 0)"
+    },
+    {
+      "line": 635,
+      "text": "        n = (tab = resize()).length;"
+    },
+    {
+      "line": 636,
+      "text": "    if ((p = tab[i = (n - 1) & hash]) == null)"
+    },
+    {
+      "line": 637,
+      "text": "        tab[i] = newNode(hash, key, value, null);"
+    },
+    {
+      "line": 638,
+      "text": "    else {"
+    },
+    {
+      "line": 639,
+      "text": "        Node<K,V> e; K k;"
+    },
+    {
+      "line": 640,
+      "text": "        if (p.hash == hash &&"
+    },
+    {
+      "line": 641,
+      "text": "            ((k = p.key) == key || (key != null && key.equals(k))))"
+    },
+    {
+      "line": 642,
+      "text": "            e = p;"
+    },
+    {
+      "line": 643,
+      "text": "        else if (p instanceof TreeNode)"
+    },
+    {
+      "line": 644,
+      "text": "            e = ((TreeNode<K,V>)p).putTreeVal(this, tab, hash, key, value);"
+    },
+    {
+      "line": 645,
+      "text": "        else {"
+    },
+    {
+      "line": 646,
+      "text": "            for (int binCount = 0; ; ++binCount) {"
+    },
+    {
+      "line": 647,
+      "text": "                if ((e = p.next) == null) {"
+    },
+    {
+      "line": 648,
+      "text": "                    p.next = newNode(hash, key, value, null);"
+    },
+    {
+      "line": 649,
+      "text": "                    if (binCount >= TREEIFY_THRESHOLD - 1) // -1 for 1st"
+    },
+    {
+      "line": 650,
+      "text": "                        treeifyBin(tab, hash);"
+    },
+    {
+      "line": 651,
+      "text": "                    break;"
+    },
+    {
+      "line": 652,
+      "text": "                }"
+    },
+    {
+      "line": 653,
+      "text": "                if (e.hash == hash &&"
+    },
+    {
+      "line": 654,
+      "text": "                    ((k = e.key) == key || (key != null && key.equals(k))))"
+    },
+    {
+      "line": 655,
+      "text": "                    break;"
+    },
+    {
+      "line": 656,
+      "text": "                p = e;"
+    },
+    {
+      "line": 657,
+      "text": "            }"
+    },
+    {
+      "line": 658,
+      "text": "        }"
+    },
+    {
+      "line": 659,
+      "text": "        if (e != null) { // existing mapping for key"
+    },
+    {
+      "line": 660,
+      "text": "            V oldValue = e.value;"
+    },
+    {
+      "line": 661,
+      "text": "            if (!onlyIfAbsent || oldValue == null)"
+    },
+    {
+      "line": 662,
+      "text": "                e.value = value;"
+    },
+    {
+      "line": 663,
+      "text": "            afterNodeAccess(e);"
+    },
+    {
+      "line": 664,
+      "text": "            return oldValue;"
+    },
+    {
+      "line": 665,
+      "text": "        }"
+    },
+    {
+      "line": 666,
+      "text": "    }"
+    },
+    {
+      "line": 667,
+      "text": "    ++modCount;"
+    },
+    {
+      "line": 668,
+      "text": "    if (++size > threshold)"
+    },
+    {
+      "line": 669,
+      "text": "        resize();"
+    },
+    {
+      "line": 670,
+      "text": "    afterNodeInsertion(evict);"
+    },
+    {
+      "line": 671,
+      "text": "    return null;"
+    },
+    {
+      "line": 672,
+      "text": "}"
+    }
+  ]
+}

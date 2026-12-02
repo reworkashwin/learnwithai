@@ -1,0 +1,38 @@
+code: CAP
+slug: capstone
+order: 17
+title: "Capstone: Bookshelf, end to end"
+shortTitle: "Capstone: Bookshelf"
+evolutionStage: 7
+why: ""
+chapters:
+  - code: C1
+    slug: end-to-end
+    title: Bookshelf, end to end
+    lessons:
+      - code: L1
+        slug: architecture-review
+        title: Architecture review
+        status: planned
+        outline:
+          - 'Trace one "place order" request across every layer you learned: JVM → Tomcat → filters → Security → DispatcherServlet → @Transactional proxy → Hibernate → HikariCP → PostgreSQL → outbox → Kafka → inventory service → Redis → response'
+        visualizations:
+          - grand-tour
+      - code: L2
+        slug: build-checklist
+        title: Build checklist
+        status: planned
+        outline:
+          - The learner builds their own version with guidance
+      - code: L3
+        slug: failure-drills
+        title: Failure drills
+        status: planned
+        outline:
+          - Inject faults (slow DB, Kafka down, memory leak) and diagnose
+      - code: L4
+        slug: explain-it-to-an-interviewer
+        title: '"Explain it to an interviewer"'
+        status: planned
+        outline:
+          - Guided synthesis questions

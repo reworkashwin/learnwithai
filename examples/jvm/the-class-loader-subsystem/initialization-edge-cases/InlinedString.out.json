@@ -1,0 +1,15 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/InlinedString.java",
+  "command": "java InlinedString.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:49.792Z",
+  "exitCode": 0,
+  "stdout": "region = ap-south-1\n",
+  "stderr": "",
+  "nondeterministic": false,
+  "javap": {
+    "InlinedString$Limits": "class InlinedString$Limits {\n  static final java.lang.String REGION;\n\n  InlinedString$Limits();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 3: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LInlinedString$Limits;\n\n  static {};\n    Code:\n       0: getstatic     #7                  // Field java/lang/System.out:Ljava/io/PrintStream;\n       3: ldc           #13                 // String     -> Limits initialized\n       5: invokevirtual #15                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V\n       8: return\n    LineNumberTable:\n      line 5: 0\n}\n",
+    "InlinedString": "public class InlinedString {\n  public InlinedString();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 1: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LInlinedString;\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: ldc           #9                  // String ap-south-1\n       2: astore_1\n       3: getstatic     #11                 // Field java/lang/System.out:Ljava/io/PrintStream;\n       6: aload_1\n       7: invokedynamic #17,  0             // InvokeDynamic #0:makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;\n      12: invokevirtual #21                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V\n      15: return\n    LineNumberTable:\n      line 9: 0\n      line 10: 3\n      line 11: 15\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0      16     0  args   [Ljava/lang/String;\n          3      13     1 region   Ljava/lang/String;\n}\n"
+  }
+}

@@ -1,0 +1,700 @@
+<Layer n={1} title="Two crashes, two very different blast radiuses">
+
+<Scenario title="Gowtham's bad Tuesday">
+
+Gowtham looks after the **Bookshelf** order server. On Tuesday morning, a background job that imports the publisher's category tree crashes with `java.lang.StackOverflowError`. Gowtham checks the website: customers are still browsing, searching and buying. Only the importer died.
+
+On Tuesday evening a different error appears: `java.lang.OutOfMemoryError: Java heap space`. This time **everything** goes wrong. Search requests fail, checkout requests fail, even the health check fails. Every part of the server is affected at once.
+
+Gowtham asks the obvious question: *"Both are 'out of memory' problems of some kind. Why did the first one hurt one job, and the second one hurt everybody?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Because the JVM's memory is not one big pile. Some memory areas exist <strong>once per thread</strong>: every thread (every independent job running inside the JVM) has its own private copy. The importer ran out of its <em>own</em> stack, so only the importer failed. Other memory areas exist <strong>once per JVM</strong> and are shared by every thread. When the shared heap was full, every thread that tried to create an object failed.
+
+This lesson is the map of those areas: which ones are shared, which ones are private, what lives in each, and which error you get when each one runs out.
+</>}>
+
+The importer and the web requests run inside **the same JVM process**. What must be true about the JVM's memory for one error to stay contained in one job, while the other spreads to all of them?
+
+</ThinkFirst>
+
+### Why "the JVM has some memory" is not a good enough picture
+
+Up to now you've thought of a running program as "my code plus some memory". That picture can't answer Gowtham's question. It also can't answer these:
+
+- Two web requests run the same method at the same moment. Why don't their local variables get mixed up?
+- Why does `-Xmx2g` limit some memory but not all of it? Why can a JVM started with `-Xmx2g` use 3 GB of RAM?
+- Where do a class's static fields live? Where does its bytecode live?
+
+To answer them you need the JVM's real layout. The specification gives the memory areas a name: <Term id="runtime-data-areas">runtime data areas</Term>. This chapter studies each one. This first lesson draws the whole map, so the next lessons can zoom in.
+
+</Layer>
+
+<Layer n={2} title="The idea: a shared warehouse and private desks">
+
+### First, what is a thread?
+
+Every program you've written so far did one thing at a time: `main` started, ran its statements in order, and finished. That single path of execution is called a **thread**. The JVM starts a thread named `main` for you.
+
+A server like Bookshelf can't work that way. While one customer's checkout is waiting for the payment service, another customer wants to search. So the server runs **many threads at once**: one per request (or a pool of them), plus background jobs like Gowtham's importer. Each thread runs its own sequence of method calls, independently of the others. (How threads are created and scheduled is the subject of the Concurrency module. Here you only need the idea: several independent paths of execution inside one JVM.)
+
+### The idea: some memory is shared, some is private
+
+Picture the Bookshelf office:
+
+<Analogy
+  title="The Bookshelf office"
+  breaks={<>Real threads can't see each other's desks at all, not even by peeking: Java code has no way to read another thread's local variables. In an office, the warehouse is used by people taking turns; in a JVM, many threads may read and write the same object at the same instant, which is exactly what makes concurrency hard. And the "binder" and the "warehouse" are separate rooms here, but the specification calls the method area logically part of the heap, and HotSpot keeps class metadata in a third place you'll meet in Layer 7.</>}
+>
+
+- There is **one warehouse** where all the books are stored. Every clerk can walk in, take a book off a shelf, or put one back.
+- There is **one big binder** describing every *kind* of item: what a "Book" is, what fields it has, what steps to follow for "reserve a book". Every clerk reads the same binder.
+- Each **clerk** has their own **desk** with a pile of task cards: the task they're on right now on top, the tasks waiting underneath. Nobody else writes on that desk.
+- Each clerk also has a **bookmark** in the binder showing which step they're on right now.
+
+</Analogy>
+
+| In the office | In the JVM | How many? |
+|---|---|---|
+| The warehouse with all the books | The **heap**: every object and array | One per JVM, shared |
+| The binder describing each kind of item | The **method area**: class structures, method bytecode, constant pools (<LessonLink to="jvm/runtime-data-areas/method-area-and-metaspace">lesson 6</LessonLink>) | One per JVM, shared |
+| A clerk | A **thread** | As many as the program starts |
+| The clerk's pile of task cards | The thread's **JVM stack** of frames | One per thread, private |
+| The bookmark "I'm on step 7" | The thread's **pc register** (<LessonLink to="jvm/runtime-data-areas/pc-register-and-native-method-stack">lesson 5</LessonLink>) | One per thread, private |
+| A notepad for calls to an outside contractor | The thread's **native method stack** (<LessonLink to="jvm/runtime-data-areas/pc-register-and-native-method-stack">lesson 5</LessonLink>) | One per thread (if the JVM uses one), private |
+
+So the answer to Gowtham's question is now visible. The importer's pile of task cards grew too tall, and only the importer was affected (that's `StackOverflowError`). The warehouse filled up, and every clerk who needed a new shelf slot was stuck (that's `OutOfMemoryError: Java heap space`).
+
+<Recap>
+
+- A **thread** is one independent path of execution. A server runs many at once.
+- **Per-JVM** areas (heap, method area) exist once and are shared by every thread.
+- **Per-thread** areas (JVM stack, pc register, native method stack) exist once per thread and are private to it.
+- A problem in a private area hurts one thread. A problem in a shared area can hurt all of them.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and which area it lands in">
+
+Every line of Java you write touches these areas. Here's the mapping for the things you write every day:
+
+| You write | What it needs | Area | Shared? |
+|---|---|---|---|
+| `int count = 0;` inside a method | A local variable | The current thread's **JVM stack** (in the method's frame) | No |
+| `new Book("Dune", 412)` | An object | The **heap** | Yes |
+| `new int[10]` | An array (arrays are objects) | The **heap** | Yes |
+| `static int visits;` | A static field | Heap memory (see the note below) | Yes |
+| The body of `void reserve()` | Its bytecode and description | The **method area** | Yes |
+| "which line is this thread on?" | The current instruction | The thread's **pc register** | No |
+
+The static field row needs a note. The Java Language Specification, describing which variables threads can share, says: *"All instance fields, static fields, and array elements are stored in heap memory."* ([JLS §17.4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.1)). The part that matters for you as a programmer: a static field is **one variable shared by every thread**, just like an object's field. Where HotSpot physically puts it is in Layer 7.
+
+### See it: one object, two threads, two private locals
+
+The program below starts two threads. Both run the same code (`work`). Each has a local variable `local`, and both use one shared `Counter` object and one static field `visits`. The two threads run one after the other here (`a.join()` waits for thread A to finish before B starts), so the output is the same on every run.
+
+<PredictOutput
+  id="rda-overview-shared-private"
+  src="jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/SharedAndPrivate.java"
+  options={[
+    { text: "my local = 3 and 3; count = 6; visits = 2", correct: true, why: "Each thread has its own frame for the lambda, so each has its own local that counts to 3 from 0. Both threads reach the same Counter object on the heap and the same static field, so their additions pile up: 3 + 3 = 6, and 1 + 1 = 2." },
+    { text: "my local = 3 and 6; count = 6; visits = 2", why: "That would mean thread B continued from thread A's local variable. Locals live in a frame on each thread's own stack; B's frame starts fresh with local = 0." },
+    { text: "my local = 3 and 3; count = 3; visits = 1", why: "That would mean each thread had its own Counter and its own visits. But there is only one Counter object (created once in main) and only one static field. Both threads write to the same ones." },
+    { text: "my local = 3 and 3; count = 6; visits = 1", why: "visits is a static field: one variable for the whole class, shared by all threads, just like the Counter object. Both threads increment it." }
+  ]}
+>
+
+What does it print? Think about which variables each thread gets **its own** copy of, and which ones they **share**.
+
+</PredictOutput>
+
+Let's read the result line by line:
+
+- **`my local = 3`, twice.** `local` is a local variable of the lambda's body. Each thread that runs the lambda gets its own frame on its own stack, and in it, its own `local` starting at 0. Thread B never sees thread A's value.
+- **`count = 6`.** Both threads hold a reference to the **same** `Counter` object, created once by `main`. The object lives on the shared heap, so both threads' additions land in one place.
+- **`visits = 2`.** The static field is one variable for the whole class, shared by all threads.
+- **`synchronized (shared)`** is there because shared data needs protection when threads really do run at the same time. Here they run one after the other, but the habit is right. Why it's needed is the Concurrency module's first chapter.
+
+### One size for the heap, one size for *each* stack
+
+You can see the per-JVM / per-thread split in the command-line flags too. `-Xmx` sets the maximum size of **the** heap: one number for the whole JVM. `-Xss` sets the size of **each** thread's stack: every new thread gets its own stack of that size.
+
+<CodeExample src="jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/OneHeapManyStacks.java" output />
+
+The program asks the running JVM about its own settings. `Runtime.maxMemory()` is a standard Java API. `HotSpotDiagnosticMXBean` is a HotSpot-specific management interface that reads JVM options; `ThreadStackSize` is HotSpot's name for the value `-Xss` sets, in KB. If this JVM started 100 threads, it would have one 256 MB heap and **100 separate** 512 KB stacks.
+
+<Recap>
+
+- Locals and parameters live in the running thread's own stack. Objects, arrays and fields (static or not) are in shared heap memory.
+- Two threads running the same method each get their own frame and their own locals, but they can share objects.
+- `-Xmx` sizes the one shared heap; `-Xss` sizes each thread's private stack.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="The map, as the specification draws it">
+
+The Java Virtual Machine Specification (JVMS) defines the runtime data areas in §2.5. It starts by saying exactly what this lesson is about:
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5 Run-Time Data Areas", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5" }}>
+
+*"Some of these data areas are created on Java Virtual Machine start-up and are destroyed only when the Java Virtual Machine terminates. Other data areas are per thread. Per-thread data areas are created when a thread is created and destroyed when the thread terminates."*
+
+</Spec>
+
+So the split is about **lifetime** as much as sharing. Per-JVM areas live as long as the JVM. Per-thread areas are born and die with their thread.
+
+### The six areas
+
+The specification lists six. Here is each one, with the key sentence from the spec and what it means for you:
+
+| Area | JVMS | Per | The spec's key words | In plain words |
+|---|---|---|---|---|
+| **pc register** | §2.5.1 | thread | *"Each Java Virtual Machine thread has its own pc (program counter) register."* | Where this thread is in its current method: the address of the bytecode instruction it's executing. |
+| **JVM stack** | §2.5.2 | thread | *"Each Java Virtual Machine thread has a private Java Virtual Machine stack, created at the same time as the thread. A Java Virtual Machine stack stores frames"* | One frame per method call in progress. You met frames in the bytecode chapter. |
+| **Heap** | §2.5.3 | JVM | *"The heap is the run-time data area from which memory for all class instances and arrays is allocated."* | Every object and array, shared by all threads, cleaned up by a garbage collector: the part of the JVM that frees objects nothing can reach any more. |
+| **Method area** | §2.5.4 | JVM | *"It stores per-class structures such as the run-time constant pool, field and method data, and the code for methods and constructors"* | What the class loader built for each class. |
+| **Run-time constant pool** | §2.5.5 | class | *"Each run-time constant pool is allocated from the Java Virtual Machine's method area"* | The live version of a class file's constant pool. Part of the method area, one per class. |
+| **Native method stacks** | §2.5.6 | thread | *"Java Virtual Machine implementations that cannot load native methods and that do not themselves rely on conventional stacks need not supply native method stacks."* | For methods written in C/C++ (`native` methods). Optional. |
+
+All quotes are from [JVMS §2.5](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5) (Java SE 21).
+
+<Figure caption="The runtime data areas of one JVM running two threads. The top row exists once and is shared; each thread column is private to that thread and dies with it. Teaching model: the specification defines these areas logically and doesn't say where in memory each one is.">
+
+```text
+┌──────────────────────────────── one JVM process ────────────────────────────────┐
+│                                                                                 │
+│  SHARED BY ALL THREADS  (created at JVM start-up, destroyed at JVM exit)        │
+│  ┌────────────────────────────────────┐  ┌────────────────────────────────────┐ │
+│  │ HEAP                               │  │ METHOD AREA                        │ │
+│  │  every object and array            │  │  per class: fields, methods,       │ │
+│  │  Book#1  Book#2  int[]  String ... │  │  bytecode, run-time constant pool  │ │
+│  └────────────────────────────────────┘  └────────────────────────────────────┘ │
+│                                                                                 │
+│  PRIVATE TO ONE THREAD  (created with the thread, destroyed when it ends)       │
+│  ┌─────── thread "main" ───────┐  ┌───── thread "importer" ─────┐               │
+│  │ pc register: offset 14      │  │ pc register: offset 3       │               │
+│  │ JVM stack:                  │  │ JVM stack:                  │      ...      │
+│  │   [ reserve()   ] ← current │  │   [ importCategory() ]      │               │
+│  │   [ checkout()  ]           │  │   [ importCategory() ]      │               │
+│  │   [ main()      ]           │  │   [ run()            ]      │               │
+│  │ native method stack         │  │ native method stack         │               │
+│  └─────────────────────────────┘  └─────────────────────────────┘               │
+└─────────────────────────────────────────────────────────────────────────────────┘
+```
+
+</Figure>
+
+Look at the two thread columns. Each has its own stack of frames and its own pc, so the threads can be in completely different places in the code. Both can hold references into the one heap, and both run code from the one method area.
+
+### What each area does when it runs out
+
+Every area has an "exceptional condition" in the spec. These are exactly the errors you'll meet in production:
+
+| Area | What goes wrong | Error |
+|---|---|---|
+| JVM stack | A thread needs more stack than allowed (deep recursion) | `StackOverflowError` |
+| JVM stack | No memory to create a new thread's stack, or to expand one | `OutOfMemoryError` |
+| Heap | *"If a computation requires more heap than can be made available by the automatic storage management system"* | `OutOfMemoryError` |
+| Method area | Memory can't be made available for a class's structures | `OutOfMemoryError` |
+| Native method stack | Same two conditions as the JVM stack | `StackOverflowError` / `OutOfMemoryError` |
+
+The pc register has no error: it's a single value per thread, so it can't run out.
+
+### Shared means "needs care", private means "safe"
+
+The Java Language Specification says the same thing from the language side, in the chapter on threads and memory:
+
+<Spec source={{ label: "JLS (Java SE 21) §17.4.1 Shared Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.1" }}>
+
+*"Memory that can be shared between threads is called shared memory or heap memory."* … *"Local variables (§14.4), formal method parameters (§8.4.1), and exception handler parameters (§14.20) are never shared between threads and are unaffected by the memory model."*
+
+</Spec>
+
+That sentence is the foundation of thread safety in Java. Anything in a per-thread area is safe from other threads by construction. Anything in heap memory may be seen by any thread that has a reference to it.
+
+<Recap>
+
+- Six areas: **pc register**, **JVM stack**, **native method stack** (per thread); **heap**, **method area** with its **run-time constant pools** (per JVM).
+- Per-thread areas live and die with their thread. Per-JVM areas live as long as the JVM.
+- Each area has its own failure: stacks overflow (`StackOverflowError`), the others run out (`OutOfMemoryError`).
+- Locals and parameters are never shared between threads; fields and array elements may be.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: the areas over the life of one program">
+
+The areas aren't all there from the start, and they don't all disappear at the same time. Let's follow `SharedAndPrivate` from `java SharedAndPrivate` to exit and watch each area appear, fill and vanish.
+
+<Steps>
+<Step title="1. The JVM starts">
+
+**What happens:** you run `java SharedAndPrivate`. Before any of your code runs, the JVM creates its **per-JVM areas**: the heap and the method area.
+
+**Why:** they're needed by everything that follows: classes must be loaded into the method area, and even the JVM's own startup creates objects on the heap (for example the `String[] args` array for `main`).
+
+**What changed:** an empty heap and an empty method area exist. No thread has run your code yet.
+
+**Notice:** the spec says these are *"created on Java Virtual Machine start-up"*. They'll exist until the very end.
+
+</Step>
+<Step title="2. The main thread is created">
+
+**What happens:** the JVM creates the thread that will run `main`. With the thread come its **per-thread areas**: a JVM stack (empty), a pc register, and a native method stack.
+
+**Why:** a thread can't run without a place for its frames and a record of where it is.
+
+**What changed:** one thread, with its own private areas. The stack is still empty.
+
+**Notice:** this is the pattern for every thread, including the two you'll create in step 5.
+
+</Step>
+<Step title="3. SharedAndPrivate is loaded into the method area">
+
+**What happens:** the class loader finds `SharedAndPrivate.class`, and the JVM builds its internal representation in the method area: the fields (`visits`), the methods (`main` and the lambda body), their bytecode, and the class's run-time constant pool. Then the class is linked and initialized, so the static field `visits` exists with value 0. The method area holds the field's *description* (its name, type and modifiers); the variable itself is heap memory, as Layer 3 said (in HotSpot, inside `SharedAndPrivate`'s `Class` object).
+
+**Why:** you can't run a method whose code isn't loaded. (The class-loader chapter covered this in detail.)
+
+**What changed:** the method area now describes `SharedAndPrivate`. `SharedAndPrivate$Counter` isn't loaded yet; it will be, the first time `new Counter()` runs.
+
+**Notice:** there is **one** `visits` variable, created here, for the whole JVM.
+
+</Step>
+<Step title="4. main runs: a frame, and the first objects">
+
+**What happens:** the JVM pushes a frame for `main` onto the main thread's stack, and its pc register points at `main`'s first instruction. `new Counter()` loads `Counter`, then creates a `Counter` object **on the heap**, and the local variable `shared` (in `main`'s frame) receives a reference to it. The lambda object `work` is created on the heap too.
+
+**Why:** locals go in the frame; objects go on the heap.
+
+**What changed:** main's stack has one frame holding `args`, `shared`, `work`. The heap has the `args` array, the `Counter` and the lambda.
+
+**Notice:** the lambda object holds a copy of the reference in `shared`. That's how code running in another thread will reach the same `Counter`.
+
+</Step>
+<Step title="5. Thread A starts: a second set of private areas">
+
+**What happens:** `a.start()` creates a real thread. It gets its **own** stack, pc and native stack. Its first frame is for `Thread.run()`, which (through a small helper, `runWith`) calls the lambda body. The lambda body's frame holds `local` and `i`.
+
+**Why:** thread A must be able to run independently of `main`, so it can't share `main`'s stack.
+
+**What changed:** two threads now, two stacks. Thread A's frame increments **its** `local` to 3, then adds 3 to `shared.count` **on the heap**, and increments `visits`.
+
+**Notice:** while thread A runs, the main thread is waiting in `a.join()`. Its frames are still on its own stack, untouched; its current method is the native wait inside `join` (`join` calls `Object.wait`, which calls the `native` method `wait0`), where the spec leaves the pc undefined (lesson 5).
+
+</Step>
+<Step title="6. Thread A ends, and its private areas are destroyed">
+
+**What happens:** the lambda body returns, `run()` returns, and thread A terminates. Its stack, pc and native stack are **destroyed**.
+
+**Why:** the spec: per-thread areas are *"destroyed when the thread terminates."*
+
+**What changed:** thread A's `local` is gone forever. But `shared.count` is now 3 and `visits` is 1, because those were in shared areas.
+
+**Notice:** this is the key asymmetry. The thread's private data died with it; what it wrote into shared memory stays.
+
+</Step>
+<Step title="7. Thread B: same code, fresh private areas">
+
+**What happens:** `b.start()` creates thread B with **brand-new** private areas. Its lambda frame starts with `local = 0`, counts to 3, and adds to the same `Counter`: `count` becomes 6 and `visits` becomes 2. Then B ends and its areas are destroyed.
+
+**Why:** a new thread never inherits another thread's stack.
+
+**What changed:** heap: `count = 6`; the static field `visits` (heap memory; in HotSpot, inside `SharedAndPrivate`'s `Class` object) `= 2`.
+
+**Notice:** this is why the output says `my local = 3` twice but `count = 6`.
+
+</Step>
+<Step title="8. main prints and returns; the JVM exits">
+
+**What happens:** `main` prints the two shared values, returns, and its frame is popped. With no non-daemon threads left, the JVM shuts down, and the heap and method area are destroyed with it.
+
+**Why:** per-JVM areas live exactly as long as the JVM.
+
+**What changed:** everything is gone. Nothing you put in memory survives the process (that's what files and databases are for).
+
+**Notice:** across the whole run there was **one** heap and **one** method area, but **three** stacks (main, A, B), each created and destroyed with its thread.
+
+</Step>
+</Steps>
+
+### Explore one thread's stack and the heap
+
+The simulator below shows two of the areas for the `main` thread: its **stack** (left) and the **heap** (right). Step through the default program and watch frames get pushed and popped while objects stay on the heap. It doesn't draw the method area, the pc register (the highlighted code line plays that role) or other threads. The next two lessons zoom into exactly these two areas, and the lesson after them ("Stack vs heap with real code") walks through this program in full.
+
+<Viz id="jvm-memory" />
+
+<Recap>
+
+- Heap and method area: created once at JVM start, destroyed at exit.
+- Each thread: its own stack, pc and native stack, created at thread start, destroyed at thread end.
+- A thread's local variables die with its frames and its thread. What it wrote into shared memory remains.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Which Java features depend on this split">
+
+Many Java rules that look arbitrary make sense once you know which area each thing lives in.
+
+### Locals are thread-confined, so they're always safe
+
+Because each thread has its own stack, a local variable can never be touched by another thread. The JLS states it outright (§17.4.1, quoted in Layer 4). This is why a method that only uses its own locals and parameters is safe to call from any number of threads at once, with no locking at all.
+
+### Lambdas capture *values* of locals, never the variables themselves
+
+Look at the lambda in `SharedAndPrivate` again. It uses the local variable `shared` from `main`. But the lambda body runs **on a different thread**, with a different stack. It can't reach into `main`'s frame, which lives on the main thread's stack (and might even be gone by the time the lambda runs).
+
+So Java copies the **value** of `shared` (a reference) into the lambda object, which lives on the heap where any thread can reach it. For that copy to be safe, the variable must never change afterwards. That's why the JLS requires captured locals to be *final* or *effectively final*. In the specification's own words: *"The restriction to effectively final variables prohibits access to dynamically-changing local variables, whose capture would likely introduce concurrency problems."* ([JLS §15.27.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.27.2))
+
+<WhatIf q="the lambda tried to change a captured local, like local++ on a variable from main?">
+
+It doesn't compile: *"local variables referenced from a lambda expression must be final or effectively final"*. The variable belongs to `main`'s frame, on another thread's stack. The lambda only has a copy. To share a *changing* value between threads, you put it **in an object on the heap** (like `Counter`), or use a static or instance field. Then both threads really do work on one variable, and you need synchronization.
+
+</WhatIf>
+
+### Statics are one variable for everyone
+
+A `static` field is not per thread and not per object: it's one variable for the whole class, in heap memory. That's why `visits` reached 2. It's also why mutable static fields are a classic source of concurrency bugs and memory leaks: every thread shares them, and they live as long as their class does.
+
+### A per-thread failure stays per-thread
+
+When a thread overflows its stack, the `StackOverflowError` is thrown **in that thread**. If nothing catches it, that thread dies, and the others keep going. Here's Gowtham's morning bug in miniature:
+
+<CodeExample src="jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/OneThreadOverflows.java" output />
+
+- The `importer` thread adds "Ulysses" to the shared list, then recurses forever and overflows **its own** stack.
+- The error is never caught inside the thread, so the thread dies. The uncaught-exception handler we installed prints one line about it. (Without a handler, the JVM's default handler would print the full stack trace to standard error.)
+- `main` is unaffected. Its stack is separate.
+- The shared list still holds all three books, including the one the dead thread added. Shared heap data outlives the thread that wrote it.
+
+The heap is different. There is only one, so when it's full, **any** thread trying to allocate can get `OutOfMemoryError`, not only the thread that filled it. That's the evening bug, and the heap lesson shows it with real output.
+
+<Recap>
+
+- Locals are confined to one thread's stack; that makes them thread-safe by construction.
+- Lambdas and inner classes copy captured locals into a heap object, which is why the locals must be effectively final.
+- Static and instance fields live in shared heap memory, so all threads see the same variable.
+- A stack overflow kills one thread; a full heap affects every thread that allocates.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What HotSpot really builds">
+
+The specification describes the areas **logically**. It deliberately says little about where they are in memory or how big they are. Here is what's guaranteed, and what OpenJDK's HotSpot JVM actually does.
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5" }}>
+
+- The per-thread / per-JVM split, and when each area is created and destroyed.
+- The heap holds all class instances and arrays and is managed by a garbage collector; *"The Java Virtual Machine assumes no particular type of automatic storage management system"* (§2.5.3).
+- The method area: *"Although the method area is logically part of the heap, simple implementations may choose not to either garbage collect or compact it. This specification does not mandate the location of the method area"* (§2.5.4).
+- Frames *"may be heap allocated"*, and *"The memory for a Java Virtual Machine stack does not need to be contiguous"* (§2.5.2).
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "JDK 21 java launcher reference (-Xmx, -Xss, -XX:MaxRAMPercentage)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html" }}>
+
+- **Heap:** one contiguous range of memory reserved at startup, at most `-Xmx` in size. If you don't set `-Xmx`, the default maximum is 25% of the machine's memory (`-XX:MaxRAMPercentage`). The default collector on a typical server-class machine is **G1** (the default since JDK 9, [JEP 248](https://openjdk.org/jeps/248)), which divides the heap into regions (the heap lesson looks inside).
+- **Method area:** called **Metaspace**, in *native memory*: memory the JVM requests from the operating system directly, outside the Java heap (so `-Xmx` doesn't limit it). Since JDK 8 ([JEP 122](https://openjdk.org/jeps/122)); before that it was the "permanent generation", managed together with the heap. Lesson 6 of this chapter covers it.
+- **Static fields:** stored inside the class's `java.lang.Class` object, which is an ordinary object on the heap. HotSpot's source says the `Class` instances *"contain the static fields of the class in addition to the normal fields of Class"* ([instanceMirrorKlass.hpp, jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/instanceMirrorKlass.hpp#L35-L40)).
+- **JVM stacks:** each platform Java thread is an operating-system thread, and its Java frames live on that thread's native stack, sized by `-Xss`. HotSpot doesn't keep a separate native method stack: native (C/C++) frames go on the same thread stack, and HotSpot's stack-overflow checks leave headroom on it so that *"native/VM methods"* can run ([stackOverflow.hpp, jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/stackOverflow.hpp#L87-L170)).
+- **pc register:** for interpreted code, HotSpot's interpreter tracks each frame's current bytecode position (its *bcp*, bytecode pointer; see `interpreter_frame_bcp` in [frame.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/frame.hpp#L314)). JIT-compiled code runs as machine code, where the CPU's own instruction pointer plays that role.
+
+</Impl>
+</SpecVsImpl>
+
+### Ask HotSpot: which areas does it report?
+
+The Java management API lists the memory areas a JVM manages as **memory pools**, each marked as "heap" or "non-heap". Here is the list from a real HotSpot 21 JVM:
+
+<CodeExample src="jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/MemoryPools.java" output />
+
+Match them to the spec's map:
+
+| Pool | Type | Spec area | Taught in |
+|---|---|---|---|
+| `G1 Eden Space`, `G1 Survivor Space`, `G1 Old Gen` | Heap | **Heap** (G1 splits it into young and old parts) | The heap; the GC chapter |
+| `Metaspace`, `Compressed Class Space` | Non-heap | **Method area** | Method area and Metaspace |
+| `CodeHeap 'non-nmethods'`, `'profiled nmethods'`, `'non-profiled nmethods'` | Non-heap | **None.** This is the *code cache*, where the JIT compiler stores the machine code it generates | Code cache and direct memory |
+
+Two things to notice. First, the per-thread areas are missing: thread stacks aren't reported as pools at all. Second, the code cache is a real memory area that the specification doesn't name. The spec's six areas are the **minimum** a JVM needs to run Java code; a real JVM adds more for its own machinery.
+
+<Recap>
+
+- The spec fixes what each area is for and how long it lives, not where it is or how it's managed.
+- HotSpot: heap = G1-managed Java heap sized by `-Xmx`; method area = Metaspace in native memory; statics in the `Class` object on the heap; one OS thread stack per Java thread, sized by `-Xss`.
+- HotSpot also has areas the spec doesn't name, such as the code cache.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: every byte the JVM process uses">
+
+### Where "Heap memory" and "Non-heap memory" come from
+
+The two words printed in the first column of `MemoryPools` are not made up by the program. They're the `toString()` of the `MemoryType` enum in `java.lang.management`. Notice how its documentation repeats the JVMS definitions almost word for word:
+
+<SourceExcerpt id="memorytype-enum" title="java.lang.management.MemoryType (actual source)" />
+
+So in the management API, "non-heap" means the method area **plus** *"memory required for the internal processing or optimization for the Java virtual machine"*. The code cache falls in that second group.
+
+### Native Memory Tracking: the whole process, by category
+
+Pools show only part of the picture. HotSpot can account for **all** the memory the JVM process uses, if you start it with `-XX:NativeMemoryTracking=summary`. You'd normally read the report with `jcmd <pid> VM.native_memory summary`; the program below asks for the same report from inside the JVM and keeps only the category lines:
+
+<CodeExample src="jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/NativeMemorySummary.java" output />
+
+This is one possible output: sizes and thread counts vary by run and machine. "Reserved" is address space set aside; "committed" is memory actually backed by RAM. Map the big categories to what you now know:
+
+- **`Java Heap`**: the heap, reserved at exactly `-Xmx64m` = 65536 KB.
+- **`Class`** and **`Metaspace`**: the method area (class metadata). `Shared class space` is HotSpot's class-data-sharing archive of pre-parsed JDK classes, which you met in the class-loading lesson.
+- **`Thread`**: the per-thread areas. Look at `threads #17` and the `stack:` line. A program whose own code uses only `main` already has **17 threads**: the JVM runs garbage-collector threads, JIT-compiler threads, a signal dispatcher, a reference handler, a finalizer and more. Each one has its own stack, and together they reserve tens of megabytes.
+- **`Code`**: the code cache for JIT-compiled machine code.
+- **`GC`**, **`Compiler`**, **`Symbol`**, **`Internal`** …: memory for the JVM's own machinery: the collector's bookkeeping, the JIT compilers' working memory, the symbol table of class and method names.
+
+The same mapping as a table, with the flag that sets each category's limit:
+
+| NMT category | Spec area | Controlling flag (HotSpot 21) |
+|---|---|---|
+| `Java Heap` | Heap (§2.5.3) | `-Xmx` (maximum), `-Xms` (initial) |
+| `Class`, `Metaspace` | Method area (§2.5.4) | `-XX:MaxMetaspaceSize` (unlimited by default); `-XX:CompressedClassSpaceSize` (1 GB by default, which is why `Class` *reserves* about 1 GB) |
+| `Shared class space` | Method area (pre-parsed JDK classes) | `-Xshare` (default `auto`: used when the archive is available) |
+| `Thread` (its `stack:` line) | JVM stacks and native method stacks (§2.5.2, §2.5.6) | `-Xss`, per thread |
+| `Code` | None: the code cache | `-XX:ReservedCodeCacheSize` |
+| `GC`, `Compiler`, `Symbol`, `Internal`, … | None: the JVM's own machinery | No single flag |
+
+This is the real answer to *"why does a JVM with `-Xmx2g` use 3 GB?"*: `-Xmx` limits one line of this report. Everything else comes on top.
+
+<DeepDive title="Why HotSpot uses one stack for Java and native frames">
+
+A Java method can call a `native` method (for example inside `FileInputStream.read`), which can call back into Java through JNI. If Java frames and native frames lived on two separate stacks, every such call would have to switch stacks and keep both in sync. HotSpot avoids that: each Java thread is an OS thread, and interpreted Java frames, JIT-compiled Java frames and native C/C++ frames all sit on that one native stack, interleaved in call order. That is allowed because the spec only says native method stacks *may* be used (§2.5.6). The `-Xss` size therefore covers both kinds of frames. The PC register and native method stack lesson goes further.
+
+</DeepDive>
+
+<Recap>
+
+- `MemoryType` is where "Heap memory" / "Non-heap memory" come from; non-heap = method area + JVM-internal memory.
+- Native Memory Tracking breaks the whole process down: heap, class metadata, thread stacks, code cache, GC, compiler, symbols…
+- Even a "single-threaded" program runs on a JVM with many threads, each with its own stack.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, limits and the mistakes they cause">
+
+### Every thread costs a stack
+
+Per-thread areas mean per-thread **costs**. Each platform thread reserves a whole stack (`-Xss`, by default 1024 KB on Linux/x64 and 2048 KB on macOS/AArch64, per the JDK 21 `java` reference). A server with 500 request threads reserves 500 stacks. On top of the stack memory itself, each thread costs operating-system bookkeeping and scheduling work. That's one reason servers use **thread pools** with a fixed number of threads, and why Java 21's **virtual threads** keep their stacks on the heap while they're not running ([JEP 444](https://openjdk.org/jeps/444)), so millions of them can exist.
+
+### The shared heap is a shared risk
+
+One leaky cache or one huge request can fill the heap, and then **every** thread suffers: allocations fail anywhere, and the garbage collector spends more and more time trying to free memory. A per-thread problem has a small blast radius; a heap problem has the whole JVM as its blast radius.
+
+<Mistake title="&quot;-Xmx is how much memory my JVM uses&quot;">
+
+`-Xmx` limits **only the heap**. Thread stacks, Metaspace, the code cache, GC data structures and direct buffers all come on top (you saw them in the Native Memory Tracking report). In a container with a hard memory limit, setting `-Xmx` equal to the container limit leaves no room for the rest, and the OS kills the process. The JVM in containers lesson of the Production module comes back to this.
+
+</Mistake>
+
+<Mistake title="&quot;Each thread has its own copy of my objects&quot;">
+
+Only the **variables** in a thread's frames are private. The objects they refer to are on the shared heap. If two threads hold references to the same object, they share it, even if each reference sits in a "private" local variable. `SharedAndPrivate` shows exactly this with the `Counter`.
+
+</Mistake>
+
+<Mistake title="&quot;Static fields live on the stack&quot; (or &quot;in the class file&quot;)">
+
+A static field is one variable per class, shared by all threads: heap memory, per the JLS. (HotSpot stores it in the `Class` object.) The class *file* only describes the field; the variable is created when the class is prepared and initialized, as you saw in the class-loader chapter.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where this map shows up at work">
+
+<Scenario title="Gowtham reads the error, and knows where to look">
+
+With the map, Gowtham's two incidents become routine. The morning error said `StackOverflowError`: a **per-thread** area, so he opens the importer's stack trace, finds the method that calls itself, and fixes the cycle in the category data. The evening error said `OutOfMemoryError: Java heap space`: the **shared** heap, so he takes a heap dump and looks for what's holding on to objects. Different area, different tool.
+
+</Scenario>
+
+The area named in an error message tells you where to start:
+
+| You see | Area | First step |
+|---|---|---|
+| `StackOverflowError` | One thread's JVM stack | Read the stack trace; look for the repeating frames (recursion) |
+| `OutOfMemoryError: Java heap space` | Heap | Heap dump (`-XX:+HeapDumpOnOutOfMemoryError`), find what keeps objects reachable |
+| `OutOfMemoryError: Metaspace` | Method area (HotSpot's Metaspace) | Look for class loader leaks (hot redeploys, generated classes) |
+| Process killed by the OS / container, no Java error | Everything outside the heap (or the heap plus all of it) | Native Memory Tracking; check `-Xmx` against the memory limit |
+
+Other everyday tools are views of these areas:
+
+- **A thread dump** (`jstack`, `jcmd <pid> Thread.print`) prints every thread's **JVM stack**, one block per thread. That's the per-thread side of the map.
+- **A heap dump** is a snapshot of the **heap**: every object and the references between them. That's the shared side.
+- **Profilers and monitoring** (JDK Flight Recorder, Micrometer's JVM metrics) report heap pools, Metaspace and thread counts separately, because each one fails differently.
+
+<Preview to="concurrency/the-shared-state-problem/race-conditions">
+
+`SharedAndPrivate` ran its threads one after the other to keep the output stable. When two threads update the same heap object *at the same time*, updates can be lost. That's where the Concurrency module begins.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="rda-overview-which-area"
+  options={[
+    { text: "In the thread's JVM stack, because the method is running on that thread", why: "Only the local variable holding the reference is in the frame. The list object itself, like every object, is on the heap." },
+    { text: "On the heap, shared by all threads", correct: true, why: "Every object and array is allocated on the heap. The local variable cart in the frame holds only a reference to it. If the reference is passed to another thread, that thread can use the same list." },
+    { text: "In the method area, next to the method's bytecode", why: "The method area holds per-class structures: the code of addToCart, not the objects it creates." },
+    { text: "In the pc register", why: "The pc register only holds the position of the current instruction. It never holds data." }
+  ]}
+>
+
+A request thread runs `List<String> cart = new ArrayList<>();` inside a method. Where is the `ArrayList` object?
+
+</Quiz>
+
+<Quiz
+  id="rda-overview-thread-ends"
+  options={[
+    { text: "Both are destroyed, because the thread that created them is gone", why: "Objects don't belong to threads. The order lives on the heap and stays as long as something can reach it, here the shared list." },
+    { text: "The total local is destroyed; the Order object stays on the heap, reachable through the shared list", correct: true, why: "total lives in a frame on the thread's stack, which is destroyed when the thread ends. The Order is a heap object; the shared list still refers to it, so it stays." },
+    { text: "Both stay until the JVM exits", why: "The stack and everything in its frames are destroyed when the thread terminates (JVMS §2.5)." },
+    { text: "The Order is copied into main's stack", why: "Objects are never copied into stacks. Only references live in frames." }
+  ]}
+>
+
+A worker thread computes `int total = 42;`, creates `new Order(total)`, adds the order to a list shared with `main`, and then the thread ends. What happens to `total` and to the `Order` object?
+
+</Quiz>
+
+<Quiz
+  id="rda-overview-xmx"
+  options={[
+    { text: "It's a bug: the JVM must never use more than -Xmx", why: "-Xmx limits only the Java heap. The JVM needs other memory too." },
+    { text: "Memory outside the heap: thread stacks, Metaspace, the code cache, GC structures and more", correct: true, why: "Native Memory Tracking lists all of them. -Xmx sizes one category; the others are added on top, and more threads mean more stacks." },
+    { text: "The heap automatically grows past -Xmx when it's full", why: "It doesn't. When the heap can't grow past -Xmx, allocations fail with OutOfMemoryError: Java heap space." }
+  ]}
+>
+
+A service runs with `-Xmx1g` and 400 threads. The OS reports the process using about 1.6 GB. What explains the extra 0.6 GB?
+
+</Quiz>
+
+<Quiz
+  id="rda-overview-static"
+  options={[
+    { text: "Each thread gets its own copy, so each sees 1", why: "That's how locals behave, not static fields. A static field is one variable per class in shared heap memory (JLS §17.4.1)." },
+    { text: "There's one variable shared by all threads, so the threads together increment the same counter", correct: true, why: "Static fields are shared. That's why requestCount can reach the total number of requests, and also why unsynchronized updates to it from many threads can be lost." },
+    { text: "It doesn't compile: static fields can't be used from threads", why: "Any thread can use a static field. That's exactly what makes it shared state." }
+  ]}
+>
+
+Every request thread runs `requestCount++;` on `static int requestCount`. How many `requestCount` variables exist?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What are the JVM's runtime data areas, and which are shared between threads?" level="Junior" followUp="Where do static fields live?">
+
+The JVMS (§2.5) defines six: per thread, the **pc register**, the **JVM stack** (frames for method calls in progress) and the optional **native method stack**; per JVM and shared, the **heap** (all objects and arrays) and the **method area** (per-class structures, including each class's **run-time constant pool**). Per-thread areas are created and destroyed with their thread; shared areas live as long as the JVM.
+
+For the follow-up: logically in shared heap memory (JLS §17.4.1 says instance fields, static fields and array elements are in heap memory). In HotSpot specifically, a class's static fields are stored in its `java.lang.Class` object on the heap.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why can one thread hit StackOverflowError while the rest of the application keeps working, but OutOfMemoryError: Java heap space usually affects everything?" level="Mid" followUp="If the OOM happens in a request thread that only allocated a few bytes, is that thread the culprit?">
+
+Each thread has its own JVM stack. When one thread recurses too deeply, only its stack is exhausted, the error is thrown in that thread, and other threads' stacks are unaffected. The heap is a single area shared by all threads. When it's full and the GC can't free enough, any thread that tries to allocate can get `OutOfMemoryError`.
+
+For the follow-up: not necessarily. The thread whose allocation failed is just the one that happened to ask at the wrong moment. The memory may be held by something else entirely, such as a cache filled by another thread. A heap dump shows what is actually holding the memory.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why must local variables captured by a lambda be effectively final?" level="Mid" followUp="How do you share a counter between a lambda running on another thread and the method that created it?">
+
+A local variable lives in a frame on the creating thread's stack. The lambda may run later, or on another thread, when that frame may be gone and no other thread can reach it. So Java copies the variable's value into the lambda object on the heap. A copy is only correct if the variable never changes, hence the effectively-final rule; the JLS (§15.27.2) adds that capturing changing locals would likely introduce concurrency problems.
+
+For the follow-up: put the counter in a heap object both can reach (an `AtomicInteger`, or a field of a shared object), and make the updates thread-safe.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Sort the variables into areas">
+
+For each item in this class, say which runtime data area holds it while `handle` runs on a request thread, and whether other threads can reach it:
+
+```java
+public class OrderHandler {
+    static int handled;                                // (a)
+    private final List<Order> recent = new ArrayList<>(); // (b) the field, (c) the list object
+
+    void handle(String isbn) {                         // (d) the parameter isbn
+        int quantity = 1;                              // (e)
+        Order order = new Order(isbn, quantity);       // (f) the variable order, (g) the Order object
+        recent.add(order);
+        handled++;
+    }
+}
+```
+
+Also say: (h) where is the bytecode of `handle`?
+
+<Hint n={1}>Ask of each item: is it a local variable or parameter (frame), a field or array element (heap memory), an object (heap), or code (method area)?</Hint>
+
+<Hint n={2}>Be careful with (f) and (g): a variable and the object it refers to can be in different areas.</Hint>
+
+<Solution>
+
+- **(a)** `handled`: a static field, one variable for the class, in shared heap memory (HotSpot: inside `OrderHandler`'s `Class` object). Shared by all threads.
+- **(b)** `recent`: an instance field, inside the `OrderHandler` object on the heap. Shared by every thread that uses this handler object.
+- **(c)** the `ArrayList`: a heap object. Shared.
+- **(d)** `isbn`: a parameter, in `handle`'s frame on the request thread's stack. Private. (The `String` it refers to is on the heap.)
+- **(e)** `quantity`: a local, in the frame. Private.
+- **(f)** `order`: a local holding a reference, in the frame. Private.
+- **(g)** the `Order` object: on the heap. After `recent.add(order)`, any thread that can reach `recent` can reach it.
+- **(h)** the bytecode of `handle`: the method area (HotSpot: Metaspace), shared by all threads.
+
+Notice that `handled++` and `recent.add(order)` are writes to **shared** memory from many request threads at once. That's a race condition waiting to happen, and the Concurrency module's starting point.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Order order = new Order(isbn, quantity);`}>
+
+1. **Developer view:** creates a new `Order` and stores a reference to it in the local variable `order`.
+2. **Per-thread areas:** the line runs on the request thread. Its **pc register** points at the instructions for this line in `handle`'s bytecode. `isbn` and `quantity` are read from `handle`'s **frame** on that thread's **JVM stack**, and the new reference is stored into the frame's slot for `order`.
+3. **Method area:** the bytecode being executed, and the description of class `Order` (its fields and constructor), come from the shared method area. If `Order` wasn't loaded yet, the class loader loads it now.
+4. **Heap:** the `Order` object itself is allocated in the shared heap, and its constructor runs on the same thread in a new frame pushed on top of `handle`'s.
+5. **Sharing:** the variable `order` is private to this thread. The object becomes visible to other threads as soon as a reference to it reaches shared memory (here, `recent.add(order)`).
+6. **Failure modes:** if the heap can't supply the memory, `new` throws `OutOfMemoryError` in this thread. If this call is the one frame too many for the thread's stack, the call to the constructor throws `StackOverflowError`, and only this thread is affected.
+
+</TraceThisLine>
+
+<Summary>
+
+- The JVM's memory is divided into **runtime data areas** (JVMS §2.5). Some exist **once per JVM** and are shared; others exist **once per thread** and are private.
+- **Per thread:** the **pc register** (current instruction), the **JVM stack** (one frame per method call in progress), the optional **native method stack**. Created and destroyed with the thread.
+- **Per JVM:** the **heap** (every object and array, garbage-collected) and the **method area** (per-class structures, including run-time constant pools). Created at JVM start-up, destroyed at exit.
+- Locals and parameters are never shared between threads; fields (static and instance) and array elements are heap memory and can be.
+- Stacks fail per thread (`StackOverflowError`); the heap and method area fail for everyone (`OutOfMemoryError`).
+- HotSpot implements the heap as a G1-managed Java heap (`-Xmx`), the method area as **Metaspace** in native memory, each Java thread's stack as an OS thread stack (`-Xss`), and adds areas the spec doesn't name, like the code cache. `-Xmx` limits only the heap.
+
+</Summary>
+
+</Layer>

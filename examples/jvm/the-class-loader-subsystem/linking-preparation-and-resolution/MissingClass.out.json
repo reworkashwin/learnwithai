@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/linking-preparation-and-resolution/MissingClass.java",
+  "command": "javac MissingClass.java   (JDK 21.0.11)\n$ java -cp <classes> MissingClass   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:06:56.018Z",
+  "exitCode": 0,
+  "stdout": "Checkout loaded by: shipped\ncheckout: started\ncheckout: computing the total\nfailed with: java.lang.NoClassDefFoundError: MissingClass$Inventory\ncaused by:   java.lang.ClassNotFoundException: MissingClass$Inventory\n",
+  "stderr": "",
+  "nondeterministic": false
+}

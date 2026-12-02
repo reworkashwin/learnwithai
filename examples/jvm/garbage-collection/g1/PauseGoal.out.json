@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/g1/PauseGoal.java",
+  "command": "javac PauseGoal.java   (JDK 21.0.11)\n$ java -cp <classes> PauseGoal   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:12:58.330Z",
+  "exitCode": 0,
+  "stdout": "MaxGCPauseMillis   young pauses   average eden   average pause   longest pause\n200                          18         261 MB         5.23 ms        10.38 ms\n20                           29         153 MB         3.06 ms         5.57 ms\n5                            46          98 MB         2.45 ms         4.39 ms\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "pause times and eden sizes depend on the machine and on G1's own measurements during the run"
+}

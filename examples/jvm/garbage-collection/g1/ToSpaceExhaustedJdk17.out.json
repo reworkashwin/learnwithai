@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/g1/ToSpaceExhaustedJdk17.java",
+  "command": "javac --release 17 ToSpaceExhaustedJdk17.java   (JDK 21.0.11)\n$ java -XX:+UseG1GC -Xmx64m -Xlog:gc*:stdout:tags -cp <classes> ToSpaceExhaustedJdk17 | grep -E 'To-space exhausted|\\[gc *\\] GC\\(\\d+\\) Pause (Full|Young.*\\(Mixed\\))'   (JDK 17.0.20.1+0)",
+  "javaVersion": "17.0.20.1+0 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:25:09.279Z",
+  "exitCode": 0,
+  "stdout": "[gc          ] GC(13) To-space exhausted\n[gc          ] GC(14) To-space exhausted\n[gc             ] GC(15) Pause Full (G1 Compaction Pause) 62M->20M(64M) 1.278ms\n[gc             ] GC(26) To-space exhausted\n[gc             ] GC(27) Pause Full (G1 Compaction Pause) 62M->20M(64M) 1.415ms\n[gc             ] GC(37) To-space exhausted\n[gc             ] GC(38) To-space exhausted\n[gc             ] GC(39) Pause Full (G1 Compaction Pause) 61M->20M(64M) 1.249ms\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "whether and when evacuation fails depends on concurrent marking's timing"
+}

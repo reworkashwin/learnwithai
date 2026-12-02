@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/core-algorithms/ObjectsMove.java",
+  "command": "javac ObjectsMove.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xmx64m -Xlog:gc -cp <classes> ObjectsMove   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:43.688Z",
+  "exitCode": 0,
+  "stdout": "[0.004s][info][gc] Using Serial\n[0.022s][info][gc] GC(0) Pause Young (Allocation Failure) 18M->1M(61M) 0.265ms\n[0.023s][info][gc] GC(1) Pause Young (Allocation Failure) 18M->1M(61M) 0.148ms\n[0.024s][info][gc] GC(2) Pause Young (Allocation Failure) 18M->1M(61M) 0.141ms\n[0.025s][info][gc] GC(3) Pause Full (System.gc()) 3M->1M(61M) 1.006ms\nmoved by the young GCs: true\nmoved by the full GC:   true\nsame object: title Dune, identity hash unchanged true\nraw reference values: b4d03fc0 -> b4f66dc3 -> b4fcbda8\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the raw reference values (encoded addresses) and the GC timings differ on every run"
+}

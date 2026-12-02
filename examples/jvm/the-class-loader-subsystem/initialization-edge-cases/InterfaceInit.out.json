@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/InterfaceInit.java",
+  "command": "java InterfaceInit.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:50.046Z",
+  "exitCode": 0,
+  "stdout": "1. new Book()  (Book implements Priced)\n    -> Book initialized\n2. Priced.CURRENCY_DIGITS\n    -> Priced initialized\n3. new Ebook()  (Ebook implements Discounted, which has a default method)\n    -> Discounted initialized\n    -> Ebook initialized\n",
+  "stderr": "",
+  "nondeterministic": false
+}

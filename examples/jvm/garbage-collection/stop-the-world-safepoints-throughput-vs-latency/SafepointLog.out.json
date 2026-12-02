@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency/SafepointLog.java",
+  "command": "javac SafepointLog.java   (JDK 21.0.11)\n$ java -XX:+UseG1GC -Xmx64m -Xlog:gc:stdout:tags -Xlog:safepoint:stdout:tags -cp <classes> SafepointLog | grep -E '^>>|\\[gc *\\] GC|Safepoint \"(G1|ThreadDump)'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:12:04.025Z",
+  "exitCode": 0,
+  "stdout": ">> allocating 3,000,000 Books\n[gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 24M->1M(64M) 0.279ms\n[safepoint] Safepoint \"G1CollectForAllocation\", Time since last: 12471042 ns, Reaching safepoint: 3250 ns, Cleanup: 1917 ns, At safepoint: 293500 ns, Leaving safepoint: 1666 ns, Total: 300333 ns\n[gc       ] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 38M->1M(64M) 0.167ms\n[safepoint] Safepoint \"G1CollectForAllocation\", Time since last: 4353125 ns, Reaching safepoint: 917 ns, Cleanup: 1083 ns, At safepoint: 173125 ns, Leaving safepoint: 917 ns, Total: 176042 ns\n>> Thread.getAllStackTraces()\n[safepoint] Safepoint \"ThreadDump\", Time since last: 871292 ns, Reaching safepoint: 250 ns, Cleanup: 500 ns, At safepoint: 10833 ns, Leaving safepoint: 42 ns, Total: 11625 ns\n>> System.gc()\n[gc       ] GC(2) Pause Full (System.gc()) 11M->1M(10M) 0.953ms\n[safepoint] Safepoint \"G1CollectFull\", Time since last: 114583 ns, Reaching safepoint: 458 ns, Cleanup: 584 ns, At safepoint: 956625 ns, Leaving safepoint: 875 ns, Total: 958542 ns\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the number of young GCs and every time in nanoseconds differ between runs"
+}

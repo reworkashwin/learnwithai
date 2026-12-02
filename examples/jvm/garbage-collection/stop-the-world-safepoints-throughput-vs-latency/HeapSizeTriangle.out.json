@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency/HeapSizeTriangle.java",
+  "command": "javac HeapSizeTriangle.java   (JDK 21.0.11)\n$ java -cp <classes> HeapSizeTriangle   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:21:18.675Z",
+  "exitCode": 0,
+  "stdout": "heap      GC pauses   time paused   throughput   longest pause   heap committed\n160m             78       1826 ms           9 %           97 ms         142 MB\n400m            140       1079 ms          46 %           47 ms         353 MB\n1600m            24        283 ms          86 %           22 ms        1516 MB\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "GC counts, times and request counts depend on the machine and the JIT"
+}

@@ -1,0 +1,104 @@
+code: M16
+slug: system-design
+order: 16
+title: System Design for Java Developers
+shortTitle: System Design
+evolutionStage: 7
+why: This module brings everything together. The learner designs systems and justifies trade-offs.
+requires: M14, M15
+chapters:
+  - code: C1
+    slug: method
+    title: Method
+    lessons:
+      - code: L1
+        slug: requirements-gathering
+        title: Requirements gathering
+        status: planned
+        outline:
+          - Functional vs non-functional
+          - Estimation
+      - code: L2
+        slug: scalability-availability-reliability
+        title: Scalability, availability, reliability
+        status: planned
+        outline:
+          - Definitions and measures
+      - code: L3
+        slug: horizontal-vs-vertical-scaling
+        title: Horizontal vs vertical scaling
+        status: planned
+  - code: C2
+    slug: building-blocks
+    title: Building blocks
+    lessons:
+      - code: L1
+        slug: caching-at-every-layer
+        title: Caching at every layer
+        status: planned
+      - code: L2
+        slug: database-scaling
+        title: Database scaling
+        status: planned
+        outline:
+          - Read replicas, replication lag, partitioning, sharding
+      - code: L3
+        slug: message-queues-and-stream-processing
+        title: Message queues and stream processing
+        status: planned
+      - code: L4
+        slug: rate-limiting-at-scale
+        title: Rate limiting at scale
+        status: planned
+      - code: L5
+        slug: api-design-at-scale
+        title: API design at scale
+        status: planned
+      - code: L6
+        slug: trade-off-thinking
+        title: Trade-off thinking
+        status: planned
+        outline:
+          - Consistency vs availability, latency vs throughput, cost
+  - code: C3
+    slug: design-exercises
+    title: "Design exercises (each: requirements → API → data model → architecture → bottlenecks → evolution)"
+    lessons:
+      - code: L1
+        slug: url-shortener
+        title: URL shortener
+        status: planned
+      - code: L2
+        slug: notification-service
+        title: Notification service
+        status: planned
+      - code: L3
+        slug: e-commerce-order-platform
+        title: E-commerce order platform
+        status: planned
+        outline:
+          - (Bookshelf at scale)
+      - code: L4
+        slug: payment-service
+        title: Payment service
+        status: planned
+        outline:
+          - idempotency, ledgers, reconciliation
+      - code: L5
+        slug: ticket-booking
+        title: Ticket booking
+        status: planned
+        outline:
+          - Contention and seat locking
+      - code: L6
+        slug: chat-application
+        title: Chat application
+        status: planned
+        outline:
+          - WebSockets, fan-out, presence
+      - code: L7
+        slug: employee-management-platform
+        title: Employee management platform
+        status: planned
+        outline:
+          - multi-tenant, RBAC, audit

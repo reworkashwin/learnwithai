@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/zgc-and-low-latency-collection/CollectorCatalog.java",
+  "command": "javac CollectorCatalog.java   (JDK 21.0.11)\n$ java -cp <classes> CollectorCatalog   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:00:03.154Z",
+  "exitCode": 0,
+  "stdout": "java (no flag)\n   collector beans: G1 Young Generation, G1 Concurrent GC, G1 Old Generation\n   heap pools:      G1 Eden Space, G1 Old Gen, G1 Survivor Space\njava -XX:+UseSerialGC\n   collector beans: Copy, MarkSweepCompact\n   heap pools:      Tenured Gen, Eden Space, Survivor Space\njava -XX:+UseParallelGC\n   collector beans: PS MarkSweep, PS Scavenge\n   heap pools:      PS Old Gen, PS Survivor Space, PS Eden Space\njava -XX:+UseG1GC\n   collector beans: G1 Young Generation, G1 Concurrent GC, G1 Old Generation\n   heap pools:      G1 Eden Space, G1 Old Gen, G1 Survivor Space\njava -XX:+UseZGC\n   collector beans: ZGC Cycles, ZGC Pauses\n   heap pools:      ZHeap\njava -XX:+UseZGC -XX:+ZGenerational\n   collector beans: ZGC Minor Cycles, ZGC Minor Pauses, ZGC Major Cycles, ZGC Major Pauses\n   heap pools:      ZGC Old Generation, ZGC Young Generation\njava -XX:+UseShenandoahGC\n   collector beans: Shenandoah Pauses, Shenandoah Cycles\n   heap pools:      Shenandoah\njava -XX:+UseConcMarkSweepGC\n   exit 1: Unrecognized VM option 'UseConcMarkSweepGC'\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,92 @@
+{
+  "id": "lmf-metafactory",
+  "file": "java/lang/invoke/LambdaMetafactory.java",
+  "from": 323,
+  "to": 342,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/invoke/LambdaMetafactory.java#L323-L342",
+  "rows": [
+    {
+      "line": 323,
+      "text": "public static CallSite metafactory(MethodHandles.Lookup caller,"
+    },
+    {
+      "line": 324,
+      "text": "                                   String interfaceMethodName,"
+    },
+    {
+      "line": 325,
+      "text": "                                   MethodType factoryType,"
+    },
+    {
+      "line": 326,
+      "text": "                                   MethodType interfaceMethodType,"
+    },
+    {
+      "line": 327,
+      "text": "                                   MethodHandle implementation,"
+    },
+    {
+      "line": 328,
+      "text": "                                   MethodType dynamicMethodType)"
+    },
+    {
+      "line": 329,
+      "text": "        throws LambdaConversionException {"
+    },
+    {
+      "line": 330,
+      "text": "    AbstractValidatingLambdaMetafactory mf;"
+    },
+    {
+      "line": 331,
+      "text": "    mf = new InnerClassLambdaMetafactory(Objects.requireNonNull(caller),"
+    },
+    {
+      "line": 332,
+      "text": "                                         Objects.requireNonNull(factoryType),"
+    },
+    {
+      "line": 333,
+      "text": "                                         Objects.requireNonNull(interfaceMethodName),"
+    },
+    {
+      "line": 334,
+      "text": "                                         Objects.requireNonNull(interfaceMethodType),"
+    },
+    {
+      "line": 335,
+      "text": "                                         Objects.requireNonNull(implementation),"
+    },
+    {
+      "line": 336,
+      "text": "                                         Objects.requireNonNull(dynamicMethodType),"
+    },
+    {
+      "line": 337,
+      "text": "                                         false,"
+    },
+    {
+      "line": 338,
+      "text": "                                         EMPTY_CLASS_ARRAY,"
+    },
+    {
+      "line": 339,
+      "text": "                                         EMPTY_MT_ARRAY);"
+    },
+    {
+      "line": 340,
+      "text": "    mf.validateMetafactoryArgs();"
+    },
+    {
+      "line": 341,
+      "text": "    return mf.buildCallSite();"
+    },
+    {
+      "line": 342,
+      "text": "}"
+    }
+  ]
+}

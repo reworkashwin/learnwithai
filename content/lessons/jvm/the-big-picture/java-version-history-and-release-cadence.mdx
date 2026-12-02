@@ -1,0 +1,422 @@
+<Layer n={1} title="&quot;Which Java should we use?&quot;">
+
+<Scenario title="The upgrade meeting">
+
+Bookshelf's team is planning next year's work. The service runs on Java 21, which the team moved to from Java 17 last year. Someone says the latest is Java 27, so they should upgrade straight to that. A third person warns that a feature they read about in a blog post "doesn't compile" for them. And a tutorial Rahul followed used `void main()` with no class at all, which his compiler rejected.
+
+Four people, four different ideas about what "Java" even is right now.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Probably not. In practice, teams choose <strong>long-term support (LTS)</strong> releases for production, because they get security updates for years. Java 27 is a non-LTS release, supported only until the next release six months later. The blog feature that "doesn't compile" was likely a <strong>preview feature</strong>: available in a release but switched off unless you ask for it, and allowed to change or even disappear. This lesson explains how to read Java's versions so you can make that call yourself.
+</>}>
+
+If Java 27 is the newest release, should a company running an important production service always upgrade to it? What might make a newer feature "not compile"?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: a train timetable">
+
+<Analogy
+  title="A train that leaves every six months"
+  breaks={<>Features don't really "miss the train" forever: they keep being developed and take a later one. And some long-distance trains (LTS releases) are served by maintenance crews (vendors) for years, while other trains are retired as soon as the next one leaves.</>}
+>
+
+Until 2017, a Java release left only when its big headline feature was finished, sometimes 3 or more years after the previous release (Java 6 → 7 took almost five). Since 2018, Java works like a **train timetable**:
+
+- A train leaves **every six months**, in March and September, **on time, whatever is on board**.
+- A feature that's ready gets on. A feature that isn't ready simply waits for the next train, so nothing delays everyone else.
+- Every few trains, one is designated a **long-distance train**: a long-term-support release that companies can stay on for years.
+
+</Analogy>
+
+The key vocabulary:
+
+- **Feature release:** a new version every six months (Java 22, 23, 24…).
+- **<Term id="lts">LTS</Term> release:** a release that vendors support with fixes for years. Recent LTS releases are **8, 11, 17, 21 and 25**, and since 17, there's a new LTS **every two years**. LTS is a *support promise* made by vendors (Oracle, Red Hat, Amazon, Eclipse Adoptium, Azul, Microsoft…), not a property of the code: an LTS release is developed and built in OpenJDK exactly like any other feature release; what differs is how long vendors keep publishing updates for it.
+- **Update release:** a bug-fix/security update of a feature release, such as **21.0.11**, the version used to build this course.
+- **<Term id="preview-feature">Preview feature</Term>:** a finished but not-yet-permanent feature that you must explicitly switch on.
+- **<Term id="jep">JEP</Term>:** the document describing each change: what it is, why, and in which release it ships.
+
+<Recap>
+
+- A new Java release every **six months**; an **LTS** release every **two years** (17 → 21 → 25; before that, 11 → 17 took three years).
+- Production systems mostly use LTS releases. The releases in between bring new features sooner.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Reading a Java version, as a developer">
+
+A full version string looks like `21.0.11`. Here's what each number means, according to JEP 322 (time-based release versioning):
+
+| Part | Example | Meaning |
+|---|---|---|
+| **feature** | **21** | The release itself. It goes up by one every six months. |
+| **interim** | 0 | Unused in the six-month model; always 0 today |
+| **update** | **11** | The number of the security/bug-fix update for that release |
+| **patch** | (none here) | An optional fourth number for an emergency fix released between regular updates. The JDK 17 on this machine is one: `17.0.20.1` is update 20, patch 1 |
+
+Your program can ask the JVM which version it runs on:
+
+<ThinkFirst answer={<>
+<strong>65.0</strong>, not 21. <code>java.class.version</code> is about class files, and class files have their own numbering (major version 65 is Java 21, as you saw in the first lesson of this chapter). The tempting guess is "21", because the feature and specification lines of the output say 21. Two different version systems describe the same release.
+</>}>
+
+The program below prints several version properties of the running JDK 21. One of them, `java.class.version`, isn't 21. What do you think it prints?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/VersionInfo.java" output />
+
+- **`Runtime.version()`** returns a structured version object you can compare in code. Use it rather than parsing strings.
+- **`java.specification.version`** is the Java SE *specification* this JVM implements: 21.
+- **`java.class.version`** is the newest class-file version it accepts: 65.0. That's the number you met in the first lesson of this chapter, and it's how the version history shows up inside every class file.
+
+<WhatIf q="you see an old-style version like 1.8.0_402?">
+
+Before Java 9, versions were written `1.x`: Java 8 was internally "1.8", and update 402 was written `1.8.0_402`. The change came in two steps. **JDK 9** (JEP 223, *New Version-String Scheme*) dropped the leading `1.`, so the first number became the major release. **JDK 10** (JEP 322, *Time-Based Release Versioning*) redefined the numbers for the six-month cadence: the first number is now the *feature* release, which goes up every six months whatever it contains. Many companies still run Java 8, so you'll meet both styles.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={4} title="Java's history in one table">
+
+You don't need to memorize dates. What helps is seeing **why** each major release mattered, because older code (and older tutorials) will show you how Java looked at the time.
+
+| Year | Release | What it brought (new since the previous release in this table) |
+|---|---|---|
+| 1996 | **Java 1.0** | Sun Microsystems' first release: the JVM and "write once, run anywhere" |
+| 2004 | **Java 5** | Generics, annotations, enums, the enhanced `for` loop, `java.util.concurrent` |
+| 2014 | **Java 8** (LTS) | Lambdas and streams: a new style of Java. Still widely used |
+| 2017 | **Java 9** | The module system; the last release on the old "when it's ready" schedule |
+| 2018 | **Java 10, 11** (11 is LTS) | The six-month cadence begins; Oracle stops shipping a separate JRE |
+| 2021 | **Java 17** (LTS) | Since 11: records ᴾ and pattern matching for `instanceof` ᴾ (final in 16), text blocks ᴾ (15), `switch` expressions ᴾ (14); new in 17 itself: sealed classes ᴾ |
+| 2023 | **Java 21** (LTS) | Virtual threads ᴾ, record patterns ᴾ, pattern matching for `switch` ᴾ; **this course's baseline** |
+| 2025 | **Java 25** (LTS) | Compact source files and instance `main` methods ᴾ made final, plus more |
+
+ᴾ = previewed in earlier releases before becoming final. Preview features only exist since JDK 12 (JEP 12), so everything from records onward in this table went through at least one preview; lambdas, generics and modules did not.
+
+And it continues: a release in March and in September, every year (Java 26 in March 2026, Java 27 in September 2026), with the next LTS planned two years after 25.
+
+### Who builds the JDK you install
+
+Java SE is developed in the **OpenJDK** project, in the open. Many companies build and support **distributions** of that same code: Oracle JDK, Eclipse Temurin, Amazon Corretto, Microsoft Build of OpenJDK, Azul Zulu, Red Hat's builds, and package-manager builds like Homebrew's. They differ mainly in **support periods, licensing and extras**, not in what your code does.
+
+</Layer>
+
+<Layer n={5} title="Step by step: how a feature reaches your code">
+
+Every change follows the same path. Here's the real story of one feature: running Java with a `void main()` and no class around it.
+
+<Steps>
+<Step title="A JEP is written">
+JEP 445, *Unnamed Classes and Instance Main Methods (Preview)*, explains the goal: make Java's first program less intimidating for beginners. It describes the design and targets a release.
+</Step>
+<Step title="It ships as a preview in JDK 21">
+The feature is complete and specified, but marked as a preview. The compiler refuses it unless you opt in.
+</Step>
+<Step title="People try it and give feedback">
+It's previewed again in later releases, under new JEP numbers, and changed along the way, even its name: JEP 463 *Implicitly Declared Classes and Instance Main Methods (Second Preview)* in JDK 22, JEP 477 (Third Preview) in JDK 23, and JEP 495 *Simple Source Files and Instance Main Methods (Fourth Preview)* in JDK 24.
+</Step>
+<Step title="It becomes final in JDK 25">
+JEP 512, *Compact Source Files and Instance Main Methods*, makes it a permanent part of Java 25. No flag needed there.
+</Step>
+</Steps>
+
+Let's prove step 2 on JDK 21. Without the opt-in flag, the compiler refuses:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewWithoutFlag.java" output />
+
+With `--enable-preview --source 21`, the same kind of program runs (notice the note the compiler prints):
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewMain.java" output />
+
+That's Rahul's mystery from Layer 1, solved: his tutorial was written for a newer Java (or used preview mode), and his JDK 21 needs the flag.
+
+<Recap>
+
+- Every change starts as a JEP. A language feature usually ships first as a **preview**, is previewed again (often with changes), and only then becomes **final**.
+- On JDK 21, `void main()` without a class is a preview: refused without `--enable-preview`, accepted with it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Preview features: real, complete, and allowed to disappear">
+
+<Spec source={{ label: "JLS (Java SE 21) §1.5 Preview Features", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-1.html#jls-1.5" }}>
+
+The language specification defines a preview feature as one that is *"fully specified, fully implemented, and yet impermanent"*, and requires: *"Implementations must disable, at both compile time and run time, the preview features defined by a given release of the Java SE Platform, unless the user indicates via the host system, at both compile time and run time, that preview features are to be enabled."* It also lists them: *"Java SE 21 defines three preview language features: String Templates, Unnamed Patterns and Variables and Unnamed Classes and Instance main Methods."* (JVMS §4.1 has the matching rules for class files; Layer 7 looks at them.)
+
+</Spec>
+
+The process behind it is JEP 12, *Preview Features*, which puts it this way: *"A preview feature is a new feature of the Java language, Java Virtual Machine, or Java SE API that is fully specified, fully implemented, and yet impermanent."* In the JDK, "the user indicates" means the `--enable-preview` flag (and, for `javac` or source-file mode, the exact `--source`/`--release` version), so nobody uses a preview by accident.
+
+"Impermanent" is not a theoretical word. Here's a feature that worked in JDK 21, **String Templates** (JEP 430), shown running for real on JDK 21 with the preview flag:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewTemplates.java" output />
+
+It was previewed in 21 and 22. Then, for JDK 23, the OpenJDK team decided the design wasn't right and **withdrew it** (JEP 465: *"after further consideration we withdrew this feature and removed it from JDK 23"*). Code using `STR."…"` does not compile on JDK 23 or later. Here is the same source handed to JDK 27's own compiler, with `--enable-preview` and all:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/TemplatesOnJdk27.java" output />
+
+JDK 27 no longer knows `STR."…"` as a template at all. To its compiler, `\{` is just an invalid escape sequence inside an ordinary string literal, so the error is "illegal escape character": the feature is gone so completely that the compiler can't even tell you it used to exist.
+
+That's exactly why previews exist: to get real-world feedback **before** a feature is locked into the language forever, because once a feature is final, Java keeps it for decades.
+
+<Mistake title="Using preview features in production code">
+
+Preview features can change between releases or vanish, and class files compiled with preview features only run on that **exact** Java version with `--enable-preview`. Use them to learn and experiment, not in code you need to keep running.
+
+</Mistake>
+
+### Incubator modules and experimental features
+
+Two related labels you'll see in JEPs:
+
+- **Incubator modules** (names starting with `jdk.incubator.`, described by JEP 11): APIs that are still evolving, shipped as separate modules that aren't resolved unless you add them explicitly with `--add-modules`.
+- **Experimental** JVM features: switched on with flags such as `-XX:+UnlockExperimentalVMOptions`.
+
+Here is the real incubator module in JDK 21, the Vector API, added to a run. The program works, but the JVM makes sure you know what you've opted into:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/IncubatorWarning.java" output />
+
+That `WARNING: Using incubator modules` line appears on every run that uses one. (The Vector API has been incubating since JDK 16, release after release, which shows how long "still evolving" can last.)
+
+<Recap>
+
+- **Preview** = finished but impermanent language/VM feature; off unless you pass `--enable-preview` at compile time *and* run time.
+- Previews really can disappear: String Templates ran on JDK 21 and were removed in JDK 23.
+- **Incubator** = an evolving API in a `jdk.incubator.*` module, added with `--add-modules`, with a warning on every run.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Inside the class file: how the JVM fences off a preview">
+
+<Scenario title="Rahul ships a preview class by accident">
+
+Rahul liked instance `main` methods so much that he compiled a small Bookshelf maintenance tool with `javac --enable-preview --release 21` and copied the `.class` file to a server. The server's JDK 21 refused to run it, and the old JDK 17 on another server refused too, with a slightly different message. Nothing in the class file *looks* different. So how does the JVM know?
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The answer is in the class file's version number. You know the <em>major</em> version (65 for Java 21). The <em>minor</em> version, which has been 0 in every class file so far, is set to its maximum value, <strong>65535</strong>, for a class that uses preview features. The JVM reads that number in the header before anything else, so it can refuse the class before running a single instruction.
+</>}>
+
+A class compiled with preview features enabled must only run on a JVM that has preview features enabled. Where in the class file could `javac` record that, so that the JVM can check it as early as possible?
+
+</ThinkFirst>
+
+This program is compiled with `javac --enable-preview --release 21` and run with `java --enable-preview`. Here is the header of the class file `javac` produced:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewClassFile.java" output />
+
+<Bytecode src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewClassFile.java" section="header" title="javap -v PreviewClassFile: the class header" />
+
+Read it line by line:
+
+- **`major version: 65`**: Java 21, as always.
+- **`minor version: 65535`** (`0xFFFF`): the marker that says "this class depends on the preview features of Java SE 21".
+- **`flags: (0x1030) ACC_FINAL, ACC_SUPER, ACC_SYNTHETIC`**: the unnamed class that `javac` 21 generated around `void main()` (named after the file) is `final`, so nothing can extend it, and **synthetic**, meaning "made by the compiler, not written in the source". `ACC_SUPER` is a historical flag `javac` sets on every class.
+
+<Spec source={{ label: "JVMS (Java SE 21) §4.1 The ClassFile Structure", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1" }}>
+
+*"For a class file whose major_version is 56 or above, the minor_version must be 0 or 65535."* A class file *depends on the preview features of Java SE N* when its major version is N's and its minor version is 65535, and a conforming JVM must behave as follows: *"A class file that depends on the preview features of Java SE N may be loaded only when the preview features of Java SE N are enabled. A class file that depends on the preview features of another Java SE release must never be loaded."*
+
+</Spec>
+
+Now let's do what Rahul did. First, the same kind of class on JDK 21, but run **without** `--enable-preview`:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewRunWithoutFlag.java" output />
+
+Then on the JDK 17 that's also installed on this machine:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewOnJdk17.java" output />
+
+Both are `UnsupportedClassVersionError`, thrown while the class is being loaded, before `main` exists:
+
+- **JDK 21** knows version 65.65535 and supports its preview features, but they're switched off, so it refuses and tells you which flag would allow it.
+- **JDK 17** only knows class files up to 61, so it refuses for the same reason as any too-new class (the first lesson of this chapter).
+- **A later JDK** understands major version 65 perfectly well, but the specification's rule *"must never be loaded"* applies. Here is the same kind of class on the JDK 27 installed on this machine, **with** `--enable-preview`:
+
+<CodeExample src="jvm/the-big-picture/java-version-history-and-release-cadence/PreviewOnJdk27.java" output />
+
+JDK 27 only enables *its own* preview features, those of class file version 71.65535, so it refuses a class that depends on Java 21's previews, even though it would happily run a normal 65.0 class. That's the strict sense in which preview code is tied to one exact release.
+
+<Impl version="HotSpot (OpenJDK 21 and 17)">
+
+The wording of the two messages, "Preview features are not enabled for … Try running with '--enable-preview'" and "has been compiled by a more recent version of the Java Runtime", is HotSpot's. The *refusal* is required by the specification; the text isn't.
+
+</Impl>
+
+<Recap>
+
+- A preview class is marked in its header: major version of that release, minor version **65535**.
+- The JVM checks it at load time: it runs only on that exact release, with `--enable-preview`.
+- Anything else is refused with `UnsupportedClassVersionError` before your code runs.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: how to read a JEP">
+
+A JEP is the best primary source for "what changed and why". Open any of them, for example [JEP 322](https://openjdk.org/jeps/322), and you'll find the same structure:
+
+| Section | What it tells you |
+|---|---|
+| **Header table** | Owner, **Status** (where it is in the JEP process, e.g. Draft, Candidate, Targeted, Closed / Delivered or Closed / Withdrawn) and **Release** (the JDK it shipped in) |
+| **Summary** | One paragraph: what the change is |
+| **Goals / Non-Goals** | What it promises, and just as important, what it deliberately does *not* try to do |
+| **Motivation** | The problem it solves. Read this first; it's the "Layer 1" of every feature |
+| **Description** | The design, often with code examples |
+| **Alternatives / Risks** | Designs that were rejected, and why |
+
+Tips for using JEPs:
+
+- To learn what a release contains, open `openjdk.org/projects/jdk/<version>/`: it lists every JEP in that release.
+- A feature often has **several JEPs**: one per preview round, then a final one (445 → … → 512 for instance `main`).
+- **"Closed / Withdrawn"** means it did *not* ship. String Templates' JEP 465 has that status.
+- JEPs describe the design; the **Java Language and JVM specifications** are the precise rules, and the **API Javadoc** documents classes and methods.
+
+</Layer>
+
+<Layer n={9} title="Choosing a version: the trade-offs">
+
+| Option | Benefit | Cost |
+|---|---|---|
+| **Stay on an old LTS** (e.g. 8 or 11) | Nothing to change today | Missing years of performance improvements and features; library support ending; eventually no security fixes |
+| **Latest LTS** (21, or 25) | Long support, modern features, mature ecosystem support | An upgrade project every few years |
+| **Latest feature release** (e.g. 27) | Newest features and improvements immediately | Must upgrade every six months to stay supported |
+
+Most companies choose the latest LTS their frameworks support, and plan an upgrade every LTS or two. For example, Spring Boot 4 requires Java 17 or later, so a Java 11 service can't use it without upgrading Java first.
+
+<Mistake title="Believing &quot;upgrades are always risky, so never upgrade&quot;">
+
+Upgrading between LTS releases is usually mostly mechanical (newer libraries, some removed APIs), and the JDK's tools help: `jdeprscan` finds uses of deprecated APIs, and `--release` lets you build for the old and the new version during the switch. Staying on an unsupported Java version is the bigger risk.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Versions in a real team">
+
+<Scenario title="How Bookshelf picks its Java">
+
+The Bookshelf team settles their meeting like this: production stays on **LTS releases**. They moved from 17 to 21 last year (21 is also this course's baseline), and the upgrade to 25, the current LTS, is planned for next quarter. Until then the build sets `release` to 21 so nobody accidentally uses newer APIs, CI tests on 21, and a separate CI job already runs the tests on 25 (and, once a year, on the latest feature release) to spot upcoming problems early. Each LTS upgrade is a planned project. Anyone who wants to try preview features does it in a sandbox, never in the service.
+
+</Scenario>
+
+Where versions appear in your daily work:
+
+- **Build files:** `maven.compiler.release` or Gradle's `toolchain` set the target version.
+- **Containers:** the base image's tag (for example a JDK 21 image) decides the runtime version.
+- **Library compatibility:** a library's documentation lists the minimum Java version it needs.
+- **Reading old code:** spotting `var`, records, `switch` expressions or text blocks tells you the code needs at least Java 10, 16, 14 or 15 respectively.
+
+### Check your understanding
+
+<Quiz
+  id="versions-parse"
+  options={[
+    { text: "Feature release 17, update 9", correct: true, why: "In the feature.interim.update scheme, 17.0.9 is Java 17, interim 0 (always 0 today), update 9." },
+    { text: "Java 1.7, build 9", why: "That's the old 1.x naming style. Since Java 9, the first number is the release itself." },
+    { text: "Java 17, interim release 9", why: "The middle number (interim) is 0. The 9 is the third number: the update." }
+  ]}
+>
+
+What does the version `17.0.9` mean?
+
+</Quiz>
+
+<Quiz
+  id="versions-preview"
+  options={[
+    { text: "Because preview features are switched off unless you use --enable-preview with the exact --source/--release", correct: true, why: "JDK 21 contains the feature but refuses it without the opt-in, as the PreviewWithoutFlag example showed." },
+    { text: "Because JDK 21 doesn't contain the feature at all", why: "It does contain it, as a preview. With the flag, the PreviewMain example ran on JDK 21." },
+    { text: "Because you need a paid JDK for new features", why: "Preview features are part of every OpenJDK-based JDK of that release." }
+  ]}
+>
+
+A tutorial's `void main() { … }` (with no class) fails to compile on JDK 21. Why?
+
+</Quiz>
+
+<Quiz
+  id="versions-lts"
+  options={[
+    { text: "Java 25", correct: true, why: "25 is an LTS release (September 2025), so vendors publish updates for it for years. Oracle's support roadmap, for example, lists updates for 25 until at least September 2030, and longer (September 2033) with extended support: enough to cover four years of service without a forced Java upgrade." },
+    { text: "Java 27", why: "27 is the newest (September 2026), but it's a non-LTS feature release: it gets updates only until Java 28 ships in March 2027. Staying supported would mean upgrading every six months." },
+    { text: "Java 26", why: "26 (March 2026) is a non-LTS release and its updates already stopped when 27 shipped in September 2026. You'd start the project on an unsupported Java." }
+  ]}
+>
+
+It's November 2026. Bookshelf is starting a new service that must run, supported and patched, for the next four years, with as few forced Java upgrades as possible. Which Java should it use: 25, 26 or 27?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How does Java's release cadence work, and what is an LTS release?" level="Junior" followUp="If LTS releases are what production uses, why do non-LTS releases exist at all? (Model answer: they ship finished features and performance work every six months instead of every few years, let previews get feedback quickly, and let teams test upcoming changes early. They're fully supported until the next release, so a team willing to upgrade every six months can use them in production too.)">
+
+Since Java 10 (2018), there's a feature release every six months, in March and September, shipping whatever features are ready. Some releases are designated long-term support (LTS): vendors provide updates for years. Recent LTS releases are 8, 11, 17, 21 and 25, now every two years. Production systems typically use LTS releases, and non-LTS releases are supported only until the next release.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is a preview feature, and should you use one in production?" level="Mid" followUp="Can you give an example of a preview feature that changed or disappeared?">
+
+A preview feature is fully specified and implemented but not yet permanent (JEP 12). It must be enabled with `--enable-preview` and the exact source version, and class files that use it run only on that Java version with preview enabled. It exists to collect feedback before a feature becomes permanent, so you shouldn't rely on it in production. For the follow-up: String Templates were previewed in JDK 21 and 22 and then withdrawn in JDK 23 (JEP 465); unnamed classes and instance main methods changed through several previews before becoming final in JDK 25.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Investigate a release like a professional">
+
+1. Open the OpenJDK page for JDK 21 (`openjdk.org/projects/jdk/21/`) and find the JEP that added **virtual threads**. What is its number and its status?
+2. Open it and read only the **Motivation** section. In one sentence, what problem do virtual threads solve?
+3. Find one JEP in that list whose title contains "(Preview)", and check whether it later became final.
+
+<Hint n={1}>The JDK 21 page lists features as "JEP number: title".</Hint>
+
+<Hint n={2}>Each JEP page has a header table at the top: the **Status** and **Release** rows answer question 1. For question 3, search openjdk.org for the feature's name and look for a later JEP *without* "(Preview)" in its title.</Hint>
+
+<Solution>
+
+1. Virtual threads are **JEP 444**, "Virtual Threads", with status Closed / Delivered in release 21 (they were previewed in JDK 19 and 20 as JEPs 425 and 436).
+2. The motivation, in short: server applications use one thread per request, but platform threads are expensive OS threads, so the number of concurrent requests is limited by the number of threads. Virtual threads make threads cheap enough to have millions. (You'll study this in the Concurrency module.)
+3. Examples include JEP 430 (String Templates, withdrawn later) and JEP 445 (unnamed classes and instance main methods, final in JDK 25 as JEP 512).
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`java --enable-preview --source 21 PreviewMain.java`}>
+
+1. **Launcher:** starts a JDK 21 JVM in source-file mode, with preview features enabled for the run.
+2. **Compile in memory:** the compiler compiles `PreviewMain.java` with `--source 21` and preview features allowed; it prints a note that the file uses preview features of Java SE 21.
+3. **Class file:** the produced class is marked as using preview features of version 21: major version 65, minor version 65535 (Layer 7). So it only runs on a Java 21 JVM with `--enable-preview`.
+4. **Run:** the JVM accepts it because preview is enabled, and runs the instance `main` method, which prints the message.
+5. **Without the flags:** the compiler would refuse the unnamed class, as the PreviewWithoutFlag example shows.
+
+</TraceThisLine>
+
+<Summary>
+
+- Java ships a **feature release every six months** (March and September); **LTS** releases (8, 11, 17, 21, 25…) get years of updates, now every two years.
+- Versions read as **feature.interim.update**: `21.0.11` = Java 21, update 11. `Runtime.version()` gives it to your code; `java.class.version` gives the class-file version (65.0 for 21).
+- Every change is described in a **JEP**: read the Motivation first; the Status and Release fields say whether and when it shipped.
+- **Preview features** are complete but impermanent and need `--enable-preview`; they can change or be withdrawn (String Templates, JDK 21 → removed in 23). A preview class carries minor version **65535** and loads only on that exact release with preview enabled.
+- Production teams usually run the **latest LTS** their frameworks support and pin it in their builds with `release`.
+
+</Summary>
+
+</Layer>

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/DirectDefault.java",
+  "command": "javac DirectDefault.java   (JDK 21.0.11)\n$ java -Xmx64m -cp <classes> DirectDefault   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:44.052Z",
+  "exitCode": 0,
+  "stdout": "-XX:MaxDirectMemorySize = 0   (0 = not set)\nRuntime.maxMemory()     = 67108864   (the -Xmx64m heap)\ncaught: Cannot reserve 4194304 bytes of direct buffer memory (allocated: 67108864, limit: 67108864)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

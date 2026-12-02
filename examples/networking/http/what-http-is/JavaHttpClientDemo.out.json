@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/JavaHttpClientDemo.java",
+  "command": "java JavaHttpClientDemo.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:16.805Z",
+  "exitCode": 0,
+  "stdout": "SERVER: GET /books/42 HTTP/1.1\nSERVER:   Accept: application/json\nSERVER:   Host: 127.0.0.1:<port chosen at run time>\nSERVER:   User-agent: Java-http-client/21.0.11\nCLIENT: status 200, Content-Type application/json, body {\"id\":42,\"title\":\"Dune\",\"pages\":412}\n\nSERVER: GET /books/999 HTTP/1.1\nSERVER:   Accept: application/json\nSERVER:   Host: 127.0.0.1:<port chosen at run time>\nSERVER:   User-agent: Java-http-client/21.0.11\nCLIENT: status 404, Content-Type application/json, body {\"error\":\"no such book\"}\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

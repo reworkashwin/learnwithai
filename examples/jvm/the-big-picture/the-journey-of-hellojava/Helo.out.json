@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-big-picture/the-journey-of-hellojava/Helo.java",
+  "command": "javac Helo.java   (JDK 21.0.11)\n$ java -cp <classes> Helo   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:49:29.725Z",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "Error: Could not find or load main class Helo\nCaused by: java.lang.ClassNotFoundException: Helo\n",
+  "nondeterministic": false
+}

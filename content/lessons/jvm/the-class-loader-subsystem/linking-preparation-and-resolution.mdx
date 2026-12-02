@@ -1,0 +1,341 @@
+<Layer n={1} title="A field that was 0 although the code says 40">
+
+<Scenario title="Gowtham's impossible log line">
+
+Gowtham is chasing a strange bug in Bookshelf's warehouse module. A class `Shelf` has `static int capacity = 40;`, and nothing ever changes it. Yet a log line written while the application starts says `capacity=0`. Later log lines say 40. He's sure there is no `capacity = 0` anywhere in the code.
+
+In the same week, a deployment fails with `NoClassDefFoundError` in the checkout code, but only on the third line of the method: the first two lines ran and logged normally. *"How can a method run halfway and then discover a class is missing?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Both puzzles come from <strong>linking</strong>. During <strong>preparation</strong>, the JVM creates every static field and sets it to its <strong>default value</strong> (0, false, null) without running any Java code; the <code>= 40</code> only happens later, during initialization. Code that runs in between, here a method called from an earlier static initializer, sees the 0. And during <strong>resolution</strong>, the names in the constant pool are turned into real classes and methods. HotSpot does that <strong>lazily</strong>, the first time each instruction runs, so a missing class is only discovered at the instruction that needs it.
+</>}>
+
+The field was 0 for a while, even though the only assignment says 40. Where could the 0 have come from, if no code assigns it?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: create the boxes, then fill in the addresses">
+
+<Analogy
+  title="Moving into a new office"
+  breaks={<>In the office, someone might fill a box early by mistake. In the JVM, the defaults are guaranteed: every static field starts at exactly 0, false or null. And "looking up addresses" in the JVM is done once per constant-pool entry, the first time an instruction using it runs.</>}
+>
+
+When a team moves into a new office, facilities first puts an **empty labelled box** on every desk (preparation). The contents arrive later, when each person unpacks (initialization). Meanwhile the team's contact list still has **names only**: "call Inventory". Each name gets looked up in the new phone directory the first time someone actually needs to call it (resolution).
+
+</Analogy>
+
+The two remaining parts of linking:
+
+- **<Term id="preparation">Preparation</Term>** creates storage for a class's static fields and sets each to its default value: `0` for numbers, `false` for `boolean`, `'\u0000'` for `char`, `null` for references. **No Java code runs.** The values in your source code are assigned later, during initialization.
+- **<Term id="resolution">Resolution</Term>** turns a **<Term id="symbolic-reference">symbolic reference</Term>**, a set of names in the constant pool like *"method `stock`, descriptor `()I`, in class `LazyResolution$Inventory`"*, into a **direct reference**: the actual class, method or field in memory. If the class isn't loaded yet, resolution loads it.
+
+Here is that picture for the entry `#25` you'll meet in Layer 5 (entry numbers from the real `javap -v` output there):
+
+<Figure caption="Teaching model of one constant-pool entry before and after resolution. Before: #25 is only a chain of numbers that ends in text. After: the JVM remembers, for #25, the actual method it found, so it never follows the text chain again. (How HotSpot stores the 'after' arrow is an implementation detail; Layer 7.)">
+
+| | `#25 Methodref` points to | which point to | so the JVM knows |
+|---|---|---|---|
+| **Before** (unresolved) | `#26 Class` and `#27 NameAndType` | `#28 Utf8 LazyResolution$Inventory`, `#29 Utf8 stock`, `#30 Utf8 ()I` | only **names**: "some class called `LazyResolution$Inventory`, some method called `stock` taking nothing and returning `int`" |
+| **After** (resolved) | → the loaded class `LazyResolution$Inventory` and its method `stock()` | (nothing: no more text lookups) | a **direct arrow** to the class and the method in memory |
+
+</Figure>
+
+<Recap>
+
+- **Preparation:** static fields exist, all at default values; no code has run.
+- **Resolution:** names in the constant pool become real references, loading classes as needed.
+- Both are part of linking, between loading and initialization; resolution can happen much later.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="See preparation's default values">
+
+`Shelf`'s first static initializer calls a method that reads all the *other* static fields, before their own initializers have run:
+
+<PredictOutput id="prep-defaults" src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/Preparation.java">
+
+`report` is initialized first, by calling `peek()`, while `capacity`, `label`, `open` and `rating` haven't been assigned yet. What does `peek()` see for each field? And `MAX_SHELVES`, a `static final` constant?
+
+</PredictOutput>
+
+The first line shows preparation's work exactly: **`capacity=0, label=null, open=false, rating=0.0`**. Those fields existed (preparation created them), but their initializers hadn't run yet. The second line, after initialization finished, shows the source values.
+
+`MAX_SHELVES` is different: it's **12** even during initialization. It's a constant (`static final` with a constant value), and the class file stores it in a **ConstantValue** attribute. The JVMS applies that value at the start of initialization, before any initializer code runs (JVMS §5.5, step 6) <Fidelity level="spec" />. HotSpot stores it even earlier, when it creates the `Class` object ([`initialize_static_field` in javaClasses.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/javaClasses.cpp#L852), called from [line 926](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/javaClasses.cpp#L926)) <Fidelity level="impl" label="HotSpot 21" />, but Java code can't observe the difference: any ordinary read of the field (even through reflection, as here) first triggers initialization, which reaches step 6 before anything else happens:
+
+<Bytecode src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/Preparation.java" cls="Preparation$Shelf" method="static final int MAX_SHELVES" highlight="4" />
+
+And here is the static initializer, `<clinit>` (javap shows it as `static {}`), that javac built from the field initializers in source order:
+
+<Bytecode src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/Preparation.java" cls="Preparation$Shelf" method="static {}" highlight="6,8,9" />
+
+`invokestatic peek` runs **first** (offset 0), and `bipush 40; putstatic capacity` only at offsets 6–8. There's no assignment for `MAX_SHELVES` in `<clinit>` at all: its value comes from the attribute. That's Gowtham's bug: an earlier initializer in `Shelf` itself (or code it called) read `capacity` while `Shelf` was still being initialized, as `report = peek()` does here.
+
+</Layer>
+
+<Layer n={4} title="What the specification says">
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.4.2 Preparation", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.2" }}>
+
+*"Preparation involves creating the static fields for a class or interface and initializing such fields to their default values (§2.3, §2.4). This does not require the execution of any Java Virtual Machine code; explicit initializers for static fields are executed as part of initialization (§5.5), not preparation."*
+
+</Spec>
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.4.3 Resolution", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.3" }}>
+
+*"Many Java Virtual Machine instructions - anewarray, checkcast, getfield, getstatic, instanceof, invokedynamic, invokeinterface, invokespecial, invokestatic, invokevirtual, ldc, ldc_w, ldc2_w, multianewarray, new, putfield, and putstatic - rely on symbolic references in the run-time constant pool. Execution of any of these instructions requires resolution of the symbolic reference."*
+
+*"Resolution is the process of dynamically determining one or more concrete values from a symbolic reference in the run-time constant pool. Initially, all symbolic references in the run-time constant pool are unresolved."*
+
+</Spec>
+
+And the rule from lesson 1 that gives the JVM freedom: linking activities may happen early or late, but *"Errors detected during linkage are thrown at a point in the program where some action is taken by the program that might, directly or indirectly, require linkage to the class or interface involved in the error"* (JVMS §5.4). That's the guarantee behind Gowtham's second puzzle: whenever the JVM resolves, the error for a missing class must appear at the instruction that needs it.
+
+</Layer>
+
+<Layer n={5} title="Step by step: resolving one method call">
+
+This program calls `Inventory.stock()` in a loop, and has a call to `Audit.record()` that never runs. We run it with HotSpot's resolution log, `-Xlog:class+resolve=debug`, keeping the lines about `LazyResolution` and the program's own `>>` lines:
+
+<PredictOutput id="resolution-lazy" src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/LazyResolution.java">
+
+When is `LazyResolution$Inventory` resolved: at startup, at the first call, or at every call? Is `LazyResolution$Audit` ever resolved?
+
+</PredictOutput>
+
+Here's the bytecode for the loop, with both calls highlighted:
+
+<Bytecode src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/LazyResolution.java" method="void main(" highlight="18,22" />
+
+And the constant-pool entries `#25` and `#31` are only names:
+
+<Bytecode src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/LazyResolution.java" section="constant-pool" title="javap -v LazyResolution: the constant pool (look for #25 to #35)" />
+
+<Steps>
+<Step title="Before loop 1: #25 is just names">
+
+**What:** `#25 = Methodref #26.#27`, which points to `#26 = Class LazyResolution$Inventory` and `#27 = NameAndType stock:()I`. **Why:** javac can't know where `stock` will be in memory; it records what it needs, by name. **What changed:** nothing yet; every entry starts unresolved. **Notice:** the log shows `System` and `PrintStream` resolved at line 7, the first `println`: also lazily, just earlier. The very first line, `LazyResolution java.lang.Object (super)`, is different: it's the reference to the **superclass**, which had to be resolved when `LazyResolution` itself was created, before `main` could start (JVMS §5.3.5). HotSpot's class-file parser logs it with the tag `(super)` as it creates the class ([`ClassFileParser::fill_instance_klass`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/classFileParser.cpp#L5388)). <Fidelity level="impl" label="HotSpot 21" />
+
+</Step>
+<Step title="Loop 1, offset 27: invokestatic #25 runs for the first time">
+
+**What:** the interpreter needs a real method. **Why:** `invokestatic` requires resolution of its symbolic reference. **What changed:** the JVM resolves `#26`, the class: `LazyResolution$Inventory` is loaded (if needed) and access is checked. HotSpot logs `LazyResolution LazyResolution$Inventory LazyResolution.java:10`, meaning *"a reference from `LazyResolution` to `LazyResolution$Inventory`, at line 10"*. Then the method `stock:()I` is looked up in that class (JVMS §5.4.3.3), and the call proceeds (after initializing `Inventory`, lesson 5). **Notice:** this happens in the middle of `main`, after "loop 1" was printed.
+
+<DeepDive title="Why two log lines?">
+
+Why are there **two** log lines for line 10, one ending in `(explicit)`? That's an implementation detail of HotSpot's log, not of resolution <Fidelity level="impl" label="HotSpot 21" />. Loading `Inventory` means the application loader calls `defineClass`, and HotSpot's `defineClass` entry point logs a resolution of its own, labelled `explicit`, after walking up the stack past the class-loader frames to the code that caused it (main, line 10; [`trace_class_resolution_impl` in jvm.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/prims/jvm.cpp#L151), called at [lines 914–915](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/prims/jvm.cpp#L914-L915)). The second line is the constant-pool reference itself being resolved.
+
+</DeepDive>
+
+The log also shows a `java.lang.invoke.StringConcatFactory` line at line 9: `"loop " + i + …` compiles to an `invokedynamic` instruction whose bootstrap method lives in `StringConcatFactory`, and that reference too is resolved lazily, the first time the concatenation runs.
+
+</Step>
+<Step title="Loop 2, offset 27 again">
+
+**What:** the same instruction runs again. **Why:** it's a loop. **What changed:** no resolution, no log line; the direct reference found the first time is reused. **Notice:** resolution happens once per constant-pool reference, not once per execution.
+
+</Step>
+<Step title="Offset 35, invokestatic #31 (Audit.record): never runs">
+
+**What:** `s < 0` is never true, so this instruction is skipped every time. **Why:** resolution is triggered by *executing* an instruction. **What changed:** `#31` stays unresolved, and `LazyResolution$Audit` is never even loaded. **Notice:** if `Audit.class` were missing, this program would run perfectly. That's Gowtham's second puzzle, about to be reproduced.
+
+</Step>
+</Steps>
+
+<Recap>
+
+- A symbolic reference is resolved the first time an instruction that uses it **executes** (in HotSpot), and the result is reused.
+- Resolving a reference to a class loads it if needed; resolving a method or field looks it up by name and descriptor.
+- References from code that never runs are never resolved.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="A class missing at run time">
+
+This program loads its `Checkout` class with a class loader that pretends `Inventory.class` was never deployed. `Checkout.run()` uses `Inventory` only on its third line. The loader's parent is the **platform** loader, not the application loader: parent-first delegation would otherwise send the request for `MissingClass$Inventory` to the app loader, which finds it on the class path, and our "missing" class would be found after all. With the platform loader as parent, JDK classes still load normally, while every class of this program must come through our `findClass`:
+
+<CodeExample src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/MissingClass.java" output />
+
+- **`Checkout` loaded fine**, and its first two lines ran.
+- On the third line, `new Inventory()` needed resolution of the class reference to `MissingClass$Inventory`. The loader couldn't find it, so the JVM threw **`NoClassDefFoundError: MissingClass$Inventory`**, caused by the loader's `ClassNotFoundException`.
+- **"checkout: finished" never printed**: the error was thrown at the exact instruction that needed the class, as JVMS §5.4 requires.
+
+The difference between the two errors matters when you debug:
+
+| Error | Meaning | Typical cause |
+|---|---|---|
+| `ClassNotFoundException` (checked exception) | *you* asked for a class by name (`Class.forName`, `loadClass`) and no loader found it | wrong name in configuration, missing JAR |
+| `NoClassDefFoundError` (error) | *compiled code* refers to a class that was there at compile time, but resolution can't provide it now | missing JAR at run time, or the class failed to initialize earlier (lesson 6) |
+
+<WhatIf q="the class is there, but the method has disappeared?">
+
+Then class resolution succeeds, but method resolution fails with `NoSuchMethodError` (or `NoSuchFieldError` for a field), again at the instruction that uses it. This is the classic error after upgrading a library without recompiling the code that uses it: the class file still contains the old method's name and descriptor.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="Lazy resolution in HotSpot">
+
+<SpecVsImpl>
+<Spec>
+
+The JVMS allows resolution early ("eager", e.g. right after verification) or late ("lazy", when an instruction first executes), provided linkage errors are thrown at a point where the program needs the class or member (JVMS §5.4). Once a symbolic reference has been successfully resolved, later attempts *"always succeed trivially and result in the same entity produced by the initial resolution"* (JVMS §5.4.3). If resolution fails, later attempts fail with the same error.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+HotSpot resolves lazily, as the log shows: `LazyResolution$Inventory` is resolved at line 10 on the first loop iteration, never on the second, and `LazyResolution$Audit` never.
+
+Where the result goes: when HotSpot links a class, its **Rewriter** *"adds caches to the constant pool and rewrites bytecode indices pointing into the constant pool for better interpreter performance"* ([interpreter/rewriter.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/rewriter.hpp#L33)). The field and method instructions then index a per-class **constant pool cache**, which the source describes as *"the resolution table that the interpreter uses to avoid going into the runtime and a way to access resolved values"* ([oops/cpCache.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/cpCache.hpp#L38)). The first execution fills the entry; later executions read it. The template interpreter also replaces some instructions with internal "fast" variants after their first execution, for example `getfield` with `fast_igetfield` ([`patch_bytecode`, templateTable_x86.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/templateTable_x86.cpp#L175)).
+
+The JIT compilers handle a reference that is still unresolved when they compile a method in different ways. C2 emits an uncommon trap back to the interpreter ([`ciTypeFlow::StateVector::do_invoke`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/ci/ciTypeFlow.cpp#L647)); C1 emits a patching stub that resolves the reference the first time it runs ([`PatchingStub`, c1_CodeStubs.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/c1/c1_CodeStubs.hpp#L396)), for field accesses and class constants.
+
+</Impl>
+</SpecVsImpl>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: what each kind of resolution checks">
+
+Resolution isn't just "find it". For each kind of symbolic reference, JVMS §5.4.3 defines a lookup and a set of checks:
+
+| Reference | Lookup | Errors it can raise |
+|---|---|---|
+| Class (`Class` entry) | ask the current class's defining loader to load the class by name | `NoClassDefFoundError`, `IllegalAccessError` (e.g. not visible from another package or module) |
+| Field (`Fieldref`) | resolve the class, then search the class, its interfaces, then superclasses for name + descriptor (JVMS §5.4.3.2) | `NoSuchFieldError`, `IllegalAccessError` |
+| Method (`Methodref`) | resolve the class, then search the class and its superclasses, then superinterfaces (JVMS §5.4.3.3) | `NoSuchMethodError`, `IncompatibleClassChangeError` (e.g. the class became an interface), `IllegalAccessError`, `AbstractMethodError` at invocation |
+
+Two consequences (you'll meet the first again in lesson 5):
+
+- **Field resolution follows inheritance**, which is how `Manga.stock` can find a field declared in `Comic` (lesson 5 and the pipeline visualization's preset "Static field declared in a superclass").
+- **Access is checked at resolution, not at compile time only.** If a library changes a method from `public` to `private`, old callers get `IllegalAccessError` when they first call it. That's the "version skew" the verifier lesson quoted from the JVMS, handled here.
+
+### Why name-based linking matters
+
+Because class files refer to each other **by name and descriptor**, a library can be recompiled separately as long as the names and descriptors your code uses still exist: you can add methods, add fields, change method bodies, reorder members. JLS chapter 13, "Binary Compatibility", lists exactly which changes keep existing binaries working. A C program linked against a struct layout breaks when the layout changes; a Java program doesn't, because the layout is looked up at resolution time.
+
+</Layer>
+
+<Layer n={9} title="Trade-offs">
+
+- **Lazy resolution keeps startup fast,** because only the references actually used get resolved, but it delays errors: a misconfigured class path can pass every startup check and fail in a rarely used feature.
+- **Name-based linking enables separate compilation** (the Java ecosystem's JARs, compiled years apart, work together) but costs a lookup the first time each reference is used, which the interpreter then optimizes away.
+- **Default values are a safety net:** you can never read random memory from an unassigned static field, only 0, false or null. But code that runs during initialization can still observe those defaults, as Gowtham did. Lesson 6 shows the extreme case: two classes that read each other's fields during initialization.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Fixing the half-run checkout">
+
+Gowtham looks at the `NoClassDefFoundError` stack trace again: the top frame is the checkout method's third line, and the "Caused by" is `ClassNotFoundException: com.bookshelf.inventory.Inventory`. Now he knows what it means: the checkout JAR is fine, but the inventory JAR wasn't deployed, and the JVM discovered it only when that line first ran. The fix was in the deployment script, not the code. And the `capacity=0` log line? An earlier initializer in `Shelf` itself called a logging helper that read `Shelf.capacity` while `Shelf` was still being initialized, exactly as `report = peek()` does in Layer 3. He moved the logging out of the static initializer.
+
+</Scenario>
+
+- **Reading linkage errors:** `NoClassDefFoundError`, `NoSuchMethodError`, `NoSuchFieldError`, `IllegalAccessError` and `IncompatibleClassChangeError` almost always mean *"the classes on the class path don't match the classes this code was compiled against"*. Check dependency versions first.
+- **`-Xlog:class+resolve=debug`** shows exactly when and from where each reference is resolved; useful for strange class-loading problems.
+- **Static initializers that call out to other code** can observe default values. Keep them simple.
+
+### Check your understanding
+
+<Quiz
+  id="prep-default"
+  options={[
+    { text: "40", why: "40 is assigned by <clinit> during initialization, which hasn't reached that field yet." },
+    { text: "0", correct: true, why: "Preparation created the field with its default value; the real run printed capacity=0." },
+    { text: "It throws an exception because the field doesn't exist yet", why: "Preparation created it; it exists with the default value." }
+  ]}
+>
+
+During `Shelf`'s initialization, code that runs *before* `static int capacity = 40;` reads `capacity`. What does it see?
+
+</Quiz>
+
+<Quiz
+  id="resolution-once"
+  options={[
+    { text: "At class loading time, for every reference in the constant pool", why: "The log shows the reference resolved at line 10 during loop 1, not at startup." },
+    { text: "The first time an instruction that uses it executes", correct: true, why: "HotSpot resolves lazily; loop 2 caused no resolution, and Audit was never resolved." },
+    { text: "Every time the instruction executes", why: "Once resolved, the result is reused: there's no log line in loop 2." }
+  ]}
+>
+
+In HotSpot, when is the symbolic reference `LazyResolution$Inventory.stock:()I` resolved?
+
+</Quiz>
+
+<Quiz
+  id="resolution-errors"
+  options={[
+    { text: "ClassNotFoundException", why: "That's thrown when you ask for a class by name yourself, e.g. Class.forName. Here, compiled code needed it: you get it only as the cause." },
+    { text: "NoClassDefFoundError, at the line that first needs the class", correct: true, why: "Resolution of the class reference fails, and the error is thrown at the instruction that needed it." },
+    { text: "VerifyError, when the class is loaded", why: "Verification checks types; a missing class it doesn't need to check is not a verification error." }
+  ]}
+>
+
+Code compiled against `Inventory` runs on a server where `Inventory.class` is missing. What happens?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What happens during linking?" level="Mid" followUp="When does resolution happen in HotSpot?">
+
+Linking has three parts. Verification checks the bytecode is type-safe. Preparation creates the static fields and sets them to default values (0, false, null) without running code; source-code initializers run later, during initialization. Resolution replaces symbolic references in the run-time constant pool (class, method and field names with descriptors) with direct references, loading classes and checking access as needed; failures raise linkage errors like NoClassDefFoundError or NoSuchMethodError. For the follow-up: the JVMS allows eager or lazy resolution, but errors must surface where the program needs the reference. HotSpot resolves lazily, the first time an instruction using the reference executes, and caches the result.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="ClassNotFoundException vs NoClassDefFoundError?" level="Junior" followUp="Can NoClassDefFoundError happen when the class file IS present?">
+
+`ClassNotFoundException` is a checked exception thrown when code explicitly asks for a class by name (`Class.forName`, `ClassLoader.loadClass`) and it can't be found. `NoClassDefFoundError` is a linkage error thrown when compiled code refers to a class that existed at compile time but can't be provided at run time, typically when resolving the reference; its cause is often a `ClassNotFoundException`. For the follow-up: yes. If a class's static initialization failed earlier, every later use throws `NoClassDefFoundError: Could not initialize class …`, even though the file is there (lesson 6).
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Break a program by deleting a class file">
+
+Compile `LazyResolution.java` with `javac -d out LazyResolution.java`, then delete `out/LazyResolution$Audit.class` and run `java -cp out LazyResolution`. Predict the output. Then delete `out/LazyResolution$Inventory.class` instead and predict again.
+
+<Hint n={1}>Which of the two classes is actually used when the program runs?</Hint>
+
+<Hint n={2}>Where exactly does the program first need `Inventory`? What is printed before that?</Hint>
+
+<Solution>
+
+Without `Audit.class`, the program runs exactly as before: the instruction that refers to `Audit` never executes, so the reference is never resolved and the class never loaded. Without `Inventory.class`, it prints `>> main started` and `>> loop 1: calling Inventory.stock()`, then fails at line 10 with `NoClassDefFoundError: LazyResolution$Inventory`, caused by `ClassNotFoundException`. The `MissingClass` example above shows the same behavior with a verified run.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`int s = Inventory.stock();   // first execution`}>
+
+1. **Bytecode:** `invokestatic #25`; `#25` is a `Methodref` → `Class LazyResolution$Inventory` + `NameAndType stock:()I`.
+2. **Resolve the class:** the JVM asks `LazyResolution`'s defining loader (the app loader) for `LazyResolution$Inventory`; it's loaded if needed. HotSpot logs the resolution at line 10.
+3. **Resolve the method:** look up `stock` with descriptor `()I` in `Inventory` (then its superclasses); check it's static and accessible.
+4. **Initialize the class:** `invokestatic` requires `Inventory` to be initialized; it's linked (verified, prepared) and its `<clinit>` runs (lesson 5).
+5. **Call and cache:** the method runs; the resolved reference is cached, so the next execution of offset 27 goes straight to the call.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Preparation** creates static fields with default values (0, false, null); no Java code runs. Source initializers run during initialization, so earlier code can observe the defaults. Constants (`ConstantValue`) are set at the start of initialization.
+- **Resolution** turns symbolic references in the constant pool (names + descriptors) into direct references, loading classes and checking access.
+- The JVMS allows eager or lazy resolution; HotSpot resolves **lazily**, once per reference, the first time an instruction uses it.
+- A class missing at run time therefore fails with **`NoClassDefFoundError`** exactly at the first instruction that needs it; `ClassNotFoundException` is for explicit lookups by name.
+- Name-based linking is what makes separately compiled Java libraries work together (binary compatibility, JLS chapter 13).
+
+</Summary>
+
+</Layer>

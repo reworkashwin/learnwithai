@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/what-javac-actually-produces/TypeError.java",
+  "command": "java TypeError.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:55:03.239Z",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "TypeError.java:3: error: incompatible types: String cannot be converted to int\n        int pages = \"412\";\n                    ^\n1 error\nerror: compilation failed\n",
+  "nondeterministic": false
+}

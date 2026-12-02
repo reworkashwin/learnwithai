@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/the-class-loader-hierarchy/ModuleLoaders.java",
+  "command": "javac ModuleLoaders.java   (JDK 21.0.11)\n$ java -cp <classes> ModuleLoaders   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:02.701Z",
+  "exitCode": 0,
+  "stdout": "app (19 modules)\n    jdk.attach, jdk.compiler, jdk.editpad, jdk.internal.ed, jdk.internal.jvmstat, jdk.internal.le, jdk.internal.opt, jdk.jartool, …\nbootstrap (21 modules)\n    java.base, java.datatransfer, java.desktop, java.instrument, java.logging, java.management, java.management.rmi, java.naming, …\nplatform (22 modules)\n    java.compiler, java.net.http, java.scripting, java.security.jgss, java.smartcardio, java.sql, java.sql.rowset, java.transaction.xa, …\n",
+  "stderr": "",
+  "nondeterministic": false
+}

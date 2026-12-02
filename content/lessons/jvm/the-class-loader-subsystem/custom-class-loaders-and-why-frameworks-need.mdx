@@ -1,0 +1,472 @@
+<Layer n={1} title="Book cannot be cast to Book">
+
+<Scenario title="Ashwin's impossible ClassCastException">
+
+Bookshelf runs two web applications in one Tomcat server: the shop and the admin tool. Both contain the same `Book` class, and to save memory, Ashwin's colleague caches `Book` objects in a static map in a shared library, so the admin tool can reuse objects the shop created. In testing, the admin tool crashes with:
+
+`ClassCastException: class com.bookshelf.Book cannot be cast to class com.bookshelf.Book (com.bookshelf.Book is in unnamed module of loader org.apache.catalina.loader.ParallelWebappClassLoader @6d3af739; com.bookshelf.Book is in unnamed module of loader org.apache.catalina.loader.ParallelWebappClassLoader @1da2cb77)`
+
+(Illustrative: this is the shape HotSpot gives the message for Tomcat's loaders, which have no names; the numbers after `@` differ on every run. Layer 3 produces the same shape for real.)
+
+Same name, same package, same bytes, even the same JAR version. *"How can a `Book` not be a `Book`?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+At run time, a class is identified by its <strong>name together with the class loader that defined it</strong>. Tomcat gives each web application its own class loader, so the shop's <code>Book</code> and the admin tool's <code>Book</code> are <strong>two different classes</strong> that happen to share a name. An object of one is not an instance of the other, so the cast fails. This isn't a bug in Tomcat: it's exactly what lets two applications in one JVM use different versions of the same library, and what makes hot reload possible.
+</>}>
+
+Look at the end of each half of the message: the same loader class, `ParallelWebappClassLoader`, but two different `@` numbers, so two different loader objects. What would have to be true about how the JVM identifies a class for this cast to fail?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: a class is its name plus its loader">
+
+<Analogy
+  title="Two schools, two students with the same name"
+  breaks={<>Two students called Priya are still both students; two classes called <code>Book</code> share no type relationship at all, not even a common "Book" supertype, unless both get it from a shared parent loader.</>}
+>
+
+Two schools in different cities each have a student named "Priya Sharma, class 8B". Same name, same class label, but they are different people. A school ID card is checked against *its own school's* register: Priya's card from one school doesn't let her into the other one.
+
+How the pieces map:
+
+- **A school** = a class loader.
+- **The student's name** = the class's binary name, such as `com.bookshelf.Book`.
+- **The student** = the class itself; two schools mean two different students, even with the same name.
+- **Checking the ID card against one school's register** = `instanceof` or a cast (`checkcast`), which compare an object's class with one particular loader's class of that name.
+
+</Analogy>
+
+Recall from lesson 2 that every class has a **<Term id="defining-loader">defining loader</Term>**: the class loader that created it (for user-defined loaders, by calling `defineClass`). The JVM identifies a class at run time by the pair **(binary name, defining loader)**. So:
+
+- the same `.class` bytes defined by two different loaders give **two different classes**, with separate static fields and separate `Class` objects;
+- an object of one is **not an instance** of the other (`instanceof` is false, casts fail);
+- they can still share types that both loaders get from a **common parent** (like `java.lang.Object`, `String` or an interface from a shared library).
+
+This is why frameworks write their own class loaders: to load the same names **independently**, for isolation, versions, plugins and reloading.
+
+<Recap>
+
+- Run-time class identity = **name + defining loader**.
+- Two loaders defining the same bytes produce two unrelated classes.
+- Shared parents provide the common types they can exchange (e.g. interfaces from the JDK).
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Load one class twice">
+
+`IsolatedLoader` defines classes from `ClassIdentity`'s own class files, without asking the app loader (its parent is the platform loader, which doesn't know our classes). Don't worry about the loader's code yet; Layer 5 walks through it line by line. For now, focus on what `main` does with the classes it gets:
+
+<PredictOutput id="custom-identity" src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ClassIdentity.java">
+
+`ClassIdentity$Book` is now defined three times: by the app loader, by `isolated` and by `isolated-2`. Before revealing: are any two of these the same class? Is the isolated `Book` object an `instanceof Book` in `main`? Can you call its `title()` method, and can you cast it?
+
+</PredictOutput>
+
+Reveal the real output, then check your reasoning line by line:
+
+<ThinkFirst answer={<>
+<ul>
+<li><strong>Three classes, one name.</strong> <code>app==isolated: false</code> and <code>isolated==isolated-2: false</code>. Each loader defined its own <code>ClassIdentity$Book</code>.</li>
+<li><strong><code>instanceof Book</code> is false</strong>, because <code>Book</code> in <code>main</code>'s source code means the app loader's <code>Book</code>.</li>
+<li><strong>Reflection still works:</strong> calling <code>title()</code> through the isolated class's own <code>Method</code> returns <code>"Dune"</code>. The code inside is identical; only the identity differs.</li>
+<li><strong>The cast fails</strong>, with a message of the same kind as Ashwin's: <em>"class ClassIdentity$Book cannot be cast to class ClassIdentity$Book (ClassIdentity$Book is in unnamed module of loader 'isolated' @…; ClassIdentity$Book is in unnamed module of loader 'app')"</em>. The JVM names both loaders so you can see the real problem. (We replaced the identity hash codes after <code>@</code> with <code>…</code>, because they change on every run.)</li>
+</ul>
+</>}>
+
+Why can reflection call `title()` on the isolated `Book` when a cast to `Book` fails? What does the cast message tell you that the class names alone don't?
+
+</ThinkFirst>
+
+Our loaders have **names** (`'isolated'`), because we passed one to the constructor. Tomcat's don't: `WebappClassLoaderBase` calls `super(new URL[0], parent)`, without a name ([WebappClassLoaderBase.java line 216, Tomcat 11.0.29](https://github.com/apache/tomcat/blob/11.0.29/java/org/apache/catalina/loader/WebappClassLoaderBase.java#L216)). For an unnamed loader, HotSpot prints the loader's **class** and its identity hash instead. This variant creates two unnamed loaders of the same class, `WebappLoader`, and casts the shop's `Book` inside code (`Caster`) that belongs to the admin loader:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/UnnamedLoaders.java" output highlight="16,20,34-37" />
+
+The lines that matter are highlighted: line 20 creates the loader without a name, line 34 creates two of them, line 35 makes a `Book` in the shop loader, and lines 36–37 hand it to `Caster`, whose cast on line 16 means the *admin* loader's `Book`. The rest is the same loader code as `IsolatedLoader`, plus a helper that relabels the hash codes.
+
+The same shape as Ashwin's message: the same loader class twice, with two different identities after `@`. (The program replaces each real hash with a stable label, `<hash A>` and `<hash B>`, so you can see that they differ without the snapshot changing on every run; it also breaks the message into lines for reading.)
+
+</Layer>
+
+<Layer n={4} title="What the specification says">
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.3 Creation and Loading", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3" }}>
+
+*"After creation, a class or interface is determined not by its name alone, but by a pair: its binary name (§4.2.1) and its defining loader. Each such class or interface belongs to a single run-time package. The run-time package of a class or interface is determined by the package name and the defining loader of the class or interface."*
+
+</Spec>
+
+The second sentence matters too: **package-private access** works only within the same *run-time* package, so the same package name in two loaders is two packages. A class from the shop loader can't access package-private members of a same-package class from the admin loader.
+
+<Spec source={{ label: "Java SE 21 API: ClassLoader", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html" }}>
+
+*"Normally, the Java virtual machine loads classes from the local file system in a platform-dependent manner. However, some classes may not originate from a file; they may originate from other sources, such as the network, or they could be constructed by an application. The method defineClass converts an array of bytes into an instance of class Class."*
+
+</Spec>
+
+That's the extension point: a custom loader decides **where bytes come from** (`findClass`) and turns them into classes with `defineClass`. Everything else (verification, linking, initialization) is done by the JVM exactly as for classes from the class path (and, in HotSpot, always with verification, as lesson 3 showed).
+
+</Layer>
+
+<Layer n={5} title="Step by step: writing a class loader">
+
+`IsolatedLoader` from the example (highlighted, lines 10–22) is a complete class loader in a dozen lines:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ClassIdentity.java" highlight="10-22" title="ClassIdentity.java: IsolatedLoader is lines 10–22" />
+
+<Steps>
+<Step title="Choose a parent">
+
+**What:** `super(name, ClassLoader.getPlatformClassLoader())` gives the loader a name (used in error messages and logs) and a parent. **Why:** the parent decides what this loader *shares*: with the platform loader as parent, JDK classes come from the JDK, but our class-path classes don't. **What changed:** `loadClass` will ask the platform loader first (parent delegation, lesson 2). **Notice:** if the parent were the app loader, it would find `ClassIdentity$Book` itself, and our loader would never define anything: we'd get the same class as `main`.
+
+</Step>
+<Step title="Override findClass, not loadClass">
+
+**What:** only `findClass` is overridden. **Why:** the inherited `loadClass` already does caching, locking and parent delegation, and calls `findClass` only when the parents fail. **What changed:** our loader only has to answer "where are the bytes?". **Notice:** overriding `loadClass` is how loaders *change* the delegation order, as Tomcat does (Layer 8).
+
+</Step>
+<Step title="Find the bytes">
+
+**What:** turn the binary name into a resource path and read the file. **Why:** here we reuse the class files already on the class path; a real loader might read from a plugin folder, a database or the network, or generate bytes on the fly. **What changed:** we have a `byte[]` with a class file. **Notice:** if nothing is found, throw `ClassNotFoundException`; the JVM turns that into `NoClassDefFoundError` where compiled code needed the class (lesson 4).
+
+</Step>
+<Step title="defineClass">
+
+**What:** `defineClass(name, bytes, 0, length)` hands the bytes to the JVM. **Why:** only the JVM can create classes. **What changed:** the JVM parses the bytes (`ClassFormatError` if they're broken), checks the name (`SecurityException` for `java.*`), resolves the superclass through **this** loader, and records this loader as the defining loader. **Notice:** the result is a new, separate class, even if another loader already defined the same name.
+
+</Step>
+<Step title="Every dependency goes through the same loader">
+
+**What:** when `Book`'s code later refers to other classes, the JVM asks `Book`'s defining loader, our `IsolatedLoader`. **Why:** that's how resolution works (lesson 4). **What changed:** a whole graph of classes gets loaded by one loader, consistently. **Notice:** that's what makes a loader a self-contained "world": everything the plugin or web app uses comes from its loader or its parents.
+
+</Step>
+</Steps>
+
+<Recap>
+
+- A custom loader = choose a parent + override `findClass` + call `defineClass`.
+- The parent decides what's shared; `findClass` decides where bytes come from.
+- Classes defined by a loader resolve their dependencies through that same loader.
+
+</Recap>
+
+<WhatIf q="IsolatedLoader's parent were null instead of the platform loader?">
+
+`null` as a parent means "the bootstrap loader". It still works for `Book`, because `Book` needs only `java.lang.Object`, which the bootstrap loader has:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ParentNull.java" output />
+
+The difference shows up for classes the platform loader would have provided, such as `java.sql.Date` (the last line). Delegation to the bootstrap parent finds nothing, so `loadClass` calls our `findClass`. That finds the JDK's own bytes for `java/sql/Date.class` (`getResourceAsStream` asks the app loader, which can see them) and calls `defineClass`, which refuses: `SecurityException: Prohibited package name: java.sql`. That's the name check from the `defineClass` step above: no user-defined loader may define a class in a `java.*` package. With the platform loader as parent, delegation would have returned the real `java.sql.Date`. That's why the platform loader is the safer parent for a "see the JDK, but not the class path" loader.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={6} title="Two versions side by side, hot reload, and the context class loader">
+
+This program compiles two versions of a `Greeter` library with the real javac, loads each in its own "web application" loader, then **reloads** one of them with a new version. `Greeter` implements `java.util.function.Supplier`, a JDK interface: that gives `main` a **shared type** to call it through, because both loaders get `Supplier` from the same bootstrap loader.
+
+<PredictOutput id="custom-two-versions" src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/TwoVersions.java">
+
+Both loaders define a class named `Greeter`. Can both versions be used at the same time? After the reload, which version does the shop see? And once nothing references the old loader, will the old `Greeter` class be unloaded?
+
+</PredictOutput>
+
+- **Two versions in one JVM:** `shop-app` uses `Greeter 1.0`, `admin-app` uses `Greeter 2.0`. Same class name, different loaders, so they never conflict.
+- **They share `Supplier`:** both `Greeter`s implement `java.util.function.Supplier`, which comes from the bootstrap loader, a parent both loaders share. That's why `main` can call `get()` on both without reflection. Shared interfaces from a common parent are how a container talks to its applications.
+- **Hot reload:** to "change" `Greeter` in `shop-app`, we can't redefine the class: a loader defines a name only once. Instead, we create a **new loader** with the new version. That's how hot reload works in servers and in Spring Boot DevTools (which restarts the application's classes in a fresh loader).
+- **Unloading:** after dropping every reference to the old loader, its classes and objects, the garbage collector could unload the old `Greeter` class. In this run it did (`unloaded after GC? true`), but it depends on when the GC runs, so the example is marked "one possible output".
+
+<WhatIf q="Greeter didn't implement Supplier, or any other shared type?">
+
+Then `main` has no type to call it through. Reflection still works, because it looks the method up on the object's own class; a cast to `Supplier` fails:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/NoSharedInterface.java" output />
+
+That's why containers define their contracts (the Servlet API, `Supplier`-like interfaces) in a parent loader: without a shared type, every call into the application would have to be reflective.
+
+</WhatIf>
+
+## The thread context class loader
+
+<Scenario title="The payment plugin that isn't there">
+
+The shop web application ships a `PaymentPlugin` implementation and registers it for `java.util.ServiceLoader`. In a unit test, `ServiceLoader.load(PaymentPlugin.class)` finds it. Deployed in Tomcat, the same call, made from a background thread that a shared server library created, finds **nothing**. The class is definitely in the shop's `WEB-INF/classes`. *"Who is `ServiceLoader` asking?"*
+
+</Scenario>
+
+Library code loaded by a parent loader can't see a web application's classes: visibility only goes up. `ServiceLoader` itself lives in `java.base`, loaded by the bootstrap loader. Here is what a lookup by name looks like from there (passing `null` as the loader means "bootstrap"), compared with the same lookup through the thread's context loader:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ContextLookup.java" output />
+
+Java's escape hatch is the **<Term id="context-class-loader">thread context class loader</Term>**: each thread carries a reference to a loader, and frameworks set it to "the current application's loader" before calling application code. `ServiceLoader.load(type)` uses it by default. The background thread in the scenario had a context loader that couldn't see the shop's classes, so the lookup failed exactly like step 1 above.
+
+<PredictOutput id="custom-context-loader" src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ContextLoader.java">
+
+Which loader does each of the four lines print? In particular: does `child`, created by `main` after the worker's context loader was changed, inherit `webapp-shop` or `app`?
+
+</PredictOutput>
+
+`ServiceLoader` lives in `java.base` (bootstrap), so it can't find your classes through its own loader; by default it uses the thread's context loader. The main thread's is the app loader; a container sets it for the threads that run each application (`webapp-shop` here), and new threads inherit it from **their creator** at creation time: `child` was created by `main`, so it got `app`, no matter what the worker's was.
+<WhatIf q="a pool thread's context loader isn't reset after a task?">
+
+Thread pools reuse threads, so whatever one task leaves in the context loader is what the next task starts with, even if it belongs to a different application:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ContextLoaderPool.java" output />
+
+The admin task ran with the shop's loader: it could load the shop's classes by mistake, and the pool thread keeps the shop's loader reachable even after the shop is undeployed (a leak, Layer 7). The fix is the `try`/`finally` pattern in the second pool: save the old value, set yours, restore it.
+
+</WhatIf>
+
+<Recap>
+
+- Code loaded by a parent can't see a child's classes.
+- Each thread carries a context loader that frameworks set to the app's loader.
+- New threads inherit their creator's; pool threads keep whatever the last task left, so set it in `try` and restore it in `finally`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Class unloading">
+
+<SpecVsImpl>
+<Spec>
+
+The JLS allows a class to be unloaded only if its defining loader may be reclaimed by the garbage collector, and says classes loaded by the bootstrap loader may not be unloaded (JLS §12.7). The JVM may unload a class only together with **all** classes of its loader.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+HotSpot unloads classes during garbage collection when their loader is unreachable: no live object of any class of that loader, no reference to the loader or any of its `Class` objects. G1 is the garbage collector HotSpot uses by default on most machines; a full collection stops the application and scans the whole heap, while concurrent marking finds live objects while the application keeps running. G1 can unload classes at the end of a concurrent marking cycle as well as in a full collection (since JDK 8u40; [JEP 156](https://openjdk.org/jeps/156)'s summary: *"Enhance G1 so that it does not rely on full GCs to perform class unloading or any other critical operations."*). The class metadata is freed from Metaspace, the native memory where HotSpot keeps it (<LessonLink to="jvm/runtime-data-areas/method-area-and-metaspace">the Metaspace lesson</LessonLink> covers it). The built-in loaders live as long as the JVM, so their classes never unload.
+
+You can watch it happen with `-Xlog:class+unload`. Here is a shortened `TwoVersions`: load `Greeter` in its own loader, drop every reference, run the GC, and keep only the log lines about `Greeter`:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/TwoVersionsUnloadLog.java" output />
+
+The log line `unloading class Greeter 0x…` is HotSpot reporting that the old `Greeter`'s metadata was freed. This is one possible output: the timestamp and address change every run, and if no collection ran in time, the line would be missing. (`System.gc()` in this program asks for a full collection, which with G1 also unloads classes.)
+
+</Impl>
+</SpecVsImpl>
+
+<Preview to="jvm/garbage-collection/g1">
+
+How G1 divides the heap, what runs concurrently and what stops the application, and when it unloads classes are taught in the garbage collection chapter.
+
+</Preview>
+
+The catch is the **"no reference at all"** condition. A single leftover reference keeps the whole loader, every class it defined and all their static fields alive. That's the famous **class loader leak**:
+
+<Mistake title="Leaking a whole web application on redeploy">
+
+A web application registers a JDBC driver, starts a thread, or puts an object in a `ThreadLocal` of a server thread, and doesn't undo it when stopped. After a redeploy, the server's thread or `DriverManager` (both loaded by parent loaders) still references an object from the old application's loader, so the old loader, all its classes and their static data can never be collected. After a few redeploys: `OutOfMemoryError: Metaspace`. Tomcat detects many of these cases and logs warnings like "appears to have started a thread … but has failed to stop it".
+
+</Mistake>
+
+<Recap>
+
+- A class unloads only with its whole loader, and only when nothing reaches the loader, its classes or their objects.
+- One leftover reference from a server thread or `DriverManager` keeps an entire old application in Metaspace.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: how Tomcat breaks parent delegation on purpose">
+
+First, the shape of the tree. Tomcat's documentation draws it as Bootstrap → System → Common → one loader per web application. With Bookshelf's two applications and the JDK's own layers spelled out:
+
+<Figure caption="Tomcat's class loaders for Bookshelf (simplified; Tomcat's docs call the JDK's bootstrap and platform loaders together 'Bootstrap'). Look at the leaves: each web application loader has its own com.bookshelf.Book, while HttpServlet exists once, in the common loader both leaves share.">
+
+```text
+bootstrap loader            java.lang.*, java.util.*  (JDK, java.base)
+      │
+platform loader             java.sql.*, …             (other JDK modules)
+      │
+system (app) loader         Tomcat's startup classes (bin/bootstrap.jar, tomcat-juli.jar)
+      │
+common loader               $CATALINA_HOME/lib: Tomcat itself, servlet-api.jar (HttpServlet)
+      ├────────────────────────────────────┐
+shop web app loader                  admin web app loader
+(ParallelWebappClassLoader @…)       (ParallelWebappClassLoader @…)
+ WEB-INF/classes: com.bookshelf.Book  WEB-INF/classes: com.bookshelf.Book
+ WEB-INF/lib: its own libraries       WEB-INF/lib: its own libraries
+```
+
+</Figure>
+
+Text alternative: a chain of four loaders (bootstrap, platform, system, common) with two children under the common loader, one per web application; `Book` appears in both children, `HttpServlet` only in the common loader.
+
+The JDK's default is parent-first, but Tomcat's documentation explains why web applications need something else:
+
+<Spec source={{ label: "Apache Tomcat 11 documentation: Class Loader How-To", url: "https://tomcat.apache.org/tomcat-11.0-doc/class-loader-howto.html" }}>
+
+*"When a request to load a class from the web application's WebappX class loader is processed, this class loader will look in the local repositories first, instead of delegating before looking. There are exceptions. Classes which are part of the JRE base classes cannot be overridden. … Lastly, the web application class loader will always delegate first for Jakarta EE API classes for the specifications implemented by Tomcat (Servlet, JSP, EL, WebSocket)."*
+
+*"Therefore, from the perspective of a web application, class or resource loading looks in the following repositories, in this order:"*
+
+1. *"Bootstrap classes of your JVM"*
+2. *"/WEB-INF/classes of your web application"*
+3. *"/WEB-INF/lib/\*.jar of your web application"*
+4. *"System class loader classes (described above)"*
+5. *"Common class loader classes (described above)"*
+
+</Spec>
+
+Here is how Tomcat 11 implements that, in the real source of `WebappClassLoaderBase.loadClass` (caching and logging lines omitted):
+
+<SourceExcerpt id="tomcat-webapp-loadclass" title="WebappClassLoaderBase.java: child-first loading (Apache Tomcat 11.0.29)" />
+
+Read it in the order of the numbered comments:
+
+- **(0.2), lines 1209–1250:** first ask the loader for the **Java SE classes**. If the JDK has the class (`String`, `java.util.List`…), it wins: a web application can never replace JDK classes. This is the same protection as parent-first, applied only where it matters.
+- **Line 1252:** `delegateLoad` is true if delegation was configured (`<Loader delegate="true"/>`) or if `filter(name, true)` says the class is one that must always come from the server, such as the Jakarta Servlet API.
+- **(1), lines 1254–1273:** if `delegateLoad`, ask the parent now: classic parent-first.
+- **(2), lines 1275–1292:** otherwise, search the **web application's own** `WEB-INF/classes` and `WEB-INF/lib` first (`findClass`). This is **child-first**: the app's own version of a library beats the server's.
+- **(3), lines 1294–1313:** only if the web application doesn't have it, ask the parent (the server's shared libraries).
+
+### Who asks whom
+
+Follow two lookups from the shop's code through that `loadClass`:
+
+- **`com.bookshelf.Book`:** (0.2) the Java SE loader doesn't have it. `filter` doesn't match `com.bookshelf`, so `delegateLoad` is false and step (1) is skipped. (2) The shop loader's own `findClass` searches `WEB-INF/classes` and finds it: the **shop** loader defines `Book`. The admin loader does the same for its own copy.
+- **`jakarta.servlet.http.HttpServlet`:** (0.2) not a Java SE class. `filter` matches the `jakarta.servlet` package, so `delegateLoad` is true: (1) ask the parent first. The common loader finds it in `servlet-api.jar`. Both applications get that **one** `HttpServlet`, even if one ships its own copy in `WEB-INF/lib`.
+
+That's why the shop and the admin tool each get their own `Book` (and their own library versions), why both share the same `jakarta.servlet.http.HttpServlet` (so Tomcat can call their servlets), and why Ashwin's shared static cache broke: a `Book` from the shop's loader was handed to code that expected the admin loader's `Book`.
+
+<Recap>
+
+- Tomcat checks JDK classes first, then the app's own `WEB-INF` (child-first), then its parents.
+- Jakarta EE APIs always come from the server, which is why both apps share `HttpServlet` but not `Book`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs">
+
+- **Isolation vs sharing.** Separate loaders let applications use different library versions and be redeployed independently, but objects can only be shared through types from a common parent. Passing your own classes between loaders fails (Ashwin's bug), or needs serialization.
+- **Child-first vs parent-first.** Child-first gives applications control over their libraries, but if the application *also* ships a JAR that duplicates a server API (say its own copy of `jakarta.servlet-api.jar`), you can get two copies of the same type and confusing `LinkageError`s. Tomcat filters those packages for exactly this reason.
+- **Reloading is cheap in theory, leaky in practice.** Throwing away a loader reloads everything, but any reference from outside keeps the old loader alive. Many teams prefer restarting the whole JVM (containers make that fast) over in-place redeploys.
+- **The context class loader is a convention, not a guarantee.** It's only correct if the framework sets it, and code that starts its own threads or thread pools may see the wrong one.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Fixing the shared cache">
+
+Ashwin's team removes the cross-application `Book` cache from the shared library: each web application keeps its own cache, and data that must be shared goes through a service with a JSON API, using only types both sides agree on. The `ClassCastException` disappears. Ashwin also learns to read the error message differently: when both class names in a `ClassCastException` are the same, look at the loaders at the end. The same loader class with different `@` identities means two loaders, and two loaders mean two different classes.
+
+</Scenario>
+
+Class loaders are behind many tools you'll use later in this course:
+
+- **Servlet containers (Tomcat, Jetty):** one loader per web application, child-first, with the common loader above them. The Servlets module builds on this.
+- **Spring Boot:** an executable JAR has its own loader that reads JARs nested inside it, and DevTools restarts your application classes in a fresh loader for fast reloads. The Spring Boot module covers both.
+- **Plugin systems** (IDEs, build tools, JDBC drivers loaded from a folder): each plugin in its own loader.
+- **Tests and tools:** mocking and coverage tools define generated classes with their own loaders or as hidden classes (the invokedynamic lesson).
+
+### Check your understanding
+
+<Quiz
+  id="custom-identity-q"
+  options={[
+    { text: "Their bytecode differs slightly", why: "They come from the same bytes; the difference is the defining loader." },
+    { text: "They were defined by different class loaders", correct: true, why: "Run-time identity is (binary name, defining loader) (JVMS §5.3)." },
+    { text: "One of them wasn't initialized", why: "Initialization doesn't affect a class's identity or casts." }
+  ]}
+>
+
+`class com.bookshelf.Book cannot be cast to class com.bookshelf.Book`. What's the reason?
+
+</Quiz>
+
+<Quiz
+  id="custom-findclass-q"
+  options={[
+    { text: "Your own loader, because you asked it", why: "With the app loader as parent, parent delegation finds the class there first." },
+    { text: "The app loader, so you get the same class as everyone else", correct: true, why: "Parent-first: findClass of your loader is never called. That's why IsolatedLoader uses the platform loader as parent." },
+    { text: "Nobody: it's a ClassNotFoundException", why: "The class is on the class path, so the app loader finds it." }
+  ]}
+>
+
+You write a loader with the **app loader** as parent and override only `findClass`. You ask it for a class that's on the class path. Which loader defines it?
+
+</Quiz>
+
+<Quiz
+  id="custom-leak-q"
+  options={[
+    { text: "The new version's classes failed to load", why: "A Metaspace leak is about classes that can't be unloaded, not ones that failed to load." },
+    { text: "Something outside the old application still references its loader or objects, so its classes can never be unloaded", correct: true, why: "A class is unloaded only with its whole loader, and only when nothing reaches any of it." },
+    { text: "Metaspace is too small for two applications", why: "One redeploy might fit; growth with every redeploy points to old loaders being kept alive." }
+  ]}
+>
+
+After every redeploy of a web application, Metaspace usage grows, until `OutOfMemoryError: Metaspace`. What's the most likely cause?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Why do application servers use their own class loaders?" level="Senior" followUp="How does Tomcat's delegation differ from the JDK default?">
+
+To isolate applications in one JVM: each web application gets its own loader, so it can use its own library versions, its classes don't clash with other applications' classes, and it can be undeployed or reloaded by discarding its loader. Isolation works because a class's run-time identity is its name plus its defining loader. Shared contracts (the Servlet API, JDK classes) come from parent loaders so the container and applications can interact. For the follow-up: Tomcat's web application loader is child-first: after checking the Java SE classes (which can't be overridden) it looks in `WEB-INF/classes` and `WEB-INF/lib` before delegating to its parents, except for Jakarta EE API classes, which always come from the server (`WebappClassLoaderBase.loadClass`).
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is the thread context class loader for?" level="Senior" followUp="What goes wrong with a shared thread pool?">
+
+Code loaded by a parent loader (JDK classes like `ServiceLoader`, or a framework shared by several applications) can't see classes of a child loader through its own loader, because visibility only goes upward. The context class loader is a per-thread reference that frameworks set to the current application's loader before calling into it; library code then uses `Thread.currentThread().getContextClassLoader()` to load application classes or resources. It's inherited by new threads, and it's only as correct as the code that sets it. For the follow-up: pool threads are reused, so a task that sets the context loader and doesn't restore it hands its application's loader to the next task, which may belong to another application. That task then loads the wrong classes, and the pool thread keeps the old loader reachable after undeploy, a class loader leak. Set it in `try` and restore it in `finally`.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Make two loaders share a Book">
+
+Change `ClassIdentity.java` so that the isolated loaders and `main` all see **the same** `Book` class, but each isolated loader still defines its own copy of some other class. Add one for this, say a nested `Report` class. What's the minimal change?
+
+<Hint n={1}>Classes are shared when a common parent defines them. Who should define `Book`?</Hint>
+
+<Hint n={2}>A loader can decide, per class name, whether to delegate first or define it itself, by overriding `loadClass`.</Hint>
+
+<Solution>
+
+Override `loadClass(String name, boolean resolve)` in `IsolatedLoader`: for the `Book` class, return the app loader's class (`…class.getClassLoader().loadClass(name)`, shared with `main`); for everything else, keep the current behavior (`super.loadClass`). That's exactly the pattern Tomcat uses: shared APIs (`delegateLoad` for Jakarta EE classes) come from the parent, everything else is child-first. Here is that change, as `ClassIdentityShared.java` with a `Report` class added, run for real:
+
+<CodeExample src="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ClassIdentityShared.java" output highlight="17-21" />
+
+`Book` is now the app loader's class everywhere, so `instanceof` is true and the cast works, while `Report` is still defined separately by `isolated` and `isolated-2`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Book b = (Book) admin.get("dune");   // object created by the shop app`}>
+
+1. **Compile time:** `Book` means `com.bookshelf.Book`; javac emits `checkcast #N // class com/bookshelf/Book`.
+2. **Resolution:** in the admin application's code, the class reference resolves through the **admin** loader (child-first), giving admin's `Book`.
+3. **The object's class:** the object was created by shop code, so its class is (`com.bookshelf.Book`, shop loader).
+4. **The check:** `checkcast` asks whether the object's class is the admin `Book` or a subclass. Two different classes with the same name: no.
+5. **Result:** `ClassCastException`, naming both loaders, which is the clue to the real cause.
+
+</TraceThisLine>
+
+<Summary>
+
+- A class's run-time identity is **(binary name, defining loader)** (JVMS §5.3): the same bytes in two loaders are two unrelated classes, and casts between them fail.
+- A custom loader chooses a **parent** (what it shares), overrides **`findClass`** (where bytes come from) and calls **`defineClass`**; dependencies resolve through the same loader.
+- Frameworks use loaders for **isolation** (one per web app), **versions** side by side, **plugins** and **hot reload** (a fresh loader per reload); a class is unloaded only with its whole loader.
+- **Tomcat** loads web applications **child-first** after protecting Java SE classes, and always delegates for Jakarta EE APIs (`WebappClassLoaderBase.loadClass`).
+- The **thread context class loader** lets parent-loaded code reach application classes; leftover references to an old loader cause **Metaspace leaks** on redeploy.
+
+</Summary>
+
+</Layer>

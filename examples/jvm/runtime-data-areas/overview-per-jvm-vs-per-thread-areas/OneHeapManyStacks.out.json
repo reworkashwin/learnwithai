@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/OneHeapManyStacks.java",
+  "command": "javac OneHeapManyStacks.java   (JDK 21.0.11)\n$ java -Xmx256m -Xss512k -cp <classes> OneHeapManyStacks   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:48.249Z",
+  "exitCode": 0,
+  "stdout": "max heap for the whole JVM (-Xmx):   256 MB\nstack size for EACH new thread (-Xss): 512 KB\n",
+  "stderr": "",
+  "nondeterministic": false
+}

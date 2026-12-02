@@ -1,0 +1,14 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/ReviewLayout.java",
+  "command": "javac -cp <jol jars> ReviewLayout.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> ReviewLayout | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:40.299Z",
+  "exitCode": 0,
+  "stdout": "ReviewLayout$Review object internals:\nOFF  SZ               TYPE DESCRIPTION               VALUE\n  0   8                    (object header: mark)     N/A\n  8   4                    (object header: class)    N/A\n 12   4                int Review.bookId             N/A\n 16   8               long Review.postedAt           N/A\n 24   1               byte Review.stars              N/A\n 25   1            boolean Review.verified           N/A\n 26   2                    (alignment/padding gap)   \n 28   4   java.lang.String Review.text               N/A\nInstance size: 32 bytes\nSpace losses: 2 bytes internal + 0 bytes external = 2 bytes total\n\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

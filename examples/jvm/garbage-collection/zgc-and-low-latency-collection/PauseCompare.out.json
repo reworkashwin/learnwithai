@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/zgc-and-low-latency-collection/PauseCompare.java",
+  "command": "javac PauseCompare.java   (JDK 21.0.11)\n$ java -cp <classes> PauseCompare   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:57:24.570Z",
+  "exitCode": 0,
+  "stdout": "collector            pauses   longest    total   requests served in 2 s\nSerial                   45  77.754 ms 1053.1 ms   1,914,280\nParallel                 62  73.873 ms  496.3 ms   3,393,476\nG1                       44  28.523 ms  298.3 ms   3,703,966\nZGC (generational)      158   0.011 ms    0.6 ms   2,480,584\nShenandoah               96   0.184 ms    3.6 ms   1,678,916\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "pause counts and times depend on the machine, its load and JIT timing; only the overall shape (Serial longest, ZGC and Shenandoah far below a millisecond) is stable"
+}

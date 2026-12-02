@@ -1,0 +1,200 @@
+code: M15
+slug: production
+order: 15
+title: Deployment & Production Engineering
+shortTitle: Deployment & Production
+evolutionStage: 7
+why: Code delivers value only when it is running, observable and recoverable.
+requires: M14 (for full context), M01 (JVM troubleshooting)
+chapters:
+  - code: C1
+    slug: linux-for-java-developers
+    title: Linux for Java developers
+    lessons:
+      - code: L1
+        slug: processes-signals-and-services
+        title: Processes, signals and services
+        status: planned
+        outline:
+          - SIGTERM and graceful shutdown
+        prerequisites:
+          - spring-boot/startup-internals/graceful-shutdown
+      - code: L2
+        slug: files-permissions-networking-commands
+        title: Files, permissions, networking commands
+        status: planned
+        outline:
+          - ss, curl, top, logs
+  - code: C2
+    slug: containers
+    title: Containers
+    lessons:
+      - code: L1
+        slug: life-before-containers
+        title: Life before containers
+        status: planned
+        outline:
+          - '"works on my machine"'
+          - VMs
+        visualizations:
+          - container-vs-vm
+      - code: L2
+        slug: how-containers-work
+        title: How containers work
+        status: planned
+        outline:
+          - namespaces, cgroups (intuition)
+          - Images vs containers
+      - code: L3
+        slug: dockerfiles-for-java
+        title: Dockerfiles for Java
+        status: planned
+        outline:
+          - Layered JARs, multi-stage builds, JRE images via jlink, Buildpacks
+        visualizations:
+          - image-layers
+      - code: L4
+        slug: the-jvm-in-containers
+        title: The JVM in containers
+        status: planned
+        outline:
+          - container-aware memory/CPU settings (MaxRAMPercentage)
+      - code: L5
+        slug: docker-compose-for-local-stacks
+        title: Docker Compose for local stacks
+        status: planned
+        outline:
+          - (app + Postgres + Kafka + Redis)
+  - code: C3
+    slug: kubernetes
+    title: Kubernetes
+    lessons:
+      - code: L1
+        slug: why-orchestration
+        title: Why orchestration
+        status: planned
+      - code: L2
+        slug: pods-deployments-replicasets
+        title: Pods, Deployments, ReplicaSets
+        status: planned
+        visualizations:
+          - k8s-objects
+      - code: L3
+        slug: services-and-networking-ingress
+        title: Services and networking; Ingress
+        status: planned
+      - code: L4
+        slug: configmaps-and-secrets
+        title: ConfigMaps and Secrets
+        status: planned
+      - code: L5
+        slug: probes-and-rolling-updates
+        title: Probes and rolling updates
+        status: planned
+        prerequisites:
+          - spring-boot/production-ready-features/health-checks
+        visualizations:
+          - rolling-deployment
+      - code: L6
+        slug: resource-requestslimits-and-autoscaling
+        title: Resource requests/limits and autoscaling
+        status: planned
+  - code: C4
+    slug: delivery-pipelines
+    title: Delivery pipelines
+    lessons:
+      - code: L1
+        slug: cicd-concepts
+        title: CI/CD concepts
+        status: planned
+        outline:
+          - build, test, scan, deploy
+          - Environments
+      - code: L2
+        slug: a-pipeline-for-bookshelf
+        title: A pipeline for Bookshelf
+        status: planned
+        outline:
+          - GitHub Actions or Jenkins (equivalent concepts)
+      - code: L3
+        slug: deployment-strategies
+        title: Deployment strategies
+        status: planned
+        outline:
+          - rolling, blue-green, canary
+  - code: C5
+    slug: cloud-fundamentals
+    title: Cloud fundamentals
+    lessons:
+      - code: L1
+        slug: cloud-concepts
+        title: Cloud concepts
+        status: planned
+        outline:
+          - regions/AZs, IaaS/PaaS, managed services
+      - code: L2
+        slug: aws-essentials-for-java-apps
+        title: AWS essentials for Java apps
+        status: planned
+        outline:
+          - compute, managed databases, load balancers, object storage (concept-level, vendor-neutral where possible)
+  - code: C6
+    slug: observability
+    title: Observability
+    lessons:
+      - code: L1
+        slug: metrics-logs-and-traces
+        title: Metrics, logs and traces
+        status: planned
+        outline:
+          - Three signals
+      - code: L2
+        slug: prometheus-and-grafana
+        title: Prometheus and Grafana
+        status: planned
+        outline:
+          - Scraping Micrometer metrics
+          - Dashboards
+          - Alerting basics
+      - code: L3
+        slug: slis-slos-and-alerting-philosophy
+        title: SLIs, SLOs and alerting philosophy
+        status: planned
+  - code: C7
+    slug: jvm-production-troubleshooting
+    title: JVM production troubleshooting
+    lessons:
+      - code: L1
+        slug: production-debugging-mindset
+        title: Production debugging mindset
+        status: planned
+      - code: L2
+        slug: thread-dump-analysis
+        title: Thread dump analysis
+        status: planned
+        outline:
+          - High CPU, stuck threads, deadlocks
+      - code: L3
+        slug: heap-dumps-and-memory-leak-investigation
+        title: Heap dumps and memory leak investigation
+        status: planned
+        outline:
+          - Dominator trees, MAT
+        visualizations:
+          - heap-dump-explorer
+      - code: L4
+        slug: gc-tuning-in-practice
+        title: GC tuning in practice
+        status: planned
+      - code: L5
+        slug: jvm-monitoring
+        title: JVM monitoring
+        status: planned
+        outline:
+          - JFR in production, Actuator metrics
+      - code: L6
+        slug: performance-tuning-end-to-end
+        title: Performance tuning end to end
+        status: planned
+        outline:
+          - From symptom to root cause (case studies)

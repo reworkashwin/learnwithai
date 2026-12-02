@@ -1,0 +1,15 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/IdentityHash.java",
+  "command": "javac -cp <jol jars> IdentityHash.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> IdentityHash | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:39.420Z",
+  "exitCode": 0,
+  "stdout": "new Book:              0   8                    (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\nhashCode() = 0x6fd02e5\nafter hashCode():      0   8                    (object header: mark)     0x00000006fd02e501 (hash: 0x06fd02e5; age: 0)\nhashCode() again same? true\nIsbn after hashCode(): 0   8        (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\nidentityHashCode = 0x27c20538\nIsbn after identity:   0   8        (object header: mark)     0x00000027c2053801 (hash: 0x27c20538; age: 0)\nBook inside sync:      0   8                    (object header: mark)     0x000000016bfaeac0 (thin lock: 0x000000016bfaeac0)\nBook after sync:       0   8                    (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\n\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "identity hash codes come from a pseudo-random generator inside HotSpot and are not guaranteed to repeat on another run, JVM build or machine; the locked mark word holds a thread-stack address, which changes between runs"
+}

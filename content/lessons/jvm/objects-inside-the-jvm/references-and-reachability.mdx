@@ -1,0 +1,629 @@
+<Layer n={1} title="She set it to null. Why is it still alive?">
+
+<Scenario title="Priya's pages that never close">
+
+Priya builds **Bookshelf**'s book page for the admin tool. Each open page is a `BookPage` object holding the book's cover image (about 1 MB) and listening for price changes: its constructor registers a small listener in a shared `PriceFeed`, so the page can refresh its price label.
+
+When an editor closes a page, Priya's code does `page = null;`. She's careful. Still, after a day of editors opening and closing pages, the admin server's heap is full of `byte[]` cover images and it fails with `OutOfMemoryError`. She even adds `System.gc()` after closing a page, to "help": nothing changes. *"I removed my reference. There's nothing left pointing at the page. Why won't the garbage collector take it?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+There <em>is</em> something left pointing at it, just not in Priya's code. The listener object lives in the <code>PriceFeed</code>'s list, which is reachable from a static field. The listener is a lambda that calls <code>refresh()</code>, so it captured a reference to the <code>BookPage</code> (<code>this</code>). So there's still a path: static field → list → listener → page → cover image. As long as one path from a live thread or a static field exists, the object is <strong>reachable</strong>, and the garbage collector must keep it. <code>page = null</code> removed one path; it didn't remove the last one.
+</>}>
+
+Draw the arrows in your head. Starting from something the program can always reach (a static field, a local variable in a running method), is there still a chain of references that ends at the closed page?
+
+</ThinkFirst>
+
+### What you already know, and what this lesson adds
+
+The heap lesson gave you the rule of thumb: *an object stays alive as long as something can reach it*, and the stack-vs-heap lesson showed frames' local variables keeping objects alive (we won't repeat those here: see <LessonLink to="jvm/runtime-data-areas/the-heap" /> and <LessonLink to="jvm/runtime-data-areas/stack-vs-heap-with-real-code" />). This lesson makes that rule precise:
+
+- What exactly is a **reference**, and what does it mean that objects form a **graph**?
+- What does the Java Language Specification actually say "reachable" means, word for word, and what are the other levels (softly, weakly, phantom reachable)?
+- Why are **cycles** of objects no problem for Java's garbage collector?
+- Why is "reachable" **not** the same as "a variable is still in scope", in both directions?
+- Which everyday patterns keep objects reachable by mistake (Priya's bug and its cousins), and how do you find them?
+
+How the collector *finds* every reachable object (the roots and the marking algorithm) is the subject of the GC chapter; here you'll get a preview.
+
+</Layer>
+
+<Layer n={2} title="The idea: balloons, strings and anchors">
+
+<Analogy
+  title="A sky full of balloons"
+  breaks={<>Balloons float away the moment their string is cut; unreachable objects stay exactly where they are until the garbage collector runs, which may be much later. Strings in this picture are one-way: a string from A to B lets you get from A to B, never back (a reference stores only the target). And Java has a few special strings (weak and soft references) that deliberately don't count for holding a balloon down; we'll meet them in Layer 7.</>}
+>
+
+Picture every object as a **balloon**. A reference is a **string** tied from one balloon to another: a `Book` with an `author` field has a string to an `Author` balloon. Some strings are tied to **anchors** on the ground instead: the variables a running method can use right now, and `static` fields.
+
+- A balloon stays down if you can walk from **some anchor**, along strings, to it. It doesn't matter how long the path is or how many other balloons it passes.
+- Cut a string, and every balloon that no longer has a path to any anchor **floats away**. Those are garbage.
+- Two balloons tied **only to each other** float away together. A string between them doesn't help, because neither one is tied to an anchor.
+- One balloon tied to an anchor can hold a whole bunch down: a `static` list holding a thousand books holds all thousand, and everything they point to.
+
+</Analogy>
+
+| In the sky | In the JVM |
+|---|---|
+| A balloon | An object (or array) on the heap |
+| A string from A to B | A <Term id="strong-reference">strong reference</Term>: a field of A (or an array element) that refers to B |
+| An anchor | Something a live thread can use directly: a local variable in one of its frames, a `static` field (the garbage collector calls anchors **roots**) |
+| All balloons and strings | The <Term id="object-graph">object graph</Term> |
+| "A path from an anchor exists" | The object is <Term id="reachability">reachable</Term> |
+| Floating away | Becoming unreachable: garbage, which the collector may reclaim later |
+
+<Figure caption="Teaching model of the balloon picture: one anchor (a static field) holds a Library, which holds a Book; the Book and its Author point at each other. On the right, a second Book and Author also point at each other, but nothing anchored leads to them, so they float away together. Arrows are one-way references.">
+
+```text
+  ANCHOR (root)                                     no anchor
+  static library                                    (detached pair)
+       │
+       ▼
+    Library ──► Book "Dune" ◄──► Author "Herbert"      Book "Emma" ◄──► Author "Austen"
+                (reachable)       (reachable)          (unreachable)    (unreachable)
+```
+
+</Figure>
+
+### References and the object graph, in plain words
+
+A **reference** is a value that leads to one object (or is `null`, leading nowhere). Variables of class, interface and array types hold references, never objects. A **strong reference** is just an ordinary reference: every field, array element and local variable you've written so far. The word *strong* exists only to contrast it with the special reference objects in `java.lang.ref` (Layer 7).
+
+Because objects hold references to other objects, the heap forms a **graph**: objects are the nodes, references are **arrows** from the object holding the reference to the object it refers to. The arrows have a direction. `book.author` is an arrow from the book to the author; the author knows nothing about it, unless the `Author` class has its own field pointing back.
+
+<Recap>
+
+- A reference is a one-way arrow to an object. An ordinary reference is called a **strong** reference.
+- All objects and their references form the **object graph**.
+- An object is **reachable** if some path of arrows leads to it from something a live thread can use directly (its frames' locals, static fields). No path → garbage.
+- Cycles don't keep objects alive: a cycle with no path from outside is garbage as a whole.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and what stays reachable">
+
+Here's a small piece of Bookshelf's model: a `Library` with shelves, shelves with books, books pointing to their author, and the author keeping a list of their books. That last part makes a **cycle**: `Book → Author → (list) → Book`.
+
+The program builds the graph, keeps it reachable only through the static field `library`, and then cuts one arrow: `library.shelves.clear()`. As in the heap lesson, `WeakReference` *probes* watch each object without keeping it alive (`refersTo(null)` asks "has it been collected?"), and `System.gc()` asks for a collection.
+
+<PredictOutput
+  id="reach-graph"
+  src="jvm/objects-inside-the-jvm/references-and-reachability/ObjectGraph.java"
+  options={[
+    { text: "Both lines: shelf true, book true, author true (the cycle keeps book and author alive)", why: "A cycle doesn't keep anything alive by itself. Once no path leads into it from outside, the whole cycle is garbage." },
+    { text: "First line all true; after clear(): shelf false, book false, author false", correct: true, why: "Before clear(), static field → library → shelves list → shelf → book → author is a path to all three. After clear(), no path from a root leads to the shelf, the book or the author: the Book ↔ Author cycle is collected together." },
+    { text: "First line all false, because main set herbert and sciFi to null", why: "Setting main's variables to null removes main's direct arrows only. The static field library still leads to all three objects." },
+    { text: "After clear(): shelf false, but book and author true, because they still refer to each other", why: "Incoming references only count if they come from something reachable. Book and author refer to each other, but nothing reachable refers to either." }
+  ]}
+>
+
+`herbert` and `sciFi` are set to `null` before the first check. What do the two lines say? Pay attention to the book and the author after `clear()`: they still point at each other.
+
+</PredictOutput>
+
+One possible output (`System.gc()` is a request, not a command; on HotSpot 21 with the default G1 collector it does collect here). What to take away:
+
+- **Line 1, all `true`:** `main` dropped its own arrows, but `library` (a static field) still leads to everything: `library → shelves → shelf → books → book → author`. Length doesn't matter; one path is enough.
+- **Line 2, all `false`:** one `clear()` cut the only arrow into the shelf. The shelf, its list, the book and the author all became unreachable at once.
+- **The cycle didn't save anyone.** The author's `books` list still points to the book, and the book still points to the author. Neither arrow comes from a reachable object, so neither counts.
+
+### Watch reachability change, step by step
+
+The simulator below runs a small program step by step. It draws an object faded and hatched when nothing reachable leads to it. Two things count as reachable besides frame variables: a value just returned but not yet stored (it's on the caller's operand stack), and string literals (the loaded class keeps them alive). Pick the preset **"Reachable only through a path"** and step through it. Watch three moments:
+
+1. **`copyOf` returns:** the original `Book` (#3) was referenced only by `copyOf`'s parameter. Its frame is gone, so #3 becomes unreachable. The copy (#4) is being returned, so it's still reachable.
+2. **`kept = null`:** #4 stays reachable, because `alias` still refers to it.
+3. **`alias = null`:** now no variable leads to #4: garbage. The `"Dune"` string stays: a string literal stays reachable for as long as the class whose code uses it is loaded (in HotSpot, the class's constant pool keeps a reference to the resolved string).
+
+<Viz id="jvm-memory" preset="Reachable only through a path" />
+
+<WhatIf q="the Author had no list of books, so there were no cycle?">
+
+Nothing changes in the output. With or without the cycle, after `clear()` there's no path from a root, so everything is collected. That's the point: in Java, cycles are irrelevant to garbage collection. (Some other memory managers count incoming references per object instead; there, a cycle keeps every count above zero forever and leaks. Python's reference counting has this problem and needs a separate cycle detector. All of HotSpot's collectors trace from roots, so a cycle with no path from a root is never kept alive.)
+
+</WhatIf>
+
+<Recap>
+
+- One path from a static field or a live frame keeps an entire chain of objects alive.
+- Cutting one arrow can make a whole subgraph unreachable at once.
+- Cycles are collected like everything else: what counts is a path *from a root*, not incoming arrows.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="The definitions, word for word">
+
+The Java Language Specification defines reachability in its section on finalization. This is the text that every JVM's garbage collector must respect:
+
+<Spec source={{ label: "JLS (Java SE 21) §12.6.1 Implementing Finalization", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1" }}>
+
+*"Every object can be characterized by two attributes: it may be reachable, finalizer-reachable, or unreachable, and it may also be unfinalized, finalizable, or finalized."*
+
+*"A reachable object is any object that can be accessed in any potential continuing computation from any live thread."*
+
+*"A finalizer-reachable object can be reached from some finalizable object through some chain of references, but not from any live thread."*
+
+*"An unreachable object cannot be reached by either means."*
+
+</Spec>
+
+Read each one slowly:
+
+- **Reachable.** *"Any potential continuing computation"*: not what your program *will* do, but anything it *could* still do from here. *"From any live thread"*: a thread that has started and not yet terminated. Note what's missing: the definition doesn't mention variables, scopes, frames or roots at all. That's deliberate, and Layer 6 shows why it matters.
+- **Finalizer-reachable.** An old mechanism: an object with a `finalize()` method may be "resurrected" when the JVM runs that method, so anything such an object refers to can't be freed yet either. Finalization has been **deprecated for removal since JDK 18** (JEP 421); the modern replacements are `try`-with-resources and `java.lang.ref.Cleaner`, covered in the GC chapter. You need this level only to read old code.
+- **Unreachable.** Neither of the above. Only unreachable objects may have their memory reused.
+
+### The ladder: strongly, softly, weakly, phantom reachable
+
+`java.lang.ref` adds special **reference objects** (`SoftReference`, `WeakReference`, `PhantomReference`) whose reference to their target, called the *referent*, deliberately counts for less than an ordinary one. Its package documentation defines a ladder of reachability, *"from strongest to weakest"*:
+
+<Spec source={{ label: "Java SE 21 API: package java.lang.ref, Reachability", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html" }}>
+
+*"An object is strongly reachable if it can be reached by some thread without traversing any reference objects. A newly-created object is strongly reachable by the thread that created it."*
+
+*"An object is softly reachable if it is not strongly reachable but can be reached by traversing a soft reference."*
+
+*"An object is weakly reachable if it is neither strongly nor softly reachable but can be reached by traversing a weak reference. When the weak references to a weakly-reachable object are cleared, the object becomes eligible for finalization."*
+
+*"An object is phantom reachable if it is neither strongly, softly, nor weakly reachable, it has been finalized, and some phantom reference refers to it."*
+
+*"Finally, an object is unreachable, and therefore eligible for reclamation, when it is not reachable in any of the above ways."*
+
+</Spec>
+
+| Level | Reached through | What the collector may do |
+|---|---|---|
+| Strongly reachable | ordinary references only | Nothing: it must keep the object. Every object in your programs so far. |
+| Softly reachable | at least one `SoftReference` on every path | Clear the soft references when it needs memory, then reclaim (memory-sensitive caches). |
+| Weakly reachable | a `WeakReference` | Clear the weak references at the next collection that notices (canonicalizing maps, the probes in this lesson). |
+| Phantom reachable | only a `PhantomReference`, after finalization | Enqueue the reference so cleanup code learns the object is gone (how `Cleaner` works). |
+| Unreachable | nothing | Reclaim the memory. |
+
+Everything in this lesson is about the top rung, **strong** reachability. The other rungs, `ReferenceQueue`, `Cleaner` and `WeakHashMap`, are the GC chapter's reference-types lesson.
+
+<Preview to="jvm/garbage-collection/reference-types">
+
+Why would anyone want a reference that doesn't keep its object alive? For caches that should give memory back under pressure (soft), for maps that shouldn't keep their keys alive (weak, `WeakHashMap`), and for running cleanup after an object is gone (phantom, `Cleaner`). The reference-types lesson covers each with real runs.
+
+</Preview>
+
+<Recap>
+
+- JLS §12.6.1: *reachable* = can be accessed in any potential continuing computation from any live thread. It's about what the program *could* still do, not about variables or scopes.
+- *Finalizer-reachable* exists for the deprecated `finalize()` mechanism; *unreachable* objects may be reclaimed.
+- `java.lang.ref` refines "reachable" into strongly > softly > weakly > phantom reachable. Ordinary references are strong.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: following the arrows">
+
+How can a garbage collector decide "any potential continuing computation from any live thread"? It can't predict the future, so it uses a **safe approximation**: start from everything a live thread could use directly, the **roots**, and follow every arrow. Anything found is treated as reachable; anything not found definitely is unreachable. (Real collectors are more sophisticated, but they all compute this set, or a safe superset of it; the GC chapter shows how.)
+
+Here's the approximation applied to `ObjectGraph`, just before and just after `library.shelves.clear()`. Object names are made up for the walkthrough.
+
+<Figure caption="Teaching model of ObjectGraph's object graph just before shelves.clear(). Arrows are references, pointing from the object that holds the field to the object it refers to. The roots are the static field library and the local variables of main's frame (which are null or probes by now). The Book ↔ Author arrows form a cycle through the author's list.">
+
+```text
+ ROOTS                     HEAP
+ ┌───────────────────┐
+ │ static library ───┼──► Library ──shelves──► ArrayList ──[0]──► Shelf
+ │ main: herbert=null│                                              │ books
+ │ main: sciFi=null  │                                              ▼
+ │ main: probes ─────┼──► WeakReference ×3 (referents don't count)  ArrayList ──[0]──► Book "Dune"
+ └───────────────────┘                                                                 │   ▲
+                                                                               author │   │ [0]
+                                                                                      ▼   │
+                                                                     Author ──books──► ArrayList
+```
+
+</Figure>
+
+<Steps>
+<Step title="1. Start at the roots">
+
+**What:** the collector takes the static field `library` and `main`'s local variables as starting points. **Why:** these are things the running program can use right now without following any reference first. **What changed:** nothing yet; the "found" set contains the objects the roots point to directly: the `Library` and the three `WeakReference` probe objects. **Notice:** `herbert` and `sciFi` are `null`, so they contribute nothing. Being a local variable doesn't help if it no longer holds the reference.
+
+</Step>
+<Step title="2. Follow arrows from every found object">
+
+**What:** from `Library`, follow `shelves` to its `ArrayList`, then element `[0]` to the `Shelf`, then `books` to another `ArrayList`, then `[0]` to the `Book`, then `author` to the `Author`, then `books` to the author's `ArrayList`. **Why:** anything a found object refers to is also usable by the program (`library.shelves.get(0).books.get(0).author`). **What changed:** all of them are now in the "found" set. **Notice:** the probes' referents are **not** followed: a `WeakReference` is designed so that its target doesn't count (that's the ladder from Layer 4).
+
+</Step>
+<Step title="3. Meet the cycle">
+
+**What:** the author's list has an arrow `[0]` back to the `Book`. The `Book` is already in the found set, so the collector doesn't visit it again. **Why:** a tracing collector remembers what it has already found, so cycles end the walk instead of looping forever. **What changed:** nothing. **Notice:** this is why cycles cost nothing special: an object is "found" or "not found", and the cycle is just one more arrow.
+
+</Step>
+<Step title="4. Cut the arrow and trace again">
+
+**What:** `library.shelves.clear()` sets the list's element to `null` (and its size to 0). On the next collection, the walk goes `library → Library → ArrayList` and stops: the list no longer refers to the shelf. **Why:** that was the only arrow into the `Shelf`. **What changed:** the `Shelf`, its list, the `Book`, the `Author` and the author's list are never found. They are unreachable. The collector reclaims them and clears the weak probes, which is what printed `false` three times. **Notice:** the `Book` ↔ `Author` arrows were still there. They didn't matter, because the walk never got to either object.
+
+</Step>
+</Steps>
+
+<Recap>
+
+- Collectors decide reachability by tracing: start from the roots, follow every strong reference, remember what was found.
+- Whatever isn't found is unreachable; cycles end the walk instead of keeping things alive.
+- Reference objects' referents are not followed when looking for strongly reachable objects.
+
+</Recap>
+
+<Preview to="jvm/garbage-collection/gc-roots-and-reachability-analysis">
+
+Which roots exist exactly? Frames of every live thread (locals and operand stacks), static fields of loaded classes, references held by native code through JNI, monitors in use, and some JVM-internal structures. The GC chapter's lesson on roots and reachability analysis lists them and shows the mark phase running.
+
+</Preview>
+
+</Layer>
+
+<Layer n={6} title="Reachability is not scope">
+
+Here's the misconception that trips up almost everyone, so let's slow down. **Scope** is a compile-time idea: the region of source code where a variable's name can be used (JLS §6.3). **Reachability** is a run-time idea about what the program could still do. They are related, but they are not the same, and the difference goes both ways.
+
+### Direction 1: in scope, but already unreachable
+
+The JLS says so directly, right after the definitions above:
+
+<Spec source={{ label: "JLS (Java SE 21) §12.6.1 Implementing Finalization", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1" }}>
+
+*"Optimizing transformations of a program can be designed that reduce the number of objects that are reachable to be less than those which would naively be considered reachable. For example, a Java compiler or code generator may choose to set a variable or parameter that will no longer be used to null to cause the storage for such an object to be potentially reclaimable sooner."*
+
+</Spec>
+
+So if a local variable will never be read again, the object it refers to may be collected while the variable is still in scope. Can we catch HotSpot doing it? This program creates a `Book`, attaches a weak probe, and asks for a GC while `b` is still in scope but never used again. It does that twice: on the first call, while the method is still interpreted, and again after 100,000 calls, which is normally enough for the JIT to compile it. `withFence` is the same method with one extra line at the end: `Reference.reachabilityFence(b)`. Then the whole program runs once more in a fresh JVM with `-Xint`, which turns the JIT off, as a second example: the same code, interpreted all the way.
+
+One detail makes the experiment clean: the JVM is started with `-XX:CompileCommand=dontinline,ScopeIsNotReachability::gcAndCheck`, which tells the JIT not to inline `gcAndCheck` into its callers. Why? During the warm-up loop, `gcAndCheck` is always called with `gc = false`. If the JIT copied (inlined) it into `noFence`, it would leave out the never-taken `System.gc()` branch, and the measured call would throw `noFence` back to the interpreter at that very moment. Kept as a real call, `gcAndCheck` runs the GC while the compiled `noFence` frame is still on the stack, which is exactly the situation we want to observe.
+
+<PredictOutput
+  id="reach-scope"
+  src="jvm/objects-inside-the-jvm/references-and-reachability/ScopeIsNotReachability.java"
+  options={[
+    { text: "false everywhere: b is in scope until the method returns, so the Book can't be collected", why: "Scope isn't reachability. JLS §12.6.1 allows a variable that's never used again to stop keeping its object alive, and compiled code did exactly that." },
+    { text: "first call: false/false; after 100,000 calls: no fence true, fence false; with -Xint: false/false on both lines", correct: true, why: "In this run, the interpreted frame kept b's slot as a root. In JIT-compiled noFence, b is dead after its last use, so it isn't listed as a reference at the call to gcAndCheck, and the GC collected the Book while b was in scope. With -Xint nothing is ever compiled, so both lines stay false. reachabilityFence(b) is a later use, so withFence kept the Book every time." },
+    { text: "true everywhere: b is never used again, so it's always collected", why: "Whether the JVM notices that b is dead is an optimization, not a rule. In this run, the interpreter didn't." },
+    { text: "after 100,000 calls: no fence true, fence true", why: "reachabilityFence guarantees the object stays strongly reachable until the fence call, which comes after the GC." }
+  ]}
+>
+
+Each line has two booleans. `true` means "the Book was collected while `b` was still in scope". What does the first call print, what does the call after 100,000 calls print, and what changes with `-Xint`?
+
+</PredictOutput>
+
+One possible output (whether the JIT has compiled `noFence` by the second line depends on timing). Read it carefully:
+
+- **First call: `false, false`.** In this run, while `noFence` was being interpreted, HotSpot still treated `b`'s local variable slot as holding a live reference, so the `Book` survived.
+- **After 100,000 calls: no fence `true`.** By then the JIT had compiled `noFence`, and the same GC request collected the `Book` **while `b` was still in scope**. The compiled code knows that `b` is never read after the `WeakReference` is created, so at the call to `gcAndCheck` (kept as a real call, as explained above), `b`'s value no longer counts as a root. A run with `-XX:+UnlockDiagnosticVMOptions -XX:+TraceDeoptimization` confirms that `noFence` stayed compiled during that call: the deoptimizations it reports are in `gcAndCheck`'s own frame (when it reached its never-before-taken `System.gc()` branch) and, after the call had returned, in `main`, never in `noFence`.
+- **`-Xint`: `false` on every line.** The same program in a JVM with the JIT turned off never collects the `Book` while `b` is in scope. Same bytecode, same specification, different execution engine: proof that this is an optimization the JVM *may* do, not a rule it must follow.
+- **With the fence: `false`, every time.** `Reference.reachabilityFence(b)` is a use of `b` after the GC request, so the `Book` has to stay reachable until then.
+
+Here is `noFence` in bytecode, from `javap -c -l`. The highlighted lines are the last use of `b` (`aload_1`, offset 14), the call during which the GC runs (offset 21), and the local variable table entry that says `b`'s **scope** covers offsets 10 to 24, including that call:
+
+<Bytecode src="jvm/objects-inside-the-jvm/references-and-reachability/ScopeIsNotReachability.java" cls="ScopeIsNotReachability" method="static boolean noFence(" highlight="10,15,24" />
+
+The `LocalVariableTable` describes **scope** (it exists for debuggers, and only because the example is compiled with `-g`). Nothing in the bytecode says when `b` stops mattering; the JIT works that out by analyzing which values are used later. That's why "the variable is still in scope" proves nothing about whether its object is alive.
+
+The `Reference.reachabilityFence` method (since Java 9) exists exactly for this. Its documentation:
+
+<Spec source={{ label: "Java SE 21 API: java.lang.ref.Reference.reachabilityFence", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Reference.html#reachabilityFence(java.lang.Object)" }}>
+
+*"Ensures that the object referenced by the given reference remains strongly reachable, regardless of any prior actions of the program that might otherwise cause the object to become unreachable; thus, the referenced object is not reclaimable by garbage collection at least until after the invocation of this method."*
+
+</Spec>
+
+When do you need it? Almost never in application code. It matters when an object's **cleanup** (a `Cleaner` action, or an old `finalize()`) frees a resource that your code is still using through *another* handle: for example, a wrapper whose cleaner closes a native file descriptor while a method is still reading through the raw descriptor number. Without the fence, the wrapper could become unreachable mid-method and its cleaner could close the file under your feet.
+
+### Direction 2: out of scope, but still reachable
+
+The other direction is the one behind Priya's bug and most real leaks: an object can stay reachable long after every variable you can see has gone. The paths are often **hidden**:
+
+- A **lambda or anonymous class** that uses `this` (or calls an instance method) captures a reference to the enclosing object. Store the lambda somewhere long-lived, and the enclosing object stays reachable: Priya's listener.
+- A **non-static inner class** instance has a hidden field (`this$0`) referring to its outer object, *if* it uses the outer object.
+
+That "if" is newer than many books. Look at three nested classes, inspected with reflection (`getDeclaredFields()` lists every field javac generated, including hidden ones):
+
+<CodeExample src="jvm/objects-inside-the-jvm/references-and-reachability/InnerClassFields.java" output />
+
+- **`UsesOuter`** reads `rows`, a field of the outer `Report`, so javac gives it a field `final Report this$0`. Every `UsesOuter` keeps its `Report`, and the 1 MB `rows` array, reachable.
+- **`IgnoresOuter`** is also an inner class, but its body never uses the outer object. Compiled by JDK 21's javac, it has **no** `this$0` field. That's a javac change in **JDK 18** ([JDK-8271623](https://bugs.openjdk.org/browse/JDK-8271623), "Omit enclosing instance fields from inner classes that don't use it"); compiled with JDK 17's javac, both inner classes have `this$0`. The constructor still takes the outer object as a parameter; it just doesn't store it.
+- **`StaticNested`** never had an outer reference. A `static` nested class is the version-independent way to say "I don't need the outer object".
+
+<WhatIf q="a method sets a local variable to null 'to help the GC'?">
+
+For a short method, it changes nothing useful: the method will return soon, and compiled code already ignores dead variables (Direction 1). It can matter in a long-running loop of a method that stays interpreted, or in `main` holding a huge structure it no longer needs before a long second phase. Setting **fields** of long-lived objects to `null` when you're done with what they refer to is a different matter: that removes a real path, and it's how `ArrayList.remove` avoids keeping removed elements alive (it nulls the vacated array slot).
+
+</WhatIf>
+
+<Recap>
+
+- Scope is where a name can be used (compile time). Reachability is what the program can still access (run time).
+- In scope but unreachable: allowed by JLS §12.6.1, and HotSpot's compiled code really does it. `Reference.reachabilityFence` forces "reachable until here".
+- Out of scope but reachable: hidden references from captured `this`, inner classes (`this$0`, omitted since JDK 18 when unused) and long-lived collections.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Reachability in the JVM: what roots and reference levels mean in HotSpot">
+
+<SpecVsImpl>
+<Spec source={{ label: "JLS (Java SE 21) §12.6.1–§12.6.2", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.2" }}>
+
+The specification defines reachability in terms of live threads and what they could still access, and allows optimizations that make objects unreachable earlier. In §12.6.2 it spells out when an object is definitely reachable from **static fields**: through a write to *"a static field v of a class C"* where *"the class C is loaded by a reachable classloader"*. So a static field keeps its object alive only as long as its class's loader is reachable; with the loader gone, the class and its statics can go too.
+
+For the weaker levels, `SoftReference` says soft references are *"cleared at the discretion of the garbage collector in response to memory demand"*, and promises one thing: *"All soft references to softly-reachable objects are guaranteed to have been cleared before the virtual machine throws an OutOfMemoryError."* Otherwise, when they're cleared is not specified.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "oopMap.hpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/oopMap.hpp#L35-L40" }}>
+
+HotSpot's collectors (G1 by default) trace from roots (for G1, the list is in `G1RootProcessor::process_java_roots` and `process_vm_roots`, [g1RootProcessor.cpp, lines 145–200](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1RootProcessor.cpp#L145-L200)): thread stacks, class statics (stored in each class's `java.lang.Class` object, as the Metaspace lesson showed), JNI handles, and other VM structures such as each loaded class's resolved constants, which is what keeps string literals alive: the constant pool cache's `OopHandle _resolved_references` holds *"resolved strings, methodHandles and callsite objects from the constant pool"* ([cpCache.hpp, line 403](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/cpCache.hpp#L403); the quoted comment is in [constantPool.hpp, line 236](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/constantPool.hpp#L236)). HotSpot's table of interned strings itself holds its strings only weakly (its entries are `WeakHandle`s, [stringTable.cpp, line 133](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/stringTable.cpp#L133)): an interned string that nothing else refers to can be collected.
+
+For a **compiled** frame, which stack slots and registers count as roots is described by an **oop map** per call site and safepoint. (An *oop*, "ordinary object pointer", is HotSpot's name for a reference.) The header's own description (lines 35–38, actual source, the remaining entries cut):
+
+```cpp
+// Interface for generating the frame map for compiled code.  A frame map
+// describes for a specific pc whether each register and frame stack slot is:
+//   Oop         - A GC root for current frame
+//   Dead        - Dead; can be Zapped for debugging
+// …
+```
+
+That's why compiled `noFence` let the `Book` go: `gcAndCheck` was kept as a real call (`dontinline`), so during the GC the compiled `noFence` frame was on the stack, and at that call site `b`'s slot wasn't listed as an oop any more. The **interpreted** runs in this lesson kept it.
+
+<DeepDive title="What happens without dontinline">
+
+Drop the `CompileCommand` flags and the output looks the same, for a different internal reason. C2 inlines `gcAndCheck` into `noFence`, and since the warm-up never passed `gc = true`, it compiles the `if (gc)` branch as an "uncommon trap". On the measured call the trap fires (`-XX:+TraceDeoptimization` shows `UNCOMMON TRAP … gcAndCheck … reason=unstable_if action=reinterpret`), `noFence` is deoptimized, and `System.gc()` runs in an interpreter frame that HotSpot rebuilt from C2's debug information. That information keeps only live values, so `b` was already gone. Same visible result, different mechanism: one more reason to treat JIT effects as observations, never as guarantees.
+
+</DeepDive>
+
+</Impl>
+</SpecVsImpl>
+
+### The ladder in one real run
+
+This program holds four `Book`s: one through a local variable, and one each through a soft, a weak and a phantom reference. Then it asks for one GC with plenty of free heap:
+
+<PredictOutput
+  id="reach-ladder"
+  src="jvm/objects-inside-the-jvm/references-and-reachability/ReferenceLadder.java"
+  options={[
+    { text: "soft: cleared, weak: cleared, phantom: enqueued = true", why: "Soft references are cleared in response to memory demand. With a mostly empty 64 MB heap, HotSpot kept the fresh soft reference." },
+    { text: "soft: still there, weak: cleared, phantom: enqueued = true", correct: true, why: "Only strong reachability forces the collector to keep an object. The weakly reachable Book is reclaimed at the first GC; the phantom reference is enqueued once its Book is gone; the softly reachable one survives while memory is plentiful (HotSpot's policy)." },
+    { text: "soft: still there, weak: still there, phantom: enqueued = false", why: "A weak reference doesn't keep its referent alive at all: the first GC that finds it weakly reachable clears it." },
+    { text: "Nothing is collected, because all four Books were created in main, which is still running", why: "Creating an object in a method doesn't keep it alive. Only the local strong is a strong path; the other three are reachable only through reference objects." }
+  ]}
+>
+
+Predict the four lines. Which of the four `Book`s survive one `System.gc()` with plenty of free heap?
+
+</PredictOutput>
+
+- **strong:** alive: `main` still uses it.
+- **soft: still there.** It was only softly reachable, but the heap had lots of free memory. HotSpot's default policy clears a soft reference only when it hasn't been used for longer than a time that grows with the free heap (`-XX:SoftRefLRUPolicyMSPerMB`, 1000 ms per free MB on JDK 21), and clears all of them before throwing `OutOfMemoryError` <Fidelity level="impl" label="HotSpot 21" /> (`LRUMaxHeapPolicy` in [referencePolicy.cpp, lines 60–87](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referencePolicy.cpp#L60-L87): the allowed idle interval is free heap in MB × `SoftRefLRUPolicyMSPerMB`). A freshly created soft reference in a mostly empty heap survives. The spec leaves the timing to the collector.
+- **weak: cleared.** The first GC that saw it weakly reachable cleared the reference and reclaimed the object.
+- **phantom: enqueued.** The object was gone, and the `PhantomReference` was put on its `ReferenceQueue`, which is how cleanup code (such as `Cleaner`) gets told.
+
+That's all you need from the ladder for now; the reference-types lesson explains each rung, `ReferenceQueue` and `Cleaner` in depth.
+
+### Two more anchors you may not think of
+
+- **Class loaders.** A static field belongs to a class, the class to its class loader. An application server that redeploys an app creates a new loader; if *anything* reachable still refers to one object of the old app (a thread, a `ThreadLocal`, a JDBC driver registry), the old loader, all its classes, their statics and their Metaspace stay alive. That's the classloader leak from the Metaspace lesson, seen as a reachability problem.
+- **Threads.** A live thread is itself an anchor: its stack's frames, and everything in its `ThreadLocal` map. A pool thread lives as long as the pool. You'll see why that matters in Layer 9.
+
+<Recap>
+
+- In HotSpot, roots include thread stacks, static fields (held in `Class` objects), JNI handles and VM-internal structures. Compiled frames list their live references in oop maps, so dead locals don't count.
+- Static fields keep objects alive only while their class's loader is reachable (JLS §12.6.2).
+- Soft references survive while memory is plentiful (HotSpot); weak references are cleared at the next GC that finds them; phantom references are enqueued after the object is gone.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: probing reachability without disturbing it">
+
+Every experiment in this lesson asks "is it alive?" without keeping the object alive. That's harder than it sounds, and the details show how carefully the JDK treats reachability.
+
+### `get()` vs `refersTo()`
+
+The obvious test, `weak.get() != null`, has a problem: `get()` **returns a strong reference**. The Javadoc of `Reference.get` says so explicitly:
+
+<Spec source={{ label: "Java SE 21 API: java.lang.ref.Reference.get", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Reference.html#get()" }}>
+
+*"This method returns a strong reference to the referent. This may cause the garbage collector to treat it as strongly reachable until some later collection cycle. The refersTo method can be used to avoid such strengthening when testing whether some object is the referent of a reference object; that is, use ref.refersTo(obj) rather than ref.get() == obj."*
+
+</Spec>
+
+`refersTo(null)` (since JDK 16) answers "has this reference been cleared?" without ever producing a strong reference. That's why this lesson's examples use it. With `get()`, the value would briefly sit in a local variable or on the operand stack, and, if the JIT kept it in a live slot, the probe itself could keep the object alive: an observer effect, like the class-count trap in <LessonLink to="jvm/the-big-picture/the-journey-of-hellojava" />.
+
+### Why the probes call `System.gc()` several times
+
+`ObjectGraph` and `Leaks` call `System.gc()` three times before each check. `System.gc()` is a request. Its Javadoc: *"There is also no guarantee that this effort will determine the change of reachability in any particular number of objects, or that any particular number of Reference objects will be cleared and enqueued."* The command line can even turn it into a no-op (`-XX:+DisableExplicitGC`). On HotSpot 21 with G1, `System.gc()` runs a full collection by default, so in practice one call is enough here; the repetition is cheap insurance. Every example that relies on it is marked **one possible output**: the specification promises nothing about when unreachable objects are collected, and a correct JVM could print `true` for every probe.
+
+### Seeing what's reachable: the class histogram
+
+When a real program grows, you can't attach probes. You ask the JVM what's on the heap. `jcmd <pid> GC.class_histogram` prints, for every class, how many instances exist and how many bytes they take. By default it first runs a full GC so it counts only **live** (reachable) objects. The same diagnostic command can be invoked from inside the program through the `DiagnosticCommand` MBean, which is what this example does, keeping only Bookshelf's own classes:
+
+<CodeExample src="jvm/objects-inside-the-jvm/references-and-reachability/Histogram.java" output />
+
+- **50,000 instances of each**, matching what the static list `REVIEWS` holds: every one is reachable, so every one is counted.
+- **1,200,000 bytes** = 50,000 × 24 bytes per object. In HotSpot 21 with its defaults, each object is a 12-byte header plus two 4-byte fields (a `Review` holds two compressed references; a `Book` one reference and one `int`) = 20 bytes, rounded up to a multiple of 8: 24. <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" /> explains each part.
+- The histogram tells you **what** is alive and how much, not **why**. For the *why* (which path keeps it reachable), you need a heap dump.
+
+**Heap dumps** (`jcmd <pid> GC.heap_dump file.hprof`, or automatically with `-XX:+HeapDumpOnOutOfMemoryError`) write objects and their references to a file. `GC.heap_dump` first requests a full GC, so it dumps only live objects unless you pass `-all` (JDK 21 `jcmd` reference); the dump written on `OutOfMemoryError` is taken without a GC first ([heapDumper.cpp, line 2707](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/services/heapDumper.cpp#L2707): *"no GC before heap dump"*), so it can include unreachable objects too. Tools such as Eclipse MAT or VisualVM then show the **path from a GC root** to any object: for Priya, *static `PriceFeed.listeners` → `ArrayList` → `Object[]` → lambda → `BookPage` → `byte[]`*. The production module's heap-dump lesson walks through a real one.
+
+<Recap>
+
+- `Reference.get()` creates a strong reference; use `refersTo(null)` to test for clearing without strengthening (JDK 16+).
+- `System.gc()` is a best-effort request; reachability experiments are "one possible output" by nature.
+- `GC.class_histogram` counts live objects per class (what); a heap dump shows the reference paths (why).
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Leaks: objects that stay reachable by mistake">
+
+A **memory leak** in Java is not memory nobody can reach. That's garbage, and the collector handles it. A leak is memory that's **still reachable** but that the program will **never use again**. The collector can't tell the difference: reachable means "keep". So every leak is a forgotten path.
+
+The heap lesson showed the classic one, an unbounded static cache. This program reproduces three more, each with a 1 MB payload and a weak probe, and then the fix:
+
+<CodeExample src="jvm/objects-inside-the-jvm/references-and-reachability/Leaks.java" output />
+
+One possible output. Each pair of lines is one leak and its fix:
+
+1. **Listener never removed** (Priya's bug). `LISTENERS` is static; the lambda `isbn -> refresh()` captured `this`, the `BookPage`. **Path:** static field → list → lambda → page → `coverImage`. **Fix:** unregister when the page closes (a `close()` method, ideally used with try-with-resources), or let the registry hold listeners weakly if its owner can't guarantee unregistering.
+2. **Inner class kept by a long-lived list.** `Cleanup` reads `rows`, so it has `this$0`, and `JOBS` keeps it. **Path:** static field → list → `Cleanup` → `Report` → `rows`. **Fix:** a `static` nested class that's given only what it needs (here it needed nothing). If the job really needs `rows`, pass the array itself; that still keeps the 1 MB alive while the job is queued, so also remove finished jobs from `JOBS`.
+3. **`ThreadLocal` on a pool thread.** The task stored a 1 MB buffer in a `ThreadLocal` and finished, but the pool's thread lives on, and the value lives in that thread's `ThreadLocal` map. **Path:** live pool thread → its `ThreadLocal` map → entry → buffer. **Fix:** `BUFFER.remove()` in the same thread when the task is done, normally in a `finally` block. (In OpenJDK's implementation, the map refers to the `ThreadLocal` *key* weakly, but to the *value* strongly: `static class Entry extends WeakReference<ThreadLocal<?>>` with a plain field `Object value`, [ThreadLocal.java, lines 381–383](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ThreadLocal.java#L381-L383). That's why the value stays.)
+
+Every one of these is the same story: a path you forgot. The GC chapter's leak lesson goes further (production heap-dump workflows, retained sizes, class loader leaks in containers, leak detection over time).
+
+### Trade-offs and mistakes
+
+- **Calling `System.gc()` doesn't fix a leak.** It can only reclaim unreachable objects; a leak is reachable. In production, explicit GCs mostly cause unnecessary full collections.
+- **Weak references aren't a free fix.** Making a cache weak means entries can vanish at any GC, even while you'd still like them. The GC chapter discusses when soft, weak or bounded caches fit.
+- **More references, more work.** The collector's tracing work grows with the number of *reachable* objects and references. Huge, pointer-rich object graphs (a cache of millions of small objects) make every full marking slower, even if nothing leaks.
+- **`reachabilityFence` is a tool for library authors**, around native resources and cleaners. Sprinkling it in application code hides the real design problem.
+
+<Recap>
+
+- A Java leak = reachable but never used again. The collector can't know "never used again", so it keeps it.
+- The common paths: static collections, listeners, inner classes/lambdas capturing `this`, `ThreadLocal`s on pool threads, class loaders.
+- Every fix removes a path (remove, unregister, `static` nested class, `remove()`), or bounds what the path can hold.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Finding Priya's path">
+
+Priya can't attach probes to a production server, so she takes the professional route. First `jcmd <pid> GC.class_histogram`, twice, an hour apart: the number of `BookPage` instances has grown from 300 to 4,100, although only a handful of pages are open at any moment. Something keeps closed pages reachable. Then `jcmd <pid> GC.heap_dump /tmp/admin.hprof`, opened in Eclipse MAT: she picks one `BookPage` and asks for its path to GC roots. The answer is the whole story in one line: `PriceFeed.listeners` (static) → `ArrayList` → lambda `BookPage$$Lambda` → `BookPage`. She adds `priceFeed.unregister(listener)` to the page's `close()`, and the instance count stays flat for the rest of the week.
+
+</Scenario>
+
+- **Debugging memory growth:** histogram (what grows) → heap dump (which path keeps it) → remove the path. The GC chapter's leak lesson and the production module's heap-dump lesson go deeper.
+- **Code review:** look for registrations without unregistrations, `static` collections without a bound, `ThreadLocal.set` without `remove`, and non-static inner classes or lambdas handed to long-lived objects.
+- **Connections:** the GC chapter turns "trace from the roots" into real algorithms (mark-sweep, copying, G1's concurrent marking) and covers soft/weak/phantom references; the collections module builds on weak references with `WeakHashMap`.
+
+### Check your understanding
+
+<Quiz
+  id="reach-cycle"
+  options={[
+    { text: "Never: they refer to each other, so each always has an incoming reference", why: "Incoming references don't matter on their own. Only paths from roots do." },
+    { text: "As soon as no path from a root (a live thread's frame or a static field) leads to either of them", correct: true, why: "Reachability is decided by tracing from roots. A cycle with no incoming path from a root is unreachable as a whole, and Java's tracing collectors reclaim it." },
+    { text: "Only if one of them overrides finalize()", why: "Finalization has nothing to do with cycles, and it's deprecated for removal since JDK 18." },
+    { text: "Only after you set both fields to null", why: "Breaking the cycle by hand isn't necessary in Java; cutting the path from the roots is enough." }
+  ]}
+>
+
+A `Book` refers to its `Author` and the `Author` refers back to the `Book`. When can the garbage collector reclaim them?
+
+</Quiz>
+
+<Quiz
+  id="reach-scope-quiz"
+  options={[
+    { text: "No: while conn is in scope, the object is reachable", why: "JLS §12.6.1 explicitly allows optimizations that make an object unreachable before its variable goes out of scope, and HotSpot's compiled code does it." },
+    { text: "Yes: after its last use, conn may no longer keep the object reachable, even though the variable is still in scope", correct: true, why: "Reachability is about what the program could still access. If conn is never read again, the object can be collected (and its cleaner run) mid-method. reachabilityFence(conn) at the end prevents that." },
+    { text: "Only if you set conn to null", why: "Setting it to null makes it explicit, but the JIT may treat the variable as dead without that." },
+    { text: "Only when running in the interpreter", why: "It's the other way round in this lesson's real run: the interpreted frame kept the object; compiled code let it go." }
+  ]}
+>
+
+A method obtains a wrapper object `conn` whose `Cleaner` closes a native handle, copies the raw handle number into a local `long`, and then spends a long time using only that number. Can the wrapper be collected (and the handle closed) while `conn` is still in scope?
+
+</Quiz>
+
+<Quiz
+  id="reach-threadlocal"
+  options={[
+    { text: "Nothing: ThreadLocal values are freed when the task finishes", why: "The value belongs to the thread, not the task. The real run showed the buffer still reachable after the task ended." },
+    { text: "The pool thread is still alive, and its ThreadLocal map refers to the value strongly", correct: true, why: "A live thread is a root. Its thread-local map holds the value strongly (only the ThreadLocal key is weak), so the buffer stays until remove() or the thread ends." },
+    { text: "The ExecutorService holds the Future, which holds the value", why: "The task returned only a WeakReference, not the buffer. The path is through the thread's thread-local map." },
+    { text: "The JIT keeps the buffer in a register", why: "The task's frame is gone; registers don't keep objects alive after a method returns." }
+  ]}
+>
+
+A task running on a fixed thread pool stores a 1 MB buffer with `BUFFER.set(buffer)` and returns. Which path keeps the buffer reachable?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What does it mean for an object to be reachable in Java, and how does the garbage collector decide it?" level="Mid" followUp="Can two objects that refer to each other be collected?">
+
+The JLS (§12.6.1) defines a reachable object as one that *"can be accessed in any potential continuing computation from any live thread"*. Collectors approximate that by tracing: they start from the roots (local variables and operand-stack values in live threads' frames, static fields of loaded classes whose loader is reachable, JNI references and JVM internals) and follow every strong reference; everything found is kept, everything else may be reclaimed. `java.lang.ref` refines the levels into strongly, softly, weakly and phantom reachable: reference objects' referents don't count as strong paths. For the follow-up: yes. Cycles are irrelevant to tracing collectors; if no path from a root leads into the cycle, the whole cycle is unreachable. That's a key difference from reference counting.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How can you have a memory leak in a garbage-collected language, and how would you find one?" level="Senior" followUp="Is an object unreachable as soon as its last variable goes out of scope? Can it become unreachable earlier?">
+
+A leak is an object that's still reachable but will never be used again: the collector must keep reachable objects, so it can't help. Typical paths: unbounded static collections and caches, listeners or callbacks that are never unregistered (often through a lambda capturing `this`), non-static inner classes or anonymous classes held by long-lived objects (javac since JDK 18 omits `this$0` when the inner class doesn't use the outer instance; an inner class that touches any outer field or method still has it), `ThreadLocal` values on long-lived pool threads, and class loader leaks after redeploys. To find one: watch heap-after-GC rise over time; compare `jcmd GC.class_histogram` snapshots to see which classes grow; take a heap dump (`GC.heap_dump` or `-XX:+HeapDumpOnOutOfMemoryError`) and follow the path to GC roots in a tool like Eclipse MAT. The fix removes the path or bounds it. For the follow-up: scope and reachability are different. An object referenced from a variable that's out of scope can still be reachable through other paths. And JLS §12.6.1 allows an object to become unreachable *before* its variable goes out of scope, if the variable is never used again; HotSpot's JIT-compiled code does that. `Reference.reachabilityFence` keeps an object strongly reachable up to a point, which matters when cleanup actions free resources still in use.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Find the path, then cut it">
+
+A Bookshelf class keeps track of active orders like this:
+
+```java
+class OrderTracker {
+    private static final Map<Long, Order> ACTIVE = new HashMap<>();
+
+    void start(Order order) {
+        ACTIVE.put(order.id(), order);
+        order.onComplete(() -> System.out.println("done: " + order.id()));
+    }
+}
+```
+
+`Order` objects are 2 KB each, and the service creates 100,000 per hour. After a day, the heap is full. (1) Write the reference path that keeps a completed `Order` reachable. (2) Does the `onComplete` callback create a second path? (3) What's the smallest fix?
+
+<Hint n={1}>Start from a root. Which root does this code create, and what does it lead to?</Hint>
+
+<Hint n={2}>The lambda captures `order`, and the `Order` stores the lambda. Is that a path *from a root*, or a cycle?</Hint>
+
+<Solution>
+
+(1) **Static field `ACTIVE` → `HashMap` → its internal table → entry → `Order`.** Nothing ever removes the entry, so every order ever started stays reachable: 2.4 million orders, about 4.8 GB, per day. (2) No new path from a root: the `Order` refers to the lambda, and the lambda refers back to the `Order`. That's a cycle, and cycles don't keep anything alive. Once the map entry is gone, both are garbage, exactly like the `Book` ↔ `Author` pair in `ObjectGraph`, which the real run showed being collected together. (3) Remove the entry when the order completes, for example `order.onComplete(() -> ACTIVE.remove(order.id()))`, or in whatever code marks the order completed. After that, the only path into a completed order is gone.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`LISTENERS.add(isbn -> refresh());   // in BookPage's constructor`}>
+
+1. **Language:** the lambda calls an instance method, so it captures `this`, the `BookPage` being constructed. `invokedynamic` creates (or reuses the factory for) a lambda object with a field holding that reference.
+2. **Heap:** the lambda object is allocated (normally in the thread's TLAB). `LISTENERS.add` stores a reference to it in the list's backing array.
+3. **Graph:** new arrows: static field `LISTENERS` → `ArrayList` → `Object[]` → lambda → `BookPage` → `coverImage` (1 MB).
+4. **Reachability (JLS §12.6.1):** the static field is in a class whose loader is reachable, so the whole chain is strongly reachable for as long as the entry stays in the list, whatever happens to the variables that referred to the page.
+5. **GC:** every collection traces this path and keeps the page and its image. `page = null` and `System.gc()` change nothing.
+6. **Fix:** remove the listener when the page closes; the next GC finds no path, and the page, its image and the lambda are reclaimed together.
+
+</TraceThisLine>
+
+<Summary>
+
+- A **reference** is a one-way arrow to an object; ordinary references are **strong**. Objects and references form the **object graph**.
+- **Reachable** (JLS §12.6.1): *"can be accessed in any potential continuing computation from any live thread"*. Collectors trace from **roots** (live threads' frames, statics of classes with reachable loaders, JNI, JVM internals) and keep what they find. **Cycles** without a path from a root are collected.
+- `java.lang.ref` adds a ladder: **strongly > softly > weakly > phantom** reachable, then unreachable. *Finalizer-reachable* belongs to deprecated finalization.
+- **Reachability ≠ scope:** an in-scope variable that's never used again may not keep its object alive (HotSpot's compiled code really collected it; `Reference.reachabilityFence` prevents it), and out-of-scope objects stay alive through hidden paths (captured `this`, inner classes' `this$0`, omitted by javac since JDK 18 when unused).
+- **Leaks** are reachable-but-useless objects: static collections, listeners, inner classes and lambdas, `ThreadLocal`s on pool threads, class loaders. Find them with `GC.class_histogram` (what) and heap dumps (which path); fix them by removing the path.
+
+</Summary>
+
+</Layer>

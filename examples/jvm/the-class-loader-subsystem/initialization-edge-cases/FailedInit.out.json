@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/FailedInit.java",
+  "command": "javac FailedInit.java   (JDK 21.0.11)\n$ java -cp <classes> FailedInit   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:47.369Z",
+  "exitCode": 0,
+  "stdout": "attempt 1: java.lang.ExceptionInInitializerError\n    cause: java.lang.IllegalStateException: no tax rate configured for 'gst'\nattempt 2: java.lang.NoClassDefFoundError: Could not initialize class FailedInit$TaxRates\n    cause: java.lang.ExceptionInInitializerError: Exception java.lang.IllegalStateException: no tax rate configured for 'gst' [in thread \"main\"]\nthe full stack trace of attempt 2, as a log would show it:\njava.lang.NoClassDefFoundError: Could not initialize class FailedInit$TaxRates\n\tat FailedInit.main(FailedInit.java:13)\nCaused by: java.lang.ExceptionInInitializerError: Exception java.lang.IllegalStateException: no tax rate configured for 'gst' [in thread \"main\"]\n\tat FailedInit$TaxRates.loadRate(FailedInit.java:6)\n\tat FailedInit$TaxRates.<clinit>(FailedInit.java:4)\n\t... 1 more\nClass.forName of a class that doesn't exist: java.lang.ClassNotFoundException: com.bookshelf.TaxRates\n",
+  "stderr": "",
+  "nondeterministic": false
+}

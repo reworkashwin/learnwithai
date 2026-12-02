@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/the-class-loader-hierarchy/Delegation.java",
+  "command": "javac Delegation.java   (JDK 21.0.11)\n$ java -cp <classes> Delegation   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:00.920Z",
+  "exitCode": 0,
+  "stdout": "1. ask for java.lang.String\n  logging.loadClass(\"java.lang.String\")\n   defined by: bootstrap, same as String.class? true\n2. ask for Delegation$Book\n  logging.loadClass(\"Delegation$Book\")\n   defined by: app, same as Book.class? true\n3. ask for com.bookshelf.Missing\n  logging.loadClass(\"com.bookshelf.Missing\")\n  logging.findClass(\"com.bookshelf.Missing\")  <- only reached if every parent failed\n   java.lang.ClassNotFoundException: com.bookshelf.Missing\n4. try to define our own java.lang.Fake\n   java.lang.SecurityException: Prohibited package name: java.lang\n",
+  "stderr": "",
+  "nondeterministic": false
+}

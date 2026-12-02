@@ -1,0 +1,563 @@
+<Layer n={1} title="Who gives the memory back?">
+
+<Scenario title="Meera's thumbnail crash">
+
+Before Bookshelf moved to Java, Meera maintained its cover-thumbnail service, written in C. Every request loaded a book record, built a thumbnail, and was supposed to give the record's memory back with `free()` when done. Two bugs kept coming back.
+
+The first: the service slowly ate all the server's memory over a week and had to be restarted every Sunday. Somewhere a path forgot to call `free()`. The second was worse: once in a few million requests, a thumbnail came out with *another book's title* on it, or the process crashed with a segmentation fault, at a line that looked perfectly fine. The cause, found after three days: a cache kept a pointer to a record that a different function had already freed, and the memory had since been reused for a new record.
+
+Now Bookshelf is written in Java. Meera's new teammate Gowtham asks: *"Where do we call `free()` in Java?"* Meera smiles: *"Nowhere. And that second bug can't happen any more. But that isn't free of charge."*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Java has no <code>free()</code>, so no code can give an object's memory back while something still refers to it. The memory is reclaimed by the <strong>garbage collector</strong>, and only once <em>nothing</em> the program can still use leads to the object. A pointer to reused memory can't be formed. The forgotten-<code>free()</code> leak can't happen in that form either, because nobody has to remember. What remains is a cousin: an object that stays referenced although it will never be used again (you met that in the reachability lesson). The price is paid in CPU time, pauses and spare memory, which is what this lesson weighs.
+</>}>
+
+Meera claims the "another book's title" bug can't happen in Java. What would Java have to forbid, or do automatically, to make that true? And which of her two bugs could still have a Java version?
+
+</ThinkFirst>
+
+### What you already know, and what this lesson adds
+
+You know that every object lives on the heap, that an object stays alive while something can reach it, and that leaks in Java are forgotten paths (<LessonLink to="jvm/runtime-data-areas/the-heap" />, <LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" />). You've also seen how fast `new` is (<LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" />). This chapter is about the other half: **giving memory back**. This first lesson answers *why* Java gives that job to the JVM:
+
+- What goes wrong when programmers give memory back by hand (three classic bugs, shown in C as illustration only).
+- Which Java design rules make those bugs impossible, and what failures remain.
+- What a garbage collector must do, what the specifications promise about it, and what they deliberately leave to the JVM.
+- What it costs: CPU time, pauses and spare memory, measured in real runs.
+
+How the collector decides what's alive (roots and marking) is the next lesson; how it reclaims memory (sweeping, compacting, copying) is the one after.
+
+</Layer>
+
+<Layer n={2} title="The idea: returning library books">
+
+<Analogy
+  title="The library with no return desk"
+  breaks={<>A real librarian can ask you whether you're still reading a book. A garbage collector can't ask; it can only check whether the program could still <em>reach</em> the object, which is a safe over-approximation (an object you'll never use again but still hold a reference to is kept). Also, books exist on their own, while an object's memory is only bytes: after a collection the same bytes may become a different object, which is exactly why holding on to "returned" memory is so dangerous in C.</>}
+>
+
+Picture Bookshelf's office library. **Manual memory management** is a library where *you* must put every book back on the shelf when you're done.
+
+- If you forget to return a book, it's gone from the shelf for good. Do that every day, and the shelf empties: a **leak**.
+- If you return a book, keep a sticky note saying "my book is on shelf 3, slot 7", and someone else's book is later put in slot 7, your note now leads to *their* book. You read the wrong title: a **dangling pointer**.
+- If two colleagues both think they're responsible and both "return" the same book, the shelf's catalogue now lists slot 7 as free twice and hands it to two new borrowers: a **double free**.
+
+**Automatic memory management** is a library with a librarian who regularly walks through the office, collects every book that nobody has on their desk or in their bag any more, and puts it back. Nobody returns books by hand, so nobody can return one too early, twice, or forget.
+
+</Analogy>
+
+| In the library | In a program |
+|---|---|
+| A book on the shelf | Free memory, ready for the next allocation |
+| Borrowing a book | Allocating an object (`malloc` in C, `new` in Java) |
+| Returning a book | Freeing the memory (`free` in C; no equivalent in Java) |
+| A sticky note "shelf 3, slot 7" | A pointer or reference: something that leads to an object |
+| The librarian's round | A garbage collection |
+| "Nobody has it on their desk" | The object is unreachable |
+
+The three bugs have names you'll meet in every systems-programming text:
+
+- A <Term id="memory-leak">memory leak</Term>: memory that is never given back although the program no longer needs it.
+- A <Term id="dangling-pointer">dangling pointer</Term>: a pointer that still exists after the memory it points to was freed. Using it is called *use-after-free*.
+- A <Term id="double-free">double free</Term>: freeing the same memory twice.
+
+And the librarian has a name too: the <Term id="garbage-collector">garbage collector</Term> (GC), the part of the runtime that finds objects the program can no longer reach and reclaims their memory, so the program never frees memory explicitly.
+
+<Recap>
+
+- Giving memory back by hand can go wrong three ways: never (leak), too early (dangling pointer), twice (double free).
+- A garbage collector gives memory back for you, and only when nothing the program can use still leads to the object.
+- That removes "too early" and "twice" entirely, and turns "never" into a different, narrower problem.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write in C, what you write in Java">
+
+### The three bugs, in C
+
+The code below is **illustrative C, not compiled or run for this course, so no output is shown.** It's here only so you can see what "freeing by hand" looks like. You don't need to know C: `malloc` is roughly `new`, `free` gives the memory back, and `Book *` is a pointer to a `Book`.
+
+```c
+// Illustrative C (not run). Each function contains one classic bug.
+typedef struct { char title[32]; int stock; } Book;
+
+void leak(void) {
+    Book *b = malloc(sizeof(Book));   // borrow memory
+    strcpy(b->title, "Dune");
+    if (b->stock == 0) return;        // BUG: this path never calls free(b): the memory is lost
+    free(b);
+}
+
+void dangling(void) {
+    Book *inCatalog = malloc(sizeof(Book));
+    Book *inCart = inCatalog;         // two pointers, one block of memory
+    free(inCatalog);                  // the catalog is done with it...
+    Book *other = malloc(sizeof(Book));   // ...and the allocator may hand out the very same block again
+    strcpy(other->title, "Emma");
+    printf("%s\n", inCart->title);    // BUG: use-after-free. Undefined behavior: may print "Emma", garbage, or crash
+}
+
+void doubleFree(Book *b) {
+    free(b);
+    free(b);                          // BUG: double free. Undefined behavior: may corrupt the allocator's lists
+}
+```
+
+The worst part is the phrase **undefined behavior**. The C standard doesn't say what happens: the program might work in testing, print another book's title in production (Meera's bug), crash far away from the mistake, or be exploited by an attacker.
+
+### The same intentions, in Java
+
+Now write Meera's dangling-pointer situation in Java. There's no `free`, so the closest you can get is "the catalog stops referring to the book":
+
+<PredictOutput
+  id="gc1-no-dangling"
+  src="jvm/garbage-collection/why-automatic-memory-management/NoDanglingReferences.java"
+  options={[
+    { text: "The cart's Book is garbage: after the GCs it prints a different title or throws", why: "There's no way to free an object that is still referenced. inCart still refers to the Book, so every collection must keep it, intact." },
+    { text: "at least one GC; the cart's Book is intact (Dune, stock 3); the new int[6] is all zeros", correct: true, why: "Setting inCatalog to null removed one reference, not the object. inCart still leads to it, so the collector keeps it. The memory of the million temporary Books is reclaimed and reused, but every new object starts zeroed, so nothing old ever shows through." },
+    { text: "No GC runs, because the program never asked for one", why: "Nobody calls the collector in this program. It runs on its own when the heap (32 MB here) fills up with temporary Books." },
+    { text: "a NullPointerException, because inCatalog was set to null", why: "Only inCatalog is null. The program reads through inCart, which still refers to the Book." }
+  ]}
+>
+
+The program runs with a 32 MB heap and allocates a million temporary `Book`s, far more than fit. What does it print about the cart's `Book`, and about a brand-new `int[6]`?
+
+</PredictOutput>
+
+What to take away:
+
+- **`inCatalog = null` is not `free`.** It removes one reference. The object stays as long as *any* reference the program can still use leads to it, here `inCart`.
+- **The collector really ran** (at least once, while the loop filled the 32 MB heap) and reclaimed the temporary `Book`s, yet the cart's `Book` came through untouched.
+- **Reused memory is never seen with old contents.** Every new object's fields and every new array's elements start at their default value (0, `false`, `null`), so a new `int[6]` is all zeros even though its memory may have held a `Book` a moment ago.
+
+Two other C bugs from the list, and the use of a resource after closing it, have Java versions too. Each becomes a **defined exception** at the exact line:
+
+<CodeExample src="jvm/garbage-collection/why-automatic-memory-management/DefinedFailures.java" output />
+
+1. **Following a reference to nothing** throws `NullPointerException`, with a message naming the exact expression (`cart.book`). The detailed message is a JDK 14 feature ([JEP 358](https://openjdk.org/jeps/358)); variable names appear because this example was compiled with `-g`.
+2. **Writing past the end of an array** throws `ArrayIndexOutOfBoundsException`. In C the same write silently overwrites whatever sits next in memory (a *buffer overflow*).
+3. **Using a stream after `close()`** throws `IOException: Stream closed`. Note what this is *not*: the reader object is still alive and intact (something refers to it); it's the *resource* it wrapped that is closed. Closing resources stays your job in Java, which is why `try`-with-resources exists.
+
+### Seeing the collector work
+
+You never call the collector, but you can watch it. The JVM option `-Xlog:gc` prints one line per collection. This program allocates about 100 MB of 10 KB search results in a 32 MB heap:
+
+<CodeExample src="jvm/garbage-collection/why-automatic-memory-management/WatchTheCollector.java" output />
+
+One possible output (the number and timing of collections vary). Read one line from left to right:
+
+- `[0.015s]`: time since the JVM started. `[info][gc]`: log level and tag.
+- `GC(0)`: the collection's number. `Pause Young (Normal)`: the application was paused while the collector worked on the young part of the heap (the generational lesson explains "young"; "Normal" is G1's ordinary kind of young collection). `(G1 Evacuation Pause)`: why it ran; G1 is the default collector.
+- `17M->1M(32M)`: heap used before → after the collection (heap size). About 16 MB of dead search results were reclaimed; about 1 MB was still in use.
+- `0.255ms`: how long the pause took.
+
+The program allocated about three times its heap size and never freed anything by hand. Each collection took a fraction of a millisecond, because almost everything was garbage.
+
+<WhatIf q="Java had a free() method?">
+
+Then `inCart` could refer to freed memory, and Java would need either C's undefined behavior or a check on every field access to detect it. That's exactly what Java avoids. The closest thing in modern Java is the Foreign Function & Memory API (final in JDK 22, [JEP 454](https://openjdk.org/jeps/454); a "Newer Java" feature, no output shown here): memory allocated *outside* the heap through an `Arena` is freed when the arena is closed, and every access checks that the arena is still open, so a use-after-free becomes an exception instead of a corrupted read.
+
+</WhatIf>
+
+<Recap>
+
+- In C, freeing too early, twice or never are easy mistakes with undefined results.
+- In Java you can only drop references; the collector frees an object when no usable reference is left, and new memory always starts zeroed.
+- Null dereferences, out-of-bounds writes and use-after-close become defined exceptions. `-Xlog:gc` shows the collector doing the freeing.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: what a garbage collector has to do">
+
+The Java HotSpot VM's garbage collection tuning guide (JDK 21) defines the job in four operations:
+
+<Spec source={{ label: "Java SE 21 HotSpot GC Tuning Guide: What Is a Garbage Collector?", url: "https://docs.oracle.com/en/java/javase/21/gctuning/introduction-garbage-collection-tuning.html" }}>
+
+*"The garbage collector (GC) automatically manages the application's dynamic memory allocation requests."*
+
+*"A garbage collector performs automatic dynamic memory management through the following operations:"* *"Allocates from and gives back memory to the operating system."* *"Hands out that memory to the application as it requests it."* *"Determines which parts of that memory is still in use by the application."* *"Reclaims the unused memory for reuse by the application."*
+
+</Spec>
+
+Each operation maps to a part of the system you've met or will meet:
+
+<Figure caption="Teaching model of the four jobs. The allocator hands out memory (you saw TLABs and bump-the-pointer in the allocation lesson). The tracer starts from the roots and finds what's still in use (next lesson). The reclaimer turns everything else into free memory (the core-algorithms lesson). Underneath, the heap grows or shrinks by asking the operating system for memory.">
+
+```text
+                 new Book(...)                         -Xms / -Xmx limits
+ application ─────────────────► ALLOCATOR ◄── free memory ◄── RECLAIMER
+ threads                           │                              ▲
+   │ frames, statics …             ▼                              │ "everything not found"
+   └──────── roots ──────────► TRACER: "what is still in use?" ───┘
+                                   │
+                          operating system: reserve / commit / release memory
+```
+
+</Figure>
+
+- **Allocator.** Hands out memory for `new`. In HotSpot, mostly bump-the-pointer inside each thread's TLAB.
+- **Tracer.** Decides which objects are still in use. Every HotSpot collector does this by **tracing**: starting from *roots* (frames of live threads, static fields, …) and following references. The next lesson is all about it.
+- **Reclaimer.** Turns the memory of everything else into free memory: by listing the holes, by sliding live objects together, or by copying them elsewhere. That's the core-algorithms lesson.
+- **The operating system.** The heap's maximum is reserved at startup (`-Xmx`); the collector commits and may release memory within it.
+
+### What the specification says, and doesn't
+
+The Java Virtual Machine Specification describes the heap in two sentences that matter here:
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+*"Heap storage for objects is reclaimed by an automatic storage management system (known as a garbage collector); objects are never explicitly deallocated. The Java Virtual Machine assumes no particular type of automatic storage management system, and the storage management technique may be chosen according to the implementor's system requirements."*
+
+</Spec>
+
+Two promises and one freedom:
+
+- **Promise:** there *is* a garbage collector.
+- **Promise:** *objects are never explicitly deallocated.* There's no `free` in the language or in the bytecode instruction set. That one rule is what kills dangling pointers and double frees.
+- **Freedom:** *which* algorithm is used is up to the JVM. So "how Java collects garbage" is really "how HotSpot's collectors do it", and they differ.
+
+HotSpot 21 offers several collectors and picks one by default <Fidelity level="impl" label="HotSpot 21" />. The tuning guide's list for JDK 21: the **Serial** collector (one thread), the **Parallel** collector (several threads, aimed at throughput), **G1** (*"selected by default on most hardware and operating system configurations"*), and **ZGC** (very short pauses). Later lessons in this chapter take them one by one.
+
+<Recap>
+
+- A garbage collector allocates, decides what's still in use, reclaims the rest, and manages the heap's memory with the operating system.
+- JVMS §2.5.3 promises a collector and *no explicit deallocation*, and leaves the algorithm to the implementation.
+- HotSpot 21 has several collectors; G1 is the usual default.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: the cart's Book, from new to the end of main">
+
+Here's what happens to the cart's `Book` in `NoDanglingReferences`, one significant step at a time. (Where the steps say *the collector*, it's G1, the default in this run; the details of *how* it traces and moves objects come in the next two lessons.)
+
+<Steps>
+<Step title="1. new Book(&quot;Dune&quot;, 3)">
+
+**What:** the JVM takes 24 bytes from the thread's TLAB, zeroes them, writes the header, runs the constructor, and stores a reference in `inCatalog`. **Why:** allocation is the allocator's job; you saw each piece in <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does" />. **What changed:** one object on the heap; main's frame holds one reference to it. **Notice:** nothing records "who is responsible for freeing this". In C, that responsibility is the whole problem.
+
+</Step>
+<Step title="2. inCart = inCatalog">
+
+**What:** the reference value is copied into a second local variable. **Why:** assignment copies references, never objects. **What changed:** two variables, one object. **Notice:** in C, this is the moment a future dangling pointer is born, because both pointers now depend on nobody freeing too early.
+
+</Step>
+<Step title="3. inCatalog = null">
+
+**What:** the first variable stops referring to the object. **Why:** this is the most Java lets you do; there's no operation that destroys an object. **What changed:** one reference left, in `inCart`. **Notice:** the object is untouched. Had this been the *last* reference, the object would now be garbage, but still sitting in the heap until the next collection.
+
+</Step>
+<Step title="4. The loop fills the heap">
+
+**What:** a million temporary `Book`s are allocated; each becomes garbage when the next one replaces it in `sink`. **Why:** the program does what real code does: lots of short-lived objects. **What changed:** the young part of the 32 MB heap fills up, so allocation can't continue without reclaiming memory. **Notice:** the program never asks for a collection. Running out of free memory to allocate from is what triggers one.
+
+</Step>
+<Step title="5. A collection runs">
+
+**What:** the application threads are paused; the collector starts from the roots (main's frame holds `inCart` and the static field `sink`) and follows references to find what's still in use. **Why:** only reachable objects may be kept, and *every* reachable object must be kept. **What changed:** the cart's `Book` is found through `inCart`, and so is the one temporary `Book` currently in `sink`; the other temporary `Book`s aren't, so their memory becomes free. **Notice:** the collector may also **move** the cart's `Book` to another address and update `inCart` to match (G1 does that for young objects). Your code can't tell, because a Java reference isn't a number you can keep. The core-algorithms lesson shows a real run where an object moves.
+
+</Step>
+<Step title="6. The temporary Books' memory is reused">
+
+**What:** later `new Book(...)` calls are given memory that earlier, dead `Book`s occupied. **Why:** that's the point of reclaiming. **What changed:** fresh objects in recycled memory, each zeroed before its constructor runs. **Notice:** this is the moment Meera's C cache read another book's title. In Java, no reference to a dead `Book` survived, so nothing can read the recycled memory as the old object.
+
+</Step>
+<Step title="7. main prints, then returns">
+
+**What:** `inCart.title` is read: `Dune`, stock 3. Then `main` ends and the JVM exits. **Why:** the reference still leads to the same object, wherever it now is. **What changed:** when `main`'s frame is popped, nothing refers to the `Book` any more. **Notice:** nobody "frees" it at the end. The process exits and the operating system takes the whole heap back.
+
+</Step>
+</Steps>
+
+<Recap>
+
+- Dropping references is all your code does; a collection is triggered when allocation needs memory.
+- The collector keeps exactly what's reachable from the roots, may move it, and recycles the rest.
+- No reference to a reclaimed object can exist, so recycled memory is never misread.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Why Java can promise this: the language rules underneath">
+
+A collector can only be safe if it knows **every** reference the program holds, and the program can't create a reference out of thin air. Java's design guarantees both:
+
+- **References are opaque.** The JLS describes reference values as *"pointers to these objects, and a special null reference, which refers to no object"* (§4.3.1). But Java gives you no operation on them except comparing, copying and following: no pointer arithmetic, no turning an `int` into a reference, no taking the address of a field. So the collector can **move** objects and fix the references, and no hidden copy of an address can go stale.
+- **The types say where references are.** A field of type `Book` holds a reference; a field of type `int` never does. The JVM knows the type of every field and array element, and can work out from the bytecode which local variable slots hold references at each point of a method (HotSpot records this in *oop maps*, as the reachability lesson showed). So a collector can find references *precisely*, instead of guessing which numbers might be addresses.
+- **No explicit deallocation.** As JVMS §2.5.3 says, objects are never freed by the program. There's no `free`, `delete` or bytecode to do it.
+- **Every new object starts zeroed.** JLS §4.12.5: *"Each class variable, instance variable, or array component is initialized with a default value when it is created"*. Recycled memory never shows its past.
+- **Checked access.** Following `null` throws `NullPointerException`; an index outside an array throws `ArrayIndexOutOfBoundsException`; a cast to the wrong type throws `ClassCastException`. None of them can read memory that doesn't belong to the object.
+
+### What the collector does *not* manage
+
+The collector manages **heap memory** only. Two other things look similar and aren't:
+
+- **Resources** such as files, sockets and database connections. Their memory is on the heap, but the operating-system resource they hold isn't. Close them yourself, with `try`-with-resources. Waiting for the collector to notice the object is gone is unpredictable; that was the idea of `finalize()`, which is deprecated for removal since JDK 18 ([JEP 421](https://openjdk.org/jeps/421)). The reference-types lesson covers `Cleaner`, its replacement as a safety net.
+- **Native memory** used by the JVM itself, by direct buffers or by native libraries (<LessonLink to="jvm/runtime-data-areas/code-cache-and-direct-memory" />).
+
+<Mistake title="Calling System.gc() to 'clean up'">
+
+`System.gc()` is a request, not a command. Its Javadoc: *"Calling the gc method suggests that the Java Virtual Machine expend effort toward recycling unused objects"*, and *"There is no guarantee that this effort will recycle any particular number of unused objects, reclaim any particular amount of space, or complete at any particular time"*. On HotSpot it usually triggers a full, expensive collection, and it can't reclaim anything that's still reachable, which is where real leaks live. The lessons in this chapter use it only in small experiments that need a collection *now*.
+
+</Mistake>
+
+<Recap>
+
+- Opaque references, typed fields and slots, no explicit deallocation, zeroed new objects and checked access are what make automatic collection safe and precise.
+- The collector manages heap memory, not files or sockets: close those with `try`-with-resources.
+- `System.gc()` is only a suggestion and doesn't fix leaks.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="JVM and memory: spec versus HotSpot">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+The heap is reclaimed by a garbage collector; objects are never explicitly deallocated; the technique is the implementor's choice. The same section adds: *"If a computation requires more heap than can be made available by the automatic storage management system, the Java Virtual Machine throws an OutOfMemoryError."* So `OutOfMemoryError` is the one memory failure the specification promises, and it happens only after the collector couldn't make enough room. Which objects are reachable, and so may not be reclaimed, is defined by JLS §12.6.1 (<LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" />).
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "Java SE 21 HotSpot GC Tuning Guide: Available Collectors", url: "https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html" }}>
+
+HotSpot implements the specification with several interchangeable collectors (Serial, Parallel, G1 and ZGC in the JDK 21 guide). One is chosen at startup, by default from the machine's processors and memory ("ergonomics"), or explicitly with `-XX:+UseSerialGC`, `-XX:+UseParallelGC`, `-XX:+UseG1GC` or `-XX:+UseZGC`. The guide describes G1 as the collector *"selected by default on most hardware and operating system configurations"*. Every one of them is a **tracing** collector that may **move** objects: possible only because of the language rules in Layer 6.
+
+</Impl>
+</SpecVsImpl>
+
+<Recap>
+
+- Spec: a collector exists, nothing is freed explicitly, `OutOfMemoryError` only after the collector couldn't make room.
+- HotSpot 21: several tracing, moving collectors; G1 by default.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: one interface, many collectors">
+
+How can one JVM contain several collectors? Since JDK 10, HotSpot routes everything memory-related through one abstract class that every collector implements ([JEP 304](https://openjdk.org/jeps/304): *"The GC interface would be defined by the existing class CollectedHeap which every garbage collector needs to implement."*). Here is how the class describes itself, and two of its methods (actual source, `collectedHeap.hpp` at `jdk-21.0.11-ga`, [lines 43–46](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/collectedHeap.hpp#L43-L46), [lines 158–162](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/collectedHeap.hpp#L158-L162), [lines 186–194](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/collectedHeap.hpp#L186-L194) and [lines 357–360](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/collectedHeap.hpp#L357-L360), trimmed with `// …`):
+
+```cpp
+// A "CollectedHeap" is an implementation of a java heap for HotSpot.  This
+// is an abstract class: there may be many different kinds of heaps.  This
+// class defines the functions that a heap must implement, and contains
+// infrastructure common to all heaps.
+// …
+  // Raw memory allocation facilities
+  // The obj and array allocate methods are covers for these methods.
+  // mem_allocate() should never be
+  // called to allocate TLABs, only individual objects.
+  virtual HeapWord* mem_allocate(size_t size,
+// …
+  enum Name {
+    None,
+    Serial,
+    Parallel,
+    G1,
+    Epsilon,
+    Z,
+    Shenandoah
+  };
+// …
+  // Perform a collection of the heap; intended for use in implementing
+  // "System.gc".  This probably implies as full a collection as the
+  // "CollectedHeap" supports.
+  virtual void collect(GCCause::Cause cause) = 0;
+```
+
+Read it as the four jobs from Layer 4, in C++:
+
+- `mem_allocate` is the **allocator** entry for objects that don't fit in a TLAB (<LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" /> traced the path into it).
+- `collect` is what `System.gc()` ends up calling. The comment's *"probably implies as full a collection as the "CollectedHeap" supports"* is the implementation's side of `System.gc()`'s weak promise.
+- `enum Name` lists the heap implementations HotSpot 21's source knows: one per collector. **Epsilon** ([JEP 318](https://openjdk.org/jeps/318), JDK 11) is the honest extreme: it allocates and never reclaims anything, so a program runs until the heap is full and then fails with `OutOfMemoryError`. It exists for testing and measurement: "what would this program cost with no GC work at all?" **Shenandoah** is in the list because the source contains it; whether a particular JDK build includes it depends on the vendor.
+
+<History title="Where garbage collection comes from">
+
+Automatic memory reclamation is much older than Java: John McCarthy described it for Lisp in his 1960 paper *Recursive Functions of Symbolic Expressions and Their Computation by Machine, Part I* ([PDF](http://www-formal.stanford.edu/jmc/recursive.pdf)). Java (1995) brought it into mainstream application programming. What changed since is not the idea but the engineering: generations, parallel and concurrent collection, regions, and pause times measured in milliseconds or less, which is what the rest of this chapter is about.
+
+</History>
+
+<Recap>
+
+- In HotSpot, every collector implements `CollectedHeap` (JEP 304, JDK 10): allocation entry points, `collect`, and the rest.
+- `System.gc()` reaches `CollectedHeap::collect`, which "probably" does a full collection.
+- Epsilon (JDK 11) is a collector that never collects: useful to measure what GC work costs.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="The price: CPU, pauses, memory and promptness">
+
+The tuning guide is blunt about the deal: *"The purpose of a garbage collector is to free the application developer from manual dynamic memory management. The developer is freed of the requirement to match allocations with deallocations and closely take care of the lifetimes of allocated dynamic memory. This completely eliminates some classes of errors related to memory management at the cost of some additional runtime overhead."* ([JDK 21 GC tuning guide, introduction](https://docs.oracle.com/en/java/javase/21/gctuning/introduction-garbage-collection-tuning.html))
+
+What is that overhead, concretely? The guide names the measures (from its [Garbage Collector Implementation](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-collector-implementation1.html) chapter): **throughput** (*"the percentage of total time not spent in garbage collection considered over long periods of time"*), **latency** (*"the responsiveness of an application. Garbage collection pauses affect the responsiveness of applications."*), **footprint** (*"the working set of a process"*) and **promptness** (*"the time between when an object becomes dead and when the memory becomes available"*).
+
+### Memory headroom is the main dial
+
+The same Bookshelf search handler, run twice: 200,000 requests of about 10 KB each (2 GB allocated in total), with only the last 200 results (about 2 MB) kept. First with a 16 MB heap, then with a 512 MB heap.
+
+<ThinkFirst answer={<>
+In this run: about <strong>470 collections and over 100 ms</strong> of GC time with 16 MB, but only <strong>10 collections and about 5 ms</strong> with 512 MB. The live data is the same 2 MB in both runs. What changes is how much garbage can pile up between collections: a collection is needed every time the free space is used up, so more spare memory means fewer collections, and since each collection's cost depends mostly on what's live (next two lessons), fewer collections means less total work.
+</>}>
+
+The live data is identical. Will the bigger heap need about the same number of collections, a few times fewer, or many times fewer?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/garbage-collection/why-automatic-memory-management/ChurnSmallHeap.java" output />
+
+<CodeExample src="jvm/garbage-collection/why-automatic-memory-management/ChurnLargeHeap.java" output />
+
+One possible output each (counts and times vary between runs and machines; compare their size). This is the fundamental trade of garbage collection: **you buy CPU time with memory.** To run efficiently, a garbage-collected program needs spare heap well beyond its live data, as these two runs show; a C program can give each block back the moment it's done.
+
+### The other costs
+
+- **Pauses.** Most collectors stop the application for at least part of their work. The 0.1–0.3 ms pauses in `WatchTheCollector` are harmless; a multi-second full collection in a web server is not. The stop-the-world lesson goes deeper.
+- **Promptness and predictability.** Memory comes back *at the next collection*, not at a statement you choose. For heap memory that's fine. For resources it isn't: that's why you close files yourself.
+- **Leaks are still possible.** The collector keeps everything *reachable*. An unbounded static cache or a listener that's never removed keeps objects reachable forever; the collector can't know you'll never use them. Priya's bug in <LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" /> is the classic one, and the leak lesson in this chapter goes deeper.
+
+<Mistake title="Setting variables to null everywhere 'to help the GC'">
+
+A habit carried over from manual memory management. Local variables stop mattering when the method returns (and, in compiled code, even earlier). Nulling **fields** of long-lived objects, or removing entries from long-lived collections, does matter: that removes a real path.
+
+</Mistake>
+
+<Recap>
+
+- The deal: whole classes of memory bugs disappear, in exchange for runtime overhead.
+- The overhead shows up as throughput, latency (pauses), footprint and promptness.
+- More heap headroom means fewer collections for the same live data: you trade memory for CPU. Leaks of reachable objects remain your problem.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Gowtham sizes the heap">
+
+Gowtham's first task on Bookshelf's Java search service: it uses noticeably more CPU than expected. The team had set `-Xmx64m` "to save memory". He adds `-Xlog:gc` and sees a young pause every few hundred milliseconds, each tiny, but adding up. Following Meera's advice ("measure before you tune"), he raises the heap to 512 MB in a test environment and reruns the same load: far fewer collections, lower CPU, the same live data. He writes it down as the trade it is: *more memory, less GC work*. The reading-GC-logs lesson later in this chapter turns this into a method.
+
+</Scenario>
+
+- **Every Java service you run** has a heap size and a collector; `-Xlog:gc` is the first thing to look at when CPU or latency looks wrong.
+- **Code review:** look for resources not closed with `try`-with-resources, `System.gc()` calls, and unbounded long-lived collections. Not for missing `free`s.
+- **Native code and off-heap memory** (JNI, direct buffers, the FFM API) bring manual lifetimes back; there, the C rules apply again.
+- **Connections:** the next lesson shows how the collector finds what's alive; then the core algorithms, generations, pauses and G1.
+
+### Check your understanding
+
+<Quiz
+  id="gc1-why-safe"
+  options={[
+    { text: "The JVM checks every field access to see whether the object was freed", why: "No such check exists. It isn't needed, because nothing can free an object that's still referenced." },
+    { text: "Objects are never explicitly deallocated, and the collector reclaims an object only when no reference the program can use leads to it", correct: true, why: "JVMS §2.5.3 forbids explicit deallocation; reachability rules decide when memory may be reused. So no reference to reclaimed memory can exist." },
+    { text: "Java objects are never moved, so a reference stays valid forever", why: "HotSpot's collectors do move objects; the collector updates the references. Not moving isn't what makes Java safe." },
+    { text: "The garbage collector runs after every statement", why: "It runs when allocation needs memory (or on request). Between collections, garbage just sits in the heap." }
+  ]}
+>
+
+Why can't a Java program read a reclaimed object's memory, the way Meera's C cache did?
+
+</Quiz>
+
+<Quiz
+  id="gc1-spot-the-bug"
+  options={[
+    { text: "Nothing is wrong: the GC will close the file when the Report is collected", why: "The collector manages heap memory, not file handles, and it runs only when memory is needed. The file can stay open indefinitely; with enough reports, the process runs out of file descriptors." },
+    { text: "The FileReader is never closed; heap memory is managed for you, but the operating-system file handle isn't", correct: true, why: "Use try (var in = new BufferedReader(new FileReader(path))) { … } so the file is closed when the block ends, on success or exception. Waiting for garbage collection to close resources is what deprecated finalize() tried, and failed, to do." },
+    { text: "report = null leaves a dangling pointer", why: "In Java it only removes one reference. There are no dangling references." },
+    { text: "System.gc() should be called after report = null", why: "That only suggests a collection, can't close files itself, and usually triggers a costly full GC." }
+  ]}
+>
+
+Spot the bug:
+
+```java
+Report load(String path) throws IOException {
+    BufferedReader in = new BufferedReader(new FileReader(path));
+    Report report = Report.parse(in.readLine());
+    return report;            // "the GC cleans up the reader"
+}
+```
+
+</Quiz>
+
+<Quiz
+  id="gc1-headroom"
+  options={[
+    { text: "It will use about the same CPU for GC: the live data hasn't changed", why: "The real runs show the opposite: with the same 2 MB live, 16 MB needed ~470 collections, 512 MB about 10." },
+    { text: "It will need more collections, because collections happen whenever the free space runs out", correct: true, why: "Less headroom means the free space is used up sooner, so collections are more frequent; each still costs roughly what the live data costs. Memory and GC CPU time trade against each other." },
+    { text: "It will throw OutOfMemoryError, because 2 GB are allocated in total", why: "Allocated-in-total doesn't matter, only what's live at once: 2 MB fits easily." },
+    { text: "Fewer collections, because a small heap is faster to scan", why: "Each collection may be cheap, but there are many more of them." }
+  ]}
+>
+
+A service allocates 2 GB over its run but never has more than 2 MB live. You shrink its maximum heap from 512 MB to 16 MB. What happens to its garbage collection?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What problems does garbage collection solve, and what does it cost?" level="Junior" followUp="Can a Java program still leak memory?">
+
+Manual memory management makes three classic bugs easy: forgetting to free (a leak), freeing while a pointer is still in use (a dangling pointer, use-after-free) and freeing twice (double free); the last two are undefined behavior in C and can corrupt data or be exploited. In Java, objects are never explicitly deallocated (JVMS §2.5.3); the collector reclaims an object only once it's unreachable, so dangling pointers and double frees can't happen, and new objects always start zeroed. The cost is runtime overhead: CPU time for collections, pauses (latency), extra memory headroom (footprint) and memory that comes back only at the next collection (promptness). For the follow-up: yes. If objects stay reachable but are never used again (an unbounded static cache, an unremoved listener, a `ThreadLocal` on a pool thread), the collector must keep them. That's the Java form of a leak: a forgotten path rather than a forgotten `free`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Does the Java specification say how garbage collection works?" level="Mid" followUp="Why does it matter that Java references are opaque?">
+
+No. JVMS §2.5.3 says heap storage is reclaimed by a garbage collector, that objects are never explicitly deallocated, and that the JVM assumes no particular kind of automatic storage management. JLS §12.6 defines reachability, which bounds what may be reclaimed. Everything else (tracing vs other techniques, moving or not, generations, concurrency) is the implementation's choice; HotSpot 21 offers Serial, Parallel, G1 (default on most machines) and ZGC, all implementing the internal `CollectedHeap` interface (JEP 304). For the follow-up: because Java has no pointer arithmetic and no way to turn numbers into references, the JVM knows every reference precisely and can move objects and update the references. That's what makes compacting and copying collectors possible.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Pick the heap for a batch job">
+
+Ashwin runs a nightly import job with `-Xmx16m`. Like `ChurnSmallHeap`, it allocates gigabytes in total but keeps only about 2 MB live. (1) Using the two real runs in Layer 9, predict what happens to the number of collections and GC time if he raises the limit to 512 MB. (2) Name one cost of doing so. (3) What would you check first if, after the change, memory still grew without bound?
+
+<Hint n={1}>What triggers a collection, and how often does that happen when the free space is 30 times larger?</Hint>
+
+<Hint n={2}>Unbounded growth with a big heap is not a headroom problem. What keeps objects alive?</Hint>
+
+<Solution>
+
+(1) Many fewer collections and much less GC time: in the verified runs, the same workload went from about 470 collections (over 100 ms of GC) at 16 MB to 10 collections (about 5 ms) at 512 MB, because a collection is needed whenever the free space is used up and the live data (2 MB) is the same. (2) Footprint: the process may now use up to 512 MB of memory, which matters if many processes share a machine or a container's memory limit is tight. Promptness also changes: garbage lingers longer between collections. (3) Growth without bound means objects stay **reachable**: a leak. More heap only delays the `OutOfMemoryError`. Look at what grows (`jcmd <pid> GC.class_histogram`, twice) and which path keeps it alive (a heap dump), as in the reachability lesson.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`inCatalog = null;   // in NoDanglingReferences`}>
+
+1. **Language:** an assignment of the null reference to a local variable. It removes one reference; it does not touch the object (Java has no way to destroy an object, JVMS §2.5.3).
+2. **Bytecode/frame:** `aconst_null`, `astore` into the variable's slot in `main`'s frame. The other slot, `inCart`, still holds a reference to the same `Book`.
+3. **Reachability:** the `Book` is still reachable through `inCart`, a local variable of a live thread's frame, so every collection must keep it.
+4. **GC:** when allocation fills the heap, the collector traces from the roots, finds the `Book` through `inCart`, keeps it (possibly moving it and updating `inCart`), and reclaims the unreachable temporary `Book`s.
+5. **Contrast with C:** the C version would be `free(inCatalog)`, after which `inCart` dangles and reading it is undefined behavior. In Java, the equivalent bug can't be written.
+
+</TraceThisLine>
+
+<Summary>
+
+- Manual memory management invites **leaks**, **dangling pointers** (use-after-free) and **double frees**; the last two are undefined behavior in C.
+- Java removes them by design: objects are **never explicitly deallocated** (JVMS §2.5.3), references are opaque and typed, new objects start zeroed, and bad accesses throw defined exceptions.
+- A **garbage collector** allocates, decides what's still in use (by tracing from roots), reclaims the rest and manages the heap with the OS. The algorithm is the JVM's choice; HotSpot 21 offers Serial, Parallel, G1 (default) and ZGC behind one `CollectedHeap` interface.
+- The price is runtime overhead: **throughput, latency, footprint, promptness**. More heap headroom means fewer collections for the same live data (real runs: about 470 vs 10).
+- The collector manages heap memory only: close resources yourself, and remember that reachable-but-unused objects are still leaks.
+
+</Summary>
+
+</Layer>

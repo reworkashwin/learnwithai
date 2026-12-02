@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/SpreadBits.java",
+  "command": "java SpreadBits.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:06.973Z",
+  "exitCode": 0,
+  "stdout": "h          = 01110101 01110000 10100001 11000110  (1970315718)\nh >>> 16   = 00000000 00000000 01110101 01110000  (30064)\nh ^ (h>>>16) 01110101 01110000 11010100 10110110  (1970328758)\nn - 1      = 00000000 00000000 00000000 00001111  (15)\nindex      = 00000000 00000000 00000000 00000110  (6)\n\nwithout spreading, index would be 6\n",
+  "stderr": "",
+  "nondeterministic": false
+}

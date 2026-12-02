@@ -1,0 +1,11 @@
+{
+  "file": "_fixtures/jvm-memory/JvmMemoryFixture.java",
+  "command": "java JvmMemoryFixture.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:40:04.239Z",
+  "exitCode": 0,
+  "stdout": "== preset 1\n500\n510\nDune\n2\n== preset 2\n2\n1\n== preset 3\nEmma\n== preset 4\nfalse\ntrue\n== preset 5\nNullPointerException\n== preset 6\nDune\n",
+  "stderr": "",
+  "nondeterministic": false
+}

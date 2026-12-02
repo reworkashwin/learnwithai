@@ -1,0 +1,15 @@
+{
+  "file": "_fixtures/servlet/ServletLifecycleFixture.java",
+  "command": "java -cp <tomcat jars> ServletLifecycleFixture.java",
+  "deps": [
+    "org.apache.tomcat.embed:tomcat-embed-core:11.0.29",
+    "org.apache.tomcat:tomcat-annotations-api:11.0.29"
+  ],
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T02:47:20.849Z",
+  "exitCode": 0,
+  "stdout": "CONTAINER: start\nHealthServlet: constructor\nHealthServlet: init() (load-on-startup=1)\nCONTAINER: started\nCLIENT: GET /books\nBookServlet: constructor (container creates the instance)\nBookServlet: init(ServletConfig) servlet-name=books\nBookServlet: service(GET /books)\nBookServlet: doGet\nCLIENT: <- 200 Dune\nCLIENT: GET /books\nBookServlet: service(GET /books)\nBookServlet: doGet\nCLIENT: <- 200 Dune\nCLIENT: POST /books\nBookServlet: service(POST /books)\nBookServlet: doPost\nCLIENT: <- 201\nCLIENT: GET /health\nCLIENT: <- 200 UP\nCONTAINER: stop\nBookServlet: destroy()\nHealthServlet: destroy()\nCONTAINER: stopped\nINFO: requests were handled by 3 pooled worker thread(s), named like \"http-nio-auto-N-exec-N\"\n",
+  "stderr": "ServletLifecycleFixture.java:84: warning: [deprecation] addServletMappingDecoded(String,String,boolean) in Context has been deprecated\n        ctx.addServletMappingDecoded(\"/books\", \"books\", false);\n           ^\nServletLifecycleFixture.java:87: warning: [deprecation] addServletMappingDecoded(String,String,boolean) in Context has been deprecated\n        ctx.addServletMappingDecoded(\"/health\", \"health\", false);\n           ^\n2 warnings\n",
+  "nondeterministic": false
+}

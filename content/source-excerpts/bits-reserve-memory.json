@@ -1,0 +1,192 @@
+{
+  "id": "bits-reserve-memory",
+  "file": "java/nio/Bits.java",
+  "from": 109,
+  "to": 178,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/nio/Bits.java#L109-L178",
+  "rows": [
+    {
+      "line": 109,
+      "text": "static void reserveMemory(long size, long cap) {"
+    },
+    {
+      "line": 110,
+      "text": "// …"
+    },
+    {
+      "line": 116,
+      "text": "    // optimist!"
+    },
+    {
+      "line": 117,
+      "text": "    if (tryReserveMemory(size, cap)) {"
+    },
+    {
+      "line": 118,
+      "text": "        return;"
+    },
+    {
+      "line": 119,
+      "text": "    }"
+    },
+    {
+      "line": 120,
+      "text": "// …"
+    },
+    {
+      "line": 121,
+      "text": "    final JavaLangRefAccess jlra = SharedSecrets.getJavaLangRefAccess();"
+    },
+    {
+      "line": 122,
+      "text": "    boolean interrupted = false;"
+    },
+    {
+      "line": 123,
+      "text": "    try {"
+    },
+    {
+      "line": 124,
+      "text": "// …"
+    },
+    {
+      "line": 125,
+      "text": "        // Retry allocation until success or there are no more"
+    },
+    {
+      "line": 126,
+      "text": "        // references (including Cleaners that might free direct"
+    },
+    {
+      "line": 127,
+      "text": "        // buffer memory) to process and allocation still fails."
+    },
+    {
+      "line": 128,
+      "text": "        boolean refprocActive;"
+    },
+    {
+      "line": 129,
+      "text": "        do {"
+    },
+    {
+      "line": 130,
+      "text": "            try {"
+    },
+    {
+      "line": 131,
+      "text": "                refprocActive = jlra.waitForReferenceProcessing();"
+    },
+    {
+      "line": 132,
+      "text": "// …"
+    },
+    {
+      "line": 136,
+      "text": "            }"
+    },
+    {
+      "line": 137,
+      "text": "            if (tryReserveMemory(size, cap)) {"
+    },
+    {
+      "line": 138,
+      "text": "                return;"
+    },
+    {
+      "line": 139,
+      "text": "            }"
+    },
+    {
+      "line": 140,
+      "text": "        } while (refprocActive);"
+    },
+    {
+      "line": 141,
+      "text": ""
+    },
+    {
+      "line": 142,
+      "text": "        // trigger VM's Reference processing"
+    },
+    {
+      "line": 143,
+      "text": "        System.gc();"
+    },
+    {
+      "line": 144,
+      "text": "// …"
+    },
+    {
+      "line": 154,
+      "text": "        long sleepTime = 1;"
+    },
+    {
+      "line": 155,
+      "text": "        int sleeps = 0;"
+    },
+    {
+      "line": 156,
+      "text": "        while (true) {"
+    },
+    {
+      "line": 157,
+      "text": "            if (tryReserveMemory(size, cap)) {"
+    },
+    {
+      "line": 158,
+      "text": "                return;"
+    },
+    {
+      "line": 159,
+      "text": "            }"
+    },
+    {
+      "line": 160,
+      "text": "            if (sleeps >= MAX_SLEEPS) {"
+    },
+    {
+      "line": 161,
+      "text": "                break;"
+    },
+    {
+      "line": 162,
+      "text": "            }"
+    },
+    {
+      "line": 163,
+      "text": "// …"
+    },
+    {
+      "line": 172,
+      "text": "        }"
+    },
+    {
+      "line": 173,
+      "text": "// …"
+    },
+    {
+      "line": 174,
+      "text": "        // no luck"
+    },
+    {
+      "line": 175,
+      "text": "        throw new OutOfMemoryError"
+    },
+    {
+      "line": 176,
+      "text": "            (\"Cannot reserve \""
+    },
+    {
+      "line": 177,
+      "text": "             + size + \" bytes of direct buffer memory (allocated: \""
+    },
+    {
+      "line": 178,
+      "text": "             + RESERVED_MEMORY.get() + \", limit: \" + MAX_MEMORY +\")\");"
+    }
+  ]
+}

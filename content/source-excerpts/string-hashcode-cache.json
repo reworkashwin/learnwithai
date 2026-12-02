@@ -1,0 +1,68 @@
+{
+  "id": "string-hashcode-cache",
+  "file": "java/lang/String.java",
+  "from": 2347,
+  "to": 2367,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/String.java#L2347-L2367",
+  "rows": [
+    {
+      "line": 2347,
+      "text": "public int hashCode() {"
+    },
+    {
+      "line": 2348,
+      "text": "// …"
+    },
+    {
+      "line": 2356,
+      "text": "    int h = hash;"
+    },
+    {
+      "line": 2357,
+      "text": "    if (h == 0 && !hashIsZero) {"
+    },
+    {
+      "line": 2358,
+      "text": "        h = isLatin1() ? StringLatin1.hashCode(value)"
+    },
+    {
+      "line": 2359,
+      "text": "                       : StringUTF16.hashCode(value);"
+    },
+    {
+      "line": 2360,
+      "text": "        if (h == 0) {"
+    },
+    {
+      "line": 2361,
+      "text": "            hashIsZero = true;"
+    },
+    {
+      "line": 2362,
+      "text": "        } else {"
+    },
+    {
+      "line": 2363,
+      "text": "            hash = h;"
+    },
+    {
+      "line": 2364,
+      "text": "        }"
+    },
+    {
+      "line": 2365,
+      "text": "    }"
+    },
+    {
+      "line": 2366,
+      "text": "    return h;"
+    },
+    {
+      "line": 2367,
+      "text": "}"
+    }
+  ]
+}

@@ -1,0 +1,529 @@
+<Layer n={1} title="Out of memory, with the heap half empty">
+
+<Scenario title="Priya's pricing rules">
+
+Bookshelf's marketing team wants to write discount rules themselves: *"20% off science fiction on Fridays"*. Priya builds a feature that turns each rule into a small Java class at run time and loads it with its own fresh class loader, so a rule can be replaced without restarting the shop. It works beautifully in testing.
+
+In production the rules are edited all day long. Late in the evening the shop goes down with:
+
+`java.lang.OutOfMemoryError: Metaspace`
+
+Priya opens the monitoring dashboard, expecting a full heap. The heap is at **40%**. Plenty of room for objects. *"How can the JVM be out of memory when the heap is half empty? What is 'Metaspace', and what was filling it?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Objects live in the heap, but <strong>classes themselves</strong> need memory too: their methods' bytecode, their field and method descriptions, their constant pool. The JVM specification calls the area that holds them the <strong>method area</strong>. In HotSpot since JDK 8, that class data lives in <strong>Metaspace</strong>, which is <strong>native memory outside the heap</strong>, with its own limit. Every rule Priya loaded was a new class with new metadata. If the old loaders are never freed, Metaspace keeps growing, no matter how empty the heap is.
+</>}>
+
+Every time a rule changes, Priya's code defines one more class. A class isn't an object you created with `new`. Where do you think its bytecode and its method descriptions are stored? Would they count against the heap size you set with `-Xmx`?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: blueprints and products">
+
+<Analogy
+  title="A factory's drawing office and its warehouse"
+  breaks={<>In a factory, the blueprints and the products are separate things. In HotSpot, some class-related data does live in the warehouse: each class's <code>Class</code> object, its static field values (stored inside the <code>Class</code> object) and its string literals are ordinary heap objects (Layer 6). And a blueprint here can be thrown away only together with every other blueprint from the same supplier (its class loader).</>}
+>
+
+A furniture factory has two very different storage rooms. The **warehouse** holds the products: thousands of chairs and tables, coming and going all day. The **drawing office** holds the **blueprints**: one for each kind of product, describing its parts and how to assemble it. There's one blueprint per *kind* of chair, no matter how many chairs are built from it.
+
+If a designer keeps adding new blueprints and never throws old ones away, the drawing office fills up, even if the warehouse is half empty.
+
+</Analogy>
+
+In the JVM:
+
+- **The warehouse** is the **<Term id="heap">heap</Term>**: every object and array, created with `new`, reclaimed by the garbage collector.
+- **The drawing office** is the **<Term id="method-area">method area</Term>**: the run-time data area where the JVM keeps what it knows about each loaded class: its methods and their bytecode, its fields, and its **<Term id="run-time-constant-pool">run-time constant pool</Term>**, the run-time version of the class file's constant pool.
+- **One blueprint per class**, not per object: a million `Book` objects share one `Book` entry in the method area.
+
+The method area is an idea from the specification. Each JVM implements it its own way. In HotSpot, the JVM we use, it's called **<Term id="metaspace">Metaspace</Term>**: memory that HotSpot takes **directly from the operating system, outside the heap**, so `-Xmx` doesn't limit it. Before JDK 8, HotSpot used a different design, the **<Term id="permgen">permanent generation (PermGen)</Term>**, which you'll still find in old blog posts and old startup scripts.
+
+<Recap>
+
+- **Heap** = objects. **Method area** = per-class data: bytecode, fields, methods, run-time constant pool. Both are shared by all threads.
+- One entry per **class**, not per object.
+- **HotSpot** implements the method area as **Metaspace**, native memory outside the heap (since JDK 8). Before that: **PermGen**.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Watch Metaspace grow and shrink">
+
+The JVM reports its memory areas as **memory pools**. In the overview lesson you listed them; two are about class metadata:
+
+<CodeExample src="jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/MemoryPools.java" output />
+
+`Metaspace` and `Compressed Class Space` are both of type **Non-heap memory**. (The three `CodeHeap` pools are the code cache: the next lesson.)
+
+Now let's do what Priya's feature does: define the **same** class 2,000 times, each time with a new class loader, and watch those two pools.
+
+<CodeExample src="jvm/runtime-data-areas/method-area-and-metaspace/MetaspaceGrowth.java" output />
+
+Here's what happened, step by step:
+
+- **At start**, a few hundred KB of Metaspace are in use: the classes the JDK needed to start and run `main`.
+- **After 2,000 definitions**, Metaspace grew by roughly 2.5 MB, and `Compressed Class Space` by roughly 1 MB. Each `OneShotLoader` defined its own `Plugin`, and each of those is a **separate class** (a class is its name plus its defining loader, as you saw in the <LessonLink to="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need">custom class loaders lesson</LessonLink>), so each needed its own metadata. (The `Metaspace` pool reports the total, so it includes the class space.)
+- **After dropping the list and a GC**, usage fell back close to the start, and the JVM reports 2,000 classes **unloaded**. Once nothing referenced the loaders, the garbage collector could unload their classes, and HotSpot freed their metadata.
+
+The exact KB figures change from run to run (that's why the output is marked "one possible output"), but the shape doesn't: **classes cost Metaspace; unloading gives it back.**
+
+### What happens when it's full
+
+By default HotSpot doesn't limit Metaspace (Layer 7). Production systems often set a limit with `-XX:MaxMetaspaceSize`. Let's set a small one and never release the classes:
+
+<PredictOutput id="metaspace-full" src="jvm/runtime-data-areas/method-area-and-metaspace/MetaspaceFull.java">
+
+The program runs with `-XX:MaxMetaspaceSize=32m` and keeps every class it defines in a list. The heap is the default size (much bigger than 32 MB). Before revealing: which error will it hit, and roughly when?
+
+</PredictOutput>
+
+- **`OutOfMemoryError: Metaspace`**, exactly Priya's error. The heap never came close to full.
+- **Only about 5,300 classes fit** in this run (the exact count changes a little between runs and platforms). That's fewer than you might expect, and the two memory figures explain why. **Used** is about 7 MB, roughly 1.3 KB per class, but **committed** has reached the full 32 MB, about 6 KB per class. *Committed* memory is memory HotSpot has actually taken from the operating system for Metaspace; *used* is the part filled with metadata. HotSpot hands each class loader its own pieces of memory (Layer 7), and a loader that defines one tiny class still gets a whole piece, mostly empty. The limit counts committed memory, as the GC tuning guide says in Layer 7: *"The -XX:MaxMetaspaceSize applies to the sum of the committed compressed class space and the space for the other class metadata."* So 5,300 one-class loaders fill 32 MB while less than a quarter of it holds real metadata.
+- **The list is the leak.** `kept` holds every `Class`, each `Class` keeps its loader alive, and a loader's classes can't be unloaded while the loader is reachable. Priya's code had the same problem: an old map of compiled rules was never cleared.
+
+<Recap>
+
+- `Metaspace` and `Compressed Class Space` are **non-heap** pools; you can watch them with `MemoryPoolMXBean`.
+- Defining classes grows them; unloading classes (when their loader becomes unreachable) shrinks them.
+- If metadata can't be allocated within `-XX:MaxMetaspaceSize`, HotSpot throws `OutOfMemoryError: Metaspace`, regardless of free heap.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="What the specification says">
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.4 Method Area", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.4" }}>
+
+*"The Java Virtual Machine has a method area that is shared among all Java Virtual Machine threads. The method area is analogous to the storage area for compiled code of a conventional language or analogous to the "text" segment in an operating system process. It stores per-class structures such as the run-time constant pool, field and method data, and the code for methods and constructors, including the special methods used in class and interface initialization and in instance initialization (§2.9)."*
+
+*"The method area is created on virtual machine start-up. Although the method area is logically part of the heap, simple implementations may choose not to either garbage collect or compact it. This specification does not mandate the location of the method area or the policies used to manage compiled code."*
+
+</Spec>
+
+Sentence by sentence:
+
+- **"shared among all … threads"**: like the heap, and unlike stacks and pc registers. Every thread runs the same `Book.getTitle()` bytecode from the same place.
+- **"analogous to … the 'text' segment"**: in a C program, the compiled machine code sits in a read-only part of the process called the text segment. The method area is the JVM's equivalent: where the code lives.
+- **"per-class structures such as the run-time constant pool, field and method data, and the code for methods and constructors"**: the drawing office's contents. "Special methods" means `<clinit>` (static initialization) and `<init>` (constructors).
+- **"logically part of the heap"**: a surprise. In the specification's model, the method area belongs to the heap. But the next words give implementations total freedom: they don't have to collect it, and *"this specification does not mandate the location of the method area"*. HotSpot uses that freedom to put it **outside** the Java heap.
+
+The specification continues: the method area may be fixed-size or grow and shrink, need not be contiguous, may be configurable, and *"If memory in the method area cannot be made available to satisfy an allocation request, the Java Virtual Machine throws an OutOfMemoryError."* That's the rule Priya ran into.
+
+### The run-time constant pool
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.5 Run-Time Constant Pool", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.5" }}>
+
+*"A run-time constant pool is a per-class or per-interface run-time representation of the constant_pool table in a class file (§4.4). It contains several kinds of constants, ranging from numeric literals known at compile-time to method and field references that must be resolved at run-time. The run-time constant pool serves a function similar to that of a symbol table for a conventional programming language, although it contains a wider range of data than a typical symbol table."*
+
+*"Each run-time constant pool is allocated from the Java Virtual Machine's method area (§2.5.4). The run-time constant pool for a class or interface is constructed when the class or interface is created (§5.3) by the Java Virtual Machine."*
+
+</Spec>
+
+You know the class file's **<Term id="constant-pool">constant pool</Term>**: the numbered table that `javap -v` prints (`#7 = String #8 // Dune`). When a class is loaded, the JVM builds a run-time version of it, **one per class**, in the method area. It holds two kinds of entries (JVMS §5.1): **static constants** such as numbers and strings, and **<Term id="symbolic-reference">symbolic references</Term>** such as "method `report()V` of class `WhereAmI`", which **<Term id="resolution">resolution</Term>** later turns into direct references (the linking lesson).
+
+<Recap>
+
+- **Spec:** the method area is shared, holds per-class structures (run-time constant pool, field and method data, method code), and is "logically part of the heap", but its location and management are left to the implementation (§2.5.4).
+- **Spec:** if it can't satisfy an allocation, the JVM throws `OutOfMemoryError`.
+- **Spec:** each class gets a run-time constant pool, built from its class file when the class is created, allocated in the method area (§2.5.5).
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: what a new class adds to memory">
+
+Let's follow one `OneShotLoader().define()` call from `MetaspaceGrowth` and see what lands where. (Step 4 goes one step further than `MetaspaceGrowth` does, to show what would happen if `Plugin`'s code ran.) The spec says *what* must exist; HotSpot decides *where*. Each step says which is which.
+
+<Steps>
+<Step title="defineClass hands the bytes to the JVM">
+
+**What:** `defineClass("MetaspaceGrowth$Plugin", BYTES, …)` reaches the native method `ClassLoader.defineClass1`, and the JVM's C++ code takes over (you'll see the declaration in Layer 8). **Why:** only the JVM can create classes. **What changed:** nothing yet; the JVM starts parsing the bytes. **Notice:** the bytes are an ordinary `byte[]` **on the heap**. They're only *input*: the class won't point back to them.
+
+</Step>
+<Step title="The class's structures are built in the method area">
+
+**What:** the JVM parses the class file and builds its internal representation: the class itself, its methods (with their bytecode copied in), its fields and its run-time constant pool. **Why:** JVMS §5.3: creating a class means *"the construction of an implementation-specific internal representation of C in the method area"*. **What changed:** <Fidelity level="impl" label="HotSpot" /> HotSpot allocates these structures from the defining loader's own part of Metaspace. The core class structure (HotSpot calls it a `Klass`) goes into the **compressed class space**; methods, bytecode and the constant pool go into the rest of Metaspace. That's why both pools grew in our run. **Notice:** `Plugin` is tiny, yet it costs on the order of a kilobyte of metadata. Real classes with many methods cost far more.
+
+</Step>
+<Step title="The Class object is created on the heap">
+
+**What:** the JVM creates the `java.lang.Class` object for the new class: the **<Term id="class-object">Class object</Term>** your Java code can hold. **Why:** Java code needs an object to refer to the class (`plugins.add(...)`, reflection, `getClass()`). **What changed:** <Fidelity level="impl" label="HotSpot" /> a heap object that points to the metadata in Metaspace, and the metadata points back to it. HotSpot calls this object the class's **mirror**. **Notice:** the `Class` object and the class metadata are two different things in two different areas.
+
+</Step>
+<Step title="If Plugin's code ran: linking and first use">
+
+**What:** `MetaspaceGrowth` never calls a `Plugin` method, so it never gets this far. But suppose `Plugin` had a method `String title() { return "Dune"; }` and someone called it. The first time its code runs an instruction like `ldc "Dune"` or `invokevirtual`, the JVM resolves that constant-pool entry and remembers the result. **Why:** HotSpot resolves lazily (the resolution lesson). **What changed:** entries in the run-time constant pool now refer to real classes, methods and `String` objects. **Notice:** a resolved string constant is a reference to a `String` object **on the heap** (Layer 6 proves it).
+
+</Step>
+<Step title="The class becomes unreachable, and is unloaded">
+
+**What:** `plugins = null` drops the last references; `System.gc()` finds that a `OneShotLoader`, its `Class` objects and all their instances are unreachable. **Why:** a class can be unloaded only when its defining loader can be reclaimed (JLS §12.7). **What changed:** <Fidelity level="impl" label="HotSpot" /> HotSpot unloads every class of that loader and frees the loader's whole Metaspace allocation at once. The pools shrank and the unloaded count reached 2,000. **Notice:** metadata is freed **per class loader**, never per class. One forgotten reference to one class keeps the whole loader's metadata alive.
+
+</Step>
+</Steps>
+
+<Figure caption="Where one defined class lives in HotSpot JDK 21. The method area of the spec is Metaspace (native memory); the Class object, its static fields and resolved string constants are heap objects. The String &quot;Dune&quot; box is hypothetical: it would appear only if Plugin had the title() method from Step 4 and it was called. (Implementation: HotSpot; the boxes are a teaching model.)">
+
+```text
+        JAVA HEAP (-Xmx)                              METASPACE (native memory, outside the heap)
+┌─────────────────────────────────┐          ┌──────────────────────────────────────────────────┐
+│ OneShotLoader object  ◄─────────┼──────────┼── owns one arena (all metadata of its classes)    │
+│                                 │          │                                                   │
+│ Class object for Plugin         │◄────────►│  compressed class space:  Klass for Plugin        │
+│   (the "mirror")                │          │  rest of Metaspace:       methods + bytecode,     │
+│   + Plugin's static fields      │          │                           constant pool, …        │
+│                                 │          │                                                   │
+│ String "Dune" (if title() ran) ◄┼──────────┼── resolved string constant in the constant pool   │
+└─────────────────────────────────┘          └──────────────────────────────────────────────────┘
+```
+
+</Figure>
+
+<Recap>
+
+- Defining a class builds its structures (class, methods, bytecode, run-time constant pool) in the method area: **Metaspace** in HotSpot, split between the compressed class space and the rest.
+- Its `Class` object is a normal **heap** object linked to that metadata.
+- Metadata is freed only when the **whole class loader** is unloaded.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="String literals, static fields and the Class object">
+
+Three things *feel* like they belong to a class, so many people assume they live in the method area. In HotSpot today, all three are on the heap.
+
+### String literals: constants that point into the heap
+
+Two different classes each use the literal `"Dune"`. Are they the same object?
+
+<PredictOutput id="metaspace-string-constants" src="jvm/runtime-data-areas/method-area-and-metaspace/StringConstants.java">
+
+`Catalog` is a separate class with its own constant pool. `new String("Dune")` creates a brand-new object. Predict all three lines before revealing.
+
+</PredictOutput>
+
+- **`a == b : true`**: two classes, two constant pools, **one** `String` object.
+- **`a == c : false`**: `new String` always creates a new object.
+- **`a == c.intern() : true`**: `intern()` returns the one canonical `String` for those characters, the same one the literals got.
+
+Here is the bytecode. Each class has its **own** constant pool, and in each one the literal happens to be entry `#7`:
+
+<Bytecode src="jvm/runtime-data-areas/method-area-and-metaspace/StringConstants.java" method="void main(" highlight="3,9" />
+
+<Bytecode src="jvm/runtime-data-areas/method-area-and-metaspace/StringConstants.java" cls="StringConstants$Catalog" method="java.lang.String featured(" highlight="3" />
+
+The specification explains why the two `ldc` instructions give the same object. When the JVM derives a string constant from the constant pool:
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.1 The Run-Time Constant Pool", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.1" }}>
+
+*"If the method String.intern has previously been invoked on an instance of class String containing a sequence of Unicode code points identical to that given by the CONSTANT_String_info structure, then the string constant is a reference to that same instance of class String."*
+
+*"Otherwise, a new instance of class String is created containing the sequence of Unicode code points given by the CONSTANT_String_info structure. The string constant is a reference to the new instance. Finally, the method String.intern is invoked on the new instance."*
+
+</Spec>
+
+So a string constant in the run-time constant pool is a **reference to a `String` instance**, and instances live on the heap. The interned `String` objects themselves (the ones the string table makes unique) have lived on the ordinary heap in HotSpot since **JDK 7**; the table that indexes them is a native HotSpot structure holding weak references to them ([stringTable.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/stringTable.cpp#L133)). The JDK 7 release notes (RFE 6962931): *"In JDK 7, interned strings are no longer allocated in the permanent generation of the Java heap, but are instead allocated in the main part of the Java heap (known as the young and old generations), along with the other objects created by the application."*
+
+<Preview to="language/strings/the-string-pool">
+
+The String pool lesson in the Language module covers `intern()`, literals versus `new String`, and why you should compare strings with `equals`.
+
+</Preview>
+
+### Static fields: stored with the Class object
+
+A `static` field has one value per class, so it sounds like method-area data. The JVMS doesn't say where static field *values* are stored. (The JLS memory model does say they are shared "heap memory": *"All instance fields, static fields, and array elements are stored in heap memory"*, [JLS §17.4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.1). The HotSpot detail is *where* on the heap.) <Fidelity level="impl" label="HotSpot JDK 8+" /> HotSpot stores them **inside the class's `Class` object on the heap**. JEP 122, which removed PermGen in JDK 8, lists as a success metric: *"Class metadata, interned Strings and class static variables will be moved from the permanent generation to either the Java heap or native memory"*, and describes the plan as *"allocate class meta-data in native memory and move interned Strings and class statics to the Java heap."* The HotSpot source states the result in the header of `InstanceMirrorKlass`:
+
+<Impl source={{ label: "OpenJDK HotSpot source: instanceMirrorKlass.hpp, lines 35–40 (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/instanceMirrorKlass.hpp#L35-L40" }} version="HotSpot (OpenJDK 21)">
+
+*"An InstanceMirrorKlass is a specialized InstanceKlass for java.lang.Class instances. These instances are special because they contain the static fields of the class in addition to the normal fields of Class."*
+
+</Impl>
+
+One consequence: a `static List<Order> cache` and everything it references are **heap** memory. A huge static cache causes `OutOfMemoryError: Java heap space`, not Metaspace.
+
+<WhatIf q="a static field refers to an object from an unloaded class loader's world?">
+
+It can't happen: if a static field anywhere still references an object of a class from loader L, that object keeps its class reachable, the class keeps L reachable, and L's classes can't be unloaded. That's the class loader leak from the custom class loaders lesson, seen from the memory side.
+
+</WhatIf>
+
+<Recap>
+
+- A string constant in the run-time constant pool refers to a `String` **on the heap**; identical literals in different classes give the same interned object (JVMS §5.1). HotSpot moved interned strings to the heap in **JDK 7**.
+- **HotSpot JDK 8+:** static field values live **inside the `Class` object**, on the heap (JEP 122, `instanceMirrorKlass.hpp`).
+- What's left in Metaspace is the metadata itself: class structures, methods, bytecode, constant pools.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Metaspace in HotSpot, and the PermGen it replaced">
+
+<SpecVsImpl>
+<Spec>
+
+There is one method area, shared by all threads, created at start-up. It stores per-class structures. Its location, size policy and garbage collection are up to the implementation. If an allocation can't be satisfied: `OutOfMemoryError` (JVMS §2.5.4, §2.5.5).
+
+</Spec>
+<Impl source={{ label: "Java SE 21 HotSpot GC Tuning Guide: Class Metadata", url: "https://docs.oracle.com/en/java/javase/21/gctuning/other-considerations.html" }} version="HotSpot (OpenJDK 21)">
+
+- Class metadata is allocated in **native memory**, called Metaspace. The tuning guide: *"Starting with JDK 8, the permanent generation was removed and the class metadata is allocated in native memory. The amount of native memory that can be used for class metadata is by default unlimited."*
+- It's managed **per class loader**: *"A class loader allocates space for metadata from its chunks (a chunk is bound to a specific class loader). When classes are unloaded for a class loader, its chunks are recycled for reuse or returned to the OS."* A **chunk** is one contiguous piece of Metaspace memory that HotSpot gives to a single loader, which then fills it from the start, like a notepad page. A loader's **arena** (HotSpot's source calls it a `MetaspaceArena`) is its list of chunks: all of that loader's Metaspace memory. That's why `MetaspaceFull` ran out at about 6 KB committed per one-class loader: each loader holds at least one chunk of its own.
+- With compressed class pointers (the default on 64-bit), part of it is a separate **<Term id="compressed-class-space">compressed class space</Term>**, *"1 gigabyte (GB) by default"*, sized with `-XX:CompressedClassSpaceSize`. That 1 GB is **reserved address space**, a range of addresses set aside at startup, not memory in use: HotSpot commits (really takes) memory inside it only as `Klass` structures need it, which is why `MetaspaceGrowth` showed only about 1 MB of compressed class space. *"The -XX:MaxMetaspaceSize applies to the sum of the committed compressed class space and the space for the other class metadata."*
+- Reaching a **high-water mark** (a committed-size threshold that HotSpot moves up and down as it goes), initially `-XX:MetaspaceSize`, **triggers a garbage collection** to try to unload classes before Metaspace grows further.
+
+</Impl>
+</SpecVsImpl>
+
+### Why a compressed class space?
+
+Every object on the heap has a header that points to its class's `Klass`. On 64-bit HotSpot that pointer is normally stored in **32 bits** as an offset from a base address ("compressed class pointers"), which saves memory in *every* object. A 32-bit offset can only reach a limited range, so all `Klass` structures are put in **one reserved region**: the compressed class space. Everything else (methods, bytecode, constant pools) doesn't need that and goes in the rest of Metaspace. The object layout lesson covers headers in detail.
+
+<Preview to="jvm/objects-inside-the-jvm/object-memory-layout">
+
+Object headers, class pointers and compressed pointers are the subject of the object memory layout lesson.
+
+</Preview>
+
+### History: from PermGen to Metaspace
+
+<History title="PermGen, before JDK 8">
+
+Before JDK 8, HotSpot stored class metadata in the **permanent generation**, a region with a **fixed maximum size** (`-XX:MaxPermSize`). JEP 122 describes it: *"Hotspot's representation of Java classes (referred to here as class meta-data) is currently stored in a portion of the Java heap referred to as the permanent generation. In addition, interned Strings and class static variables are stored in the permanent generation."* Applications that loaded many classes (application servers, frameworks generating proxies) had to guess the right size, and `OutOfMemoryError: PermGen space` was a classic production error.
+
+</History>
+
+The changes came in two steps:
+
+| Version | Change | Source |
+|---|---|---|
+| **JDK 7** | Interned strings move from PermGen to the main heap | [JDK 7 release notes](https://www.oracle.com/java/technologies/javase/jdk7-relnotes.html), RFE 6962931 |
+| **JDK 8** | PermGen removed; class metadata moves to native memory (Metaspace), class statics to the heap | [JEP 122](https://openjdk.org/jeps/122) |
+| **JDK 16** | Elastic Metaspace: a new allocator that returns unused metadata memory to the OS more promptly | [JEP 387](https://openjdk.org/jeps/387) |
+
+JEP 122 also said *"Command line flags relating to the permanent generation will become obsolete."* Here's what that means in practice, on three real JDKs:
+
+<CodeExample src="jvm/runtime-data-areas/method-area-and-metaspace/NoPermGenOnJdk11.java" output />
+
+<CodeExample src="jvm/runtime-data-areas/method-area-and-metaspace/NoPermGenOnJdk17.java" output />
+
+<CodeExample src="jvm/runtime-data-areas/method-area-and-metaspace/NoPermGen.java" output />
+
+- **On JDK 11** the flag is accepted and ignored, with a warning: *"Ignoring option MaxPermSize; support was removed in 8.0"*. The program runs.
+- **On JDK 17 and JDK 21** it's an **error**: *"Unrecognized VM option 'MaxPermSize=64m'"*, and the JVM refuses to start (exit code 1).
+
+<Fidelity level="impl" label="HotSpot JDK 8–17" /> The switch happened in JDK 17. HotSpot keeps a table of retired flags in `arguments.cpp`. In JDK 16 `PermSize` and `MaxPermSize` are still listed there as *obsolete* since JDK 8 ([jdk16u `arguments.cpp`, lines 540–541](https://github.com/openjdk/jdk16u/blob/jdk-16.0.2-ga/src/hotspot/share/runtime/arguments.cpp#L540-L541)): an obsolete flag is accepted with a warning and ignored. In JDK 17 the entries are gone, so the JVM no longer recognizes the flag at all. So JDK 8 to 16 warn and ignore; JDK 17 and later refuse to start.
+
+So an old startup script copied from a 2012 tuning guide doesn't just stop helping: on a modern JDK, it stops your application from starting.
+
+</Layer>
+
+<Layer n={8} title="Under the hood: allocation, failure and the per-loader arena">
+
+### From Java to Metaspace
+
+When Java code defines a class with `ClassLoader.defineClass`, the call ends in a native method. (The bootstrap loader is different: it's part of the JVM, so it defines classes without any Java call at all.)
+
+<SourceExcerpt id="classloader-defineclass1-native" title="ClassLoader.java: the native entry point for defining a class (OpenJDK 21)" />
+
+Inside HotSpot, the loader's metadata lives in its **`ClassLoaderData`**. The header comment in [`classLoaderData.hpp` (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/classLoaderData.hpp#L48-L50) says: *"A ClassLoaderData also encapsulates the allocation space, called a metaspace, used by the dynamic linker to allocate the runtime representation of all the types it defines."* One loader, one allocation space. That's the code-level reason metadata is freed per loader.
+
+When HotSpot allocates a `Klass`, it asks for the **class** part of Metaspace: `Klass::operator new` calls `Metaspace::allocate(loader_data, word_size, MetaspaceObj::ClassType, THREAD)` ([`klass.cpp`, line 250–252](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/klass.cpp#L250-L252)). Every other kind of metadata uses the non-class part.
+
+### What happens when an allocation fails
+
+<Fidelity level="impl" label="HotSpot JDK 21" /> The real allocation path in [`metaspace.cpp`, lines 918–953](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/metaspace.cpp#L918-L953) does three things in order:
+
+1. **Try to allocate** from the loader's arena.
+2. If that fails, **ask the garbage collector for help**: `Universe::heap()->satisfy_failed_metadata_allocation(...)`. The source comment: *"Try to clean out some heap memory and retry. This can prevent premature expansion of the metaspace."* A GC can unload classes of dead loaders and free their metadata.
+3. If it still fails, **report out-of-memory** with `report_metadata_oome`, which decides the message ([lines 976–986](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/memory/metaspace.cpp#L976-L986)): if the failed request was for class space and the committed class space plus the request is over `CompressedClassSpaceSize`, the message is **"Compressed class space"**; otherwise it's **"Metaspace"**.
+
+So there are two different Metaspace errors. With a tiny class space and no `MaxMetaspaceSize`, our class-defining loop hits the other one:
+
+<CodeExample src="jvm/runtime-data-areas/method-area-and-metaspace/ClassSpaceFull.java" output />
+
+That's the branch in `report_metadata_oome`, seen from Java: the `Klass` structures filled the 4 MB class space first, while the rest of Metaspace still had room.
+
+<DeepDive title="Try it: look inside a live JVM's Metaspace">
+
+`jcmd <pid> VM.metaspace` prints a detailed report of a running HotSpot JVM: how many loaders and classes there are, how much is used, committed and reserved in the class and non-class parts, and the free lists of chunks. Run it against any Java process on your machine (find the pid with `jcmd` alone). `jstat -gc <pid>` shows Metaspace and compressed class space capacity and usage in its `MC`, `MU`, `CCSC` and `CCSU` columns. You'll notice that a small program reports hundreds of classes but only a few hundred KB used: many JDK classes come from the class data sharing (CDS) archive you met in the loading lesson.
+
+</DeepDive>
+
+<Recap>
+
+- Each class loader's `ClassLoaderData` owns its Metaspace allocation space (HotSpot source).
+- `Klass` structures go to the class space; everything else to non-class Metaspace.
+- On failure, HotSpot first tries a GC (to unload dead loaders' classes), then throws `OutOfMemoryError` with **"Compressed class space"** or **"Metaspace"**.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Sizing, leaks and the mistakes people make">
+
+- **Unlimited by default.** `MaxMetaspaceSize` isn't set by default, so a class leak grows **native** memory until the machine or the container's memory limit stops the process, often with the operating system killing it rather than a clean Java error. One part *is* capped even by default: the compressed class space (1 GB reserved by default). A leak of very many classes can therefore end in `OutOfMemoryError: Compressed class space` before anything else runs out. Setting `-XX:MaxMetaspaceSize` turns a slow, silent leak into an `OutOfMemoryError: Metaspace` you can see and diagnose.
+- **Early GCs at startup.** Applications that load thousands of classes at startup can trigger GCs just because Metaspace crossed its first high-water mark (`-XX:MetaspaceSize`, platform-dependent, *"ranges from 12 MB to about 20 MB"* per the tuning guide). Raising `-XX:MetaspaceSize` avoids those.
+- **Where classes come from.** Each class costs metadata, and many are generated at run time: frameworks create proxy classes, lambdas create hidden classes, template and scripting engines compile classes. Normal applications reach a steady state; growth that never stops is a sign of a leak.
+- **Leaks are loader leaks.** Metadata is freed only per loader, so every Metaspace leak is a class loader that should have died but is still reachable. The custom class loaders lesson explains the typical causes (threads, `ThreadLocal`s, JDBC drivers registered from a web application).
+
+<Mistake title="&quot;-Xmx limits all of the JVM's memory&quot;">
+
+`-Xmx` limits the **Java heap** only. Metaspace, the code cache (next lesson), thread stacks and direct buffers are outside it. A JVM with `-Xmx512m` can use well over 512 MB of memory, which is why containers need headroom above `-Xmx`.
+
+</Mistake>
+
+<Mistake title="&quot;Static fields and string literals live in Metaspace&quot;">
+
+In HotSpot since JDK 8, static field values are stored in the class's `Class` object, and interned strings have been on the heap since JDK 7. A big static cache fills the **heap**. Only the description of the field (its name, type, offset) is class metadata.
+
+</Mistake>
+
+<Mistake title="Copying PermGen flags into a modern startup script">
+
+`-XX:MaxPermSize` was ignored with a warning on JDK 8 to 16 (JDK 11's warning says support was removed in 8.0); on JDK 17 and 21 it stops the JVM from starting, as `NoPermGenOnJdk17` and `NoPermGen` showed. The Metaspace equivalents are `-XX:MetaspaceSize` and `-XX:MaxMetaspaceSize`, but don't translate the numbers blindly: Metaspace holds less than PermGen did.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Priya finds the leak">
+
+Priya reproduces the problem in staging with `-XX:MaxMetaspaceSize=128m` and watches the `Metaspace` pool while editing rules: it climbs with every edit and never comes down, and the class unloading count stays at zero. A heap dump shows why: the rule registry kept the old compiled rule in a "previous versions" map for an undo feature, and the map was never trimmed. Each old rule object kept its class, and its class kept its loader. She limits the history to the last five versions. Now every edit unloads an old loader, Metaspace goes up and down, and the `-XX:MaxMetaspaceSize` setting stays in production as a safety net.
+
+</Scenario>
+
+- **Monitoring:** watch the `Metaspace` pool (JMX, Micrometer's JVM metrics, `jstat -gc`) next to heap usage, plus the loaded and unloaded class counts (`ClassLoadingMXBean`). Steady growth with no unloading is the signature of a leak.
+- **Containers:** budget memory for heap + Metaspace + code cache + thread stacks + direct memory. The Production module returns to this.
+- **Redeploys and hot reload:** application servers and dev tools create fresh class loaders; each reload should unload the old ones.
+
+### Check your understanding
+
+<Quiz
+  id="metaspace-heap-half-empty"
+  options={[
+    { text: "The heap dashboard is wrong; the heap must be full", why: "OutOfMemoryError: Metaspace is about class metadata in native memory, which the heap figure doesn't include." },
+    { text: "Class metadata lives in Metaspace, native memory outside the heap with its own limit, so it can fill up while the heap has room", correct: true, why: "HotSpot JDK 8+: class metadata is in native memory; MaxMetaspaceSize limits it independently of -Xmx." },
+    { text: "Too many String literals filled Metaspace", why: "Interned strings live on the heap in HotSpot since JDK 7." }
+  ]}
+>
+
+A HotSpot JVM throws `OutOfMemoryError: Metaspace` while the heap is only 40% used. What's the explanation?
+
+</Quiz>
+
+<Quiz
+  id="metaspace-static-field"
+  options={[
+    { text: "Metaspace, because static fields belong to the class", why: "In HotSpot since JDK 8, static field values live in the Class object on the heap (JEP 122, instanceMirrorKlass.hpp)." },
+    { text: "The heap: the static field's value is stored in the Class object, and the list it refers to is an ordinary heap object", correct: true, why: "Both the reference and the list are heap memory, so a huge static cache causes 'Java heap space' errors." },
+    { text: "The thread stack of the thread that initialized the class", why: "Static fields aren't local variables; they outlive any thread." }
+  ]}
+>
+
+In HotSpot JDK 21, where is `static final List<Book> CACHE = new ArrayList<>();` stored, including the list?
+
+</Quiz>
+
+<Quiz
+  id="metaspace-unload-condition"
+  options={[
+    { text: "As soon as no object of the class exists", why: "The class also stays alive while its Class object or its loader (or any other class of that loader) is reachable." },
+    { text: "When its defining class loader becomes unreachable, together with all the loader's classes", correct: true, why: "JLS §12.7; HotSpot frees metadata per ClassLoaderData. MetaspaceGrowth unloaded 2,000 classes once the list of Class objects was dropped." },
+    { text: "Never: Metaspace only grows", why: "MetaspaceGrowth showed usage falling and 2,000 classes unloaded after a GC." }
+  ]}
+>
+
+When can HotSpot free a class's metadata from Metaspace?
+
+</Quiz>
+
+<Quiz
+  id="metaspace-permgen-flag"
+  options={[
+    { text: "It works: the flag now sets the Metaspace limit", why: "There's no such mapping. JDK 11 ignored it with a warning; JDK 17 and 21 reject it (all three verified above)." },
+    { text: "The JVM refuses to start with 'Unrecognized VM option'", correct: true, why: "That's the verified JDK 21 output (exit code 1); JDK 11 only warned and ignored it." },
+    { text: "The JVM starts and silently ignores it", why: "Older JDKs such as JDK 11 ignored it, but with a warning, not silently. JDK 21 refuses to start." }
+  ]}
+>
+
+An old startup script passes `-XX:MaxPermSize=256m` to a JDK 21 `java` command. What happens?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What's the difference between the method area, PermGen and Metaspace?" level="Mid" followUp="Why did HotSpot remove PermGen?">
+
+The method area is the JVMS concept: a shared run-time data area holding per-class structures (run-time constant pool, field and method data, method code). The spec calls it logically part of the heap but leaves its location and management to the implementation. PermGen and Metaspace are two HotSpot implementations of it. Up to JDK 7, HotSpot used the permanent generation, a GC-managed region with a fixed maximum (`-XX:MaxPermSize`). Up to JDK 6 it also held interned strings; through JDK 7 it held class statics. JDK 8 (JEP 122) replaced it with Metaspace: class metadata in native memory, allocated per class loader and freed when the loader is unloaded, unlimited by default, capped with `-XX:MaxMetaspaceSize`. Interned strings and static fields moved to the heap. For the follow-up: JEP 122's motivation was convergence with JRockit, which had no permanent generation, and removing the need to size it. A fixed-size PermGen was a common source of `OutOfMemoryError: PermGen space`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How would you diagnose OutOfMemoryError: Metaspace?" level="Senior" followUp="What's the difference between 'Metaspace' and 'Compressed class space' in the message?">
+
+Metaspace usage grows when classes are defined and shrinks only when whole class loaders are unloaded, so the question is which loaders are being created and kept alive. Watch the Metaspace pool and the loaded and unloaded class counts over time. `-Xlog:class+load` and `-Xlog:class+unload` show what's loaded and unloaded, and `jcmd <pid> VM.metaspace show-loaders` shows Metaspace usage per class loader. Then take a heap dump and find the class loader instances that should be dead, and the path from a GC root that keeps them alive: often a thread, a `ThreadLocal`, a static registry, or a cache of generated classes. If the growth is legitimate (a large application), raise `-XX:MaxMetaspaceSize`. For the follow-up: HotSpot reports "Compressed class space" when a `Klass` allocation can't fit in the compressed class space (`-XX:CompressedClassSpaceSize`, 1 GB by default), and "Metaspace" for everything else, including when the total hits `MaxMetaspaceSize` (`Metaspace::report_metadata_oome`).
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Make MetaspaceFull survive">
+
+Change `MetaspaceFull.java` so that it defines **100,000** `Plugin` classes, still with `-XX:MaxMetaspaceSize=32m`, without an `OutOfMemoryError`. You may not change the JVM flags. Predict what the `Metaspace` pool will show during the run.
+
+<Hint n={1}>What made the original fail was not *defining* classes, but *keeping* them. What keeps a class's metadata alive?</Hint>
+
+<Hint n={2}>Don't add the `Class` to a list. When a loader and its class become unreachable, the next GC can unload them. HotSpot even runs a GC itself when Metaspace reaches its high-water mark or an allocation fails (Layer 8).</Hint>
+
+<Solution>
+
+Stop keeping the classes: define each one and let it go. Each loader becomes unreachable right away. When committed Metaspace reaches the high-water mark, HotSpot triggers a GC, which unloads the dead loaders' classes and frees their metadata; and if an allocation fails, HotSpot tries a GC before giving up. Here's the real run, with the same 32 MB limit:
+
+<CodeExample src="jvm/runtime-data-areas/method-area-and-metaspace/MetaspaceSurvives.java" output />
+
+`MetaspaceFull` showed that only about 5,000 of these one-class loaders fit under the 32 MB limit at once, so almost all of the 100,000 classes must have been unloaded along the way: the unloaded count, about 99,000 in this run, confirms it. The other numbers show how it stayed alive:
+
+- **Used** memory saws up and down. Its peak was only about 7.5 MB, and it dropped about 20 times as GCs unloaded batches of dead loaders.
+- **Committed** memory reached the 32 MB cap (peak committed: 32,768 KB), so the program ran right at the limit.
+- **Dozens of GCs** (45 in this run) were started with the cause *"Metadata GC Threshold"*: Metaspace reached its high-water mark, and HotSpot ran a GC to unload classes instead of growing. Those collections are what kept it under the limit. `-Xlog:gc` shows them as GC pauses labeled `(Metadata GC Threshold)`.
+
+The exact counts change from run to run, but the shape doesn't. That's how a well-behaved plugin or hot-reload system looks, although running this close to the limit means many extra GCs: in production you'd give Metaspace more headroom.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Class<?> rule = new RuleLoader().defineRule(bytes);   // Priya's feature`}>
+
+1. **Heap:** `new RuleLoader()` allocates a loader object; `bytes` is a `byte[]` already on the heap.
+2. **Into the JVM:** `defineClass` ends in the native `ClassLoader.defineClass1`; HotSpot parses the class file.
+3. **Method area (Metaspace):** HotSpot allocates the class's structures from this loader's own allocation space (its `ClassLoaderData`): the `Klass` in the compressed class space; methods, bytecode and the run-time constant pool in the rest of Metaspace. If that fails, it tries a GC, then throws `OutOfMemoryError: Metaspace` or `Compressed class space`.
+4. **Heap again:** the JVM creates the `Class` object (the mirror), which will also hold the class's static fields, and returns it as `rule`.
+5. **Later:** string constants resolved by `ldc` become references to interned `String`s on the heap.
+6. **Unloading:** only when `rule`, every instance, and the `RuleLoader` are all unreachable can a GC unload the class and free the loader's whole Metaspace allocation. Any surviving reference is a Metaspace leak.
+
+</TraceThisLine>
+
+<Summary>
+
+- The **method area** (JVMS §2.5.4) is the shared area for per-class structures: run-time constant pool, field and method data, method code. The spec leaves its location and management to the implementation, and requires `OutOfMemoryError` when it can't allocate.
+- Each class has a **run-time constant pool** (§2.5.5), built from its class file when the class is created; string constants in it refer to interned `String` objects (§5.1).
+- **HotSpot JDK 8+** implements the method area as **Metaspace**: native memory outside the heap, allocated **per class loader**, unlimited by default (`-XX:MaxMetaspaceSize`), with a separate **compressed class space** (1 GB default) for `Klass` structures.
+- **History:** PermGen held metadata, interned strings and statics; strings moved to the heap in **JDK 7**, PermGen was removed in **JDK 8** (JEP 122), statics now live in the `Class` object on the heap; **JDK 16** made Metaspace elastic (JEP 387). `-XX:MaxPermSize` is rejected by JDK 17 and 21.
+- Metadata is freed only when a whole **class loader** is unloaded, so `OutOfMemoryError: Metaspace` usually means a loader leak (see the custom class loaders lesson).
+
+</Summary>
+
+</Layer>

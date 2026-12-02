@@ -1,0 +1,447 @@
+<Layer n={1} title="Where does a + b actually happen?">
+
+<Scenario title="Gowtham's negative warehouse">
+
+Gowtham is building the floor-planning tool for Bookshelf's new warehouse. Shelf positions are measured in centimetres, so the whole floor is a grid of 50000 × 50000 cm. His `area` method is two lines: `int a = width * height;` then `return a + 1;` (one extra cell for the loading bay). For small test floors it's perfect. For the real floor the report says the area is **−1794967295**: a negative number of square centimetres.
+
+There's no exception and no warning. To find out where a positive times a positive became negative, Gowtham has to look one level below Java, at what the JVM actually does with `width` and `height` while it multiplies them.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Inside the JVM, every running method has its own small workspace (a <strong>frame</strong>) with two parts: numbered <strong>slots</strong> for its variables, and a little <strong>stack</strong> of values being worked on. To multiply, the JVM copies <code>width</code> and <code>height</code> from their slots onto the stack, multiplies the top two values, leaves the result on the stack, and then stores it into <code>a</code>'s slot. Four tiny instructions for one line. This lesson lets you run them yourself.
+</>}>
+
+The CPU needs both numbers in one place to multiply them. Inside the JVM, before the result is stored in `a`, where do you think the two numbers and the result are kept? (We'll come back to the negative area in Layer 3.)
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: a calculator with a stack of plates">
+
+<Analogy
+  title="A desk with labelled drawers and a stack of plates"
+  breaks={<>Real CPUs mostly use registers, not a stack: the JVM's stack is a portable description of the computation, and the JIT compiler later turns it into register-based machine code. Also, the "plates" here hold values of fixed types, and the verifier checks that every instruction gets exactly the types it expects.</>}
+>
+
+Imagine a clerk with a desk:
+
+- **Labelled drawers** (0, 1, 2…): each drawer holds one value for as long as the task lasts. These are the **local variables**.
+- **A small stack of plates**: the clerk can only put a value on top, or take the top value off. All calculations happen here: take two plates off, compute, put the result back on top. This is the **operand stack**.
+
+To compute `a = width * height`, the clerk copies `width` from drawer 0 onto a plate, copies `height` from drawer 1 onto another plate, takes both off, multiplies, puts the result on a new plate, and finally files that plate into drawer 2 (`a`).
+
+</Analogy>
+
+Every method call gets its own **<Term id="stack-frame">stack frame</Term>** with exactly these two areas:
+
+- A **local variable array**: numbered slots holding the method's parameters and <Term id="local-variable">local variables</Term>.
+- An **<Term id="operand-stack">operand stack</Term>**: last-in, first-out scratch space where every instruction finds its inputs and leaves its result.
+
+That's why the JVM is called a **stack machine**: instructions don't name where their inputs are, they always take them from the top of the stack.
+
+Two different "stacks" are involved, and it's worth separating them now: the **thread's JVM stack** holds one *frame* per method call that hasn't finished; the **operand stack** is a small scratch area *inside one frame*.
+
+<Figure caption="Two different stacks: the thread's JVM stack holds frames; each frame holds its own local variables and its own operand stack.">
+
+```text
+Thread "main": JVM stack (one frame per unfinished call, newest on top)
++------------------------------------------------------------+
+| frame: area(5, 3)                  <- currently running    |
+|   local variables: [0] width=5  [1] height=3  [2] a=?      |
+|   operand stack:   5, 3   (top on the right)               |
++------------------------------------------------------------+
+| frame: main(String[])       <- waiting for area to return  |
+|   local variables: [0] args                                |
+|   operand stack:   System.out (pushed before the call)     |
++------------------------------------------------------------+
+```
+
+</Figure>
+
+<Recap>
+
+- **Local variable slots** = the method's named values (drawers).
+- **Operand stack** = where computation happens (plates): push inputs, the instruction pops them and pushes its result.
+- Each method call has its own frame with both.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="From one Java line to four instructions">
+
+Here's the program we'll execute. All its results come from a real JVM run:
+
+<CodeExample src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" output />
+
+There is Gowtham's bug: `area(50000, 50000)` printed **−1794967295**. The true product is 2,500,000,000, but an `int` holds at most 2,147,483,647, so the multiplication **overflowed** and wrapped around into the negative range, silently. `factorial(13)` shows the same thing in disguise: **1932053504**, not 6,227,020,800. Keep both in mind; the stepper below reproduces them, and Layer 6 explains why there's no exception.
+
+Now the bytecode `javac` produced for `area` (real `javap` output):
+
+<Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static int area(" highlight="6-13" />
+
+Let's execute `area(5, 3)` one instruction at a time. Slots are written `[width, height, a]`; the operand stack is written with its top on the right.
+
+<Steps>
+<Step title="Call: a new frame, slots [5, 3, —], stack empty">
+
+**What:** the JVM creates a frame for `area` and copies the arguments 5 and 3 into slots 0 and 1. **Why:** parameters are just the first local variables. **What changed:** a frame with 3 slots and room for 2 stack values now exists. **Notice:** slot 2 (`a`) exists already, but holds nothing yet.
+
+</Step>
+<Step title="0: iload_0 → stack 5">
+
+**What:** push a copy of slot 0 (`width`). **Why:** `imul` can only take its inputs from the stack, so `width` has to be brought there. **What changed:** stack `5`; slot 0 still holds 5. **Notice:** loads *copy*; the variable keeps its value.
+
+</Step>
+<Step title="1: iload_1 → stack 5, 3">
+
+**What:** push a copy of slot 1 (`height`). **Why:** the second operand. **What changed:** stack `5, 3`: two values, the most this method ever needs, which is why the header says `stack=2`. **Notice:** the order matters for instructions like `isub`: the lower value is the left operand.
+
+</Step>
+<Step title="2: imul → stack 15">
+
+**What:** pop two ints, push their product. **Why:** this is the `*` of `width * height`. **What changed:** stack `15`. **Notice:** this is where Gowtham's 50000 × 50000 wraps around: `imul` keeps only the low 32 bits of the true product.
+
+</Step>
+<Step title="3: istore_2 → slots [5, 3, 15], stack empty">
+
+**What:** pop the top value into slot 2. **Why:** the Java code says `int a = …`. **What changed:** `a` now holds 15; the stack is empty again. **Notice:** one Java statement started and ended with an empty stack. That's typical.
+
+</Step>
+<Step title="4: iload_2 → stack 15">
+
+**What:** push `a` straight back. **Why:** `return a + 1;` reads `a`. `javac` translates each statement on its own and does almost no optimization: it doesn't notice that the value it just stored is the one it needs next. **What changed:** stack `15`. **Notice:** the store-then-load pair is harmless. In HotSpot (an implementation detail, not a spec rule), the JIT compiler typically removes it once the method gets hot (Layer 7, and the JIT compilation chapter).
+
+</Step>
+<Step title="5: iconst_1, 6: iadd → stack 16">
+
+**What:** push the constant 1 (built into the opcode), then pop two values and push the sum. **Why:** `a + 1`. **What changed:** stack `15, 1`, then `16`. **Notice:** small constants don't need a slot or the constant pool.
+
+</Step>
+<Step title="7: ireturn → the frame is gone, 16 goes to the caller">
+
+**What:** pop the int on top and return it. **Why:** `return`. **What changed:** `area`'s frame is discarded; 16 is pushed onto the *caller's* operand stack. **Notice:** the return value travels from one frame's stack to another's.
+
+</Step>
+</Steps>
+
+Notice `stack=2, locals=3` in the header: `javac` worked out that this method never needs more than 2 values on the stack at once, and needs 3 slots. The JVM uses these numbers to create a frame of exactly the right size.
+
+</Layer>
+
+<Layer n={4} title="The parts of a frame">
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.6 Frames", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6" }}>
+
+A new frame is created each time a method is invoked. Each frame has its own **array of local variables** (§2.6.1), its own **operand stack** (§2.6.2), and a reference to the run-time constant pool of the current method's class. *"The sizes of the local variable array and the operand stack are determined at compile-time and are supplied along with the code for the method associated with the frame (§4.7.3)."*
+
+</Spec>
+
+Rules for the **local variable slots**:
+
+- Parameters come first, in order: `area(int width, int height)` puts `width` in slot 0, `height` in slot 1.
+- For **instance** methods, slot 0 is `this`, and parameters start at slot 1.
+- Local variables follow. `javac` may **reuse** a slot once a variable's scope has ended.
+- A `long` or `double` takes **two** consecutive slots (Layer 8).
+
+Rules for the **operand stack**:
+
+- Empty when the frame is created.
+- Instructions pop their inputs and push their results. `iadd` pops 2 and pushes 1.
+- Arguments for a method call are pushed onto it; the call pops them.
+- It can never grow beyond `max_stack`. The verifier proves that before the method ever runs.
+
+</Layer>
+
+<Layer n={5} title="Run real bytecode yourself">
+
+`area` runs straight through. Real methods also **branch**, **loop** and **call themselves**. Here's how each looks in bytecode, before you step through them live.
+
+### A branch: max
+
+<Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static int max(" highlight="8" />
+
+`if (x > y) return x;` became `if_icmple 7`: "pop two ints; if the first is **less than or equal to** the second, jump to offset 7". The compiler tests the **opposite** condition and jumps *over* `return x` (offsets 5–6) when it's false, so the true case can simply fall through. A comparison instruction consumes both values: after it, the stack is empty.
+
+### A loop: sumTo
+
+<Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static int sumTo(" highlight="12,17" />
+
+A `for` loop has no special instruction. It's a test at the top and a jump back at the bottom:
+
+- **Offsets 0–3:** `iconst_0, istore_1` is `int sum = 0` (slot 1), and `iconst_1, istore_2` is `int i = 1` (slot 2): the loop's set-up runs once.
+- **Offsets 4–6:** load `i` and `n`; `if_icmpgt 19` leaves the loop (jumps to `return sum`) when `i > n`, again the opposite of `i <= n`.
+- **Offsets 9–12:** `sum += i`: load, load, `iadd`, store.
+- **Offset 13:** `iinc 2, 1` is `i++`: it adds 1 to slot 2 **directly**, without touching the operand stack.
+- **Offset 16:** `goto 4` jumps back to the test.
+- **Offsets 19–20:** after the loop, `iload_1, ireturn` returns `sum`. Only the jump at offset 6 reaches here.
+
+### Recursion: factorial(3), frame by frame
+
+<Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static int factorial(" highlight="15,16" />
+
+<ThinkFirst answer={<>
+Three frames of <code>factorial</code> (for n = 3, 2 and 1), on top of the caller's frame. The two waiting frames each hold one value on their operand stack, their own <code>n</code> (3 and 2), kept for the multiplication that runs after the call returns. The newest frame (n = 1) is about to push 1 and return it. The steps below show how each one gets there.
+</>}>
+
+At the deepest point of `factorial(3)`, how many `factorial` frames exist, and what is on each one's operand stack?
+
+</ThinkFirst>
+
+<Steps>
+<Step title="factorial(3): frame A, slot n = 3; 0–2: iload_0, iconst_1, if_icmpgt 7">
+
+**What:** push `n` (3) and 1, then compare: 3 > 1, so jump to offset 7. **Why:** `if (n <= 1) return 1;` compiles to "skip the `return 1` if `n > 1`". **What changed:** the comparison popped both values; frame A's stack is empty. **Notice:** same opposite-condition trick as `max`.
+
+</Step>
+<Step title="7–10: iload_0, iload_0, iconst_1, isub → frame A stack: 3, 2">
+
+**What:** push `n` (kept for the later multiply), push `n` again and 1, subtract. **Why:** `n * factorial(n - 1)`: the left operand of `*` is pushed *before* the call is made. **What changed:** stack `3, 2`. Just before `isub` it held `3, 3, 1`: three values, which is why `factorial` has `stack=3`. **Notice:** the 3 waiting at the bottom is half of a multiplication that can't happen until the call returns.
+
+</Step>
+<Step title="11: invokestatic factorial → frame B, slot n = 2">
+
+**What:** pop the argument 2 and create a **new frame** B on top of the thread's stack, with 2 in its slot 0. **Why:** every invocation gets its own frame (JVMS §2.6). **What changed:** two frames: A (stack `3`, paused at offset 11) and B (stack empty). **Notice:** both frames have a slot called `n`, with different values. That's what makes recursion work.
+
+</Step>
+<Step title="Frame B does the same and calls frame C with n = 1">
+
+**What:** B tests 2 > 1, pushes `2, 1`, and calls `factorial(1)`. **Why:** same code, different data. **What changed:** three frames: A (stack `3`), B (stack `2`), C (slot `n = 1`). **Notice:** this is the deepest point: three frames of `factorial` at once.
+
+</Step>
+<Step title="Frame C: 1 > 1 is false, so 5: iconst_1, 6: ireturn">
+
+**What:** the comparison falls through; C pushes 1 and returns it. **Why:** the base case `return 1`. **What changed:** frame C is discarded, and the 1 is pushed onto **B's** operand stack: B's stack is now `2, 1`. **Notice:** the returned value lands exactly where the next instruction (`imul`) needs it.
+
+</Step>
+<Step title="Unwinding: 14: imul, 15: ireturn, twice">
+
+**What:** B multiplies `2 × 1`, returns 2 onto A's stack (`3, 2`); A multiplies `3 × 2` and returns **6**. **Why:** each paused multiplication can finish once its call has returned. **What changed:** frames disappear one by one until none of `factorial` is left. **Notice:** `factorial(13)` follows the same path, and only the very last `imul` overflows: `factorial(12)` = 479001600 still fits in an `int`, but 13 × 479001600 = 6,227,020,800 doesn't, so it wraps to 1932053504.
+
+</Step>
+</Steps>
+
+### Now step through it yourself
+
+This stepper is a **simulation**: a small interpreter, written in TypeScript, that steps through the **real** bytecode `javac` produced for `StackMachine` (shown in the code panel, highlighted instruction by instruction), following the specification's rules for each instruction. For each step you see every slot and the operand stack. Its results are tested against the real JVM's results for every call printed above, including both overflows.
+
+Try the presets (pick them in this order from the list):
+
+1. **area(5, 3)**: the walkthrough from Layer 3, live.
+2. **area(50000, 50000)**: Gowtham's bug. Watch `imul` push a negative number.
+3. **max(7, 12)**: the branch (`if_icmple`).
+4. **sumTo(4)**: the loop: test at the top, `iinc`, `goto` back.
+5. **factorial(5)**: recursion. Watch five frames pile up, then return one by one, each `ireturn` handing its value to the frame below.
+6. **bigProduct(3, 4L)**: a `long` takes **two slots**.
+
+Then type your own arguments, for example `factorial(13)` to watch the overflow happen in `imul`. Inputs must fit the parameter types (an `int` is 32 bits, a `long` 64), and runs too long to step through are refused rather than shown: more than 600 instructions (like `sumTo(200)`) or more than 40 nested frames (like `factorial(45)`). The frame header shows `next pc`: the offset of the instruction that will run next, while the code panel highlights the instruction that just ran.
+
+<Viz id="bytecode-stepper" />
+
+<Recap>
+
+- Loads (`iload`) copy from slots to the stack; stores (`istore`) pop from the stack into slots.
+- Arithmetic pops its operands and pushes the result; branches pop values and decide where to jump.
+- A call creates a new frame on top; a return removes it and pushes the result onto the caller's stack.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Java variables, types and calls, as the JVM sees them">
+
+- **A variable is just a slot number.** `width` becomes "slot 0". The names exist only in the optional `LocalVariableTable` for debuggers (that's how the stepper can label slots).
+- **Types are in the instructions.** `iload`, `iadd` and `ireturn` work on `int`; `lload`/`ladd` on `long`; `aload`/`astore` on references; `dload` on `double`. The verifier checks that an `iadd` only ever sees two ints.
+- **`boolean`, `byte`, `char` and `short` are ints in a frame.** In Java, `byte b = 1; b + b` has type `int` because of **numeric promotion** (JLS §5.6, Numeric Contexts): both operands are widened to `int` before the addition. The JVM matches that rule: there's no `badd`. JVMS §2.11.3: *"There is no direct support for integer arithmetic on values of the byte, short, and char types (§2.11.1), or for values of the boolean type; those operations are handled by instructions operating on type int."*
+- **Parameters are local variables.** A call copies argument values into the new frame's first slots. That's pass-by-value at the instruction level, the same mechanism you'll see in the Stack vs heap lesson.
+- **`i++` on a local** compiles to `iinc`, which changes the slot directly; it never touches the operand stack.
+
+<WhatIf q="an int calculation overflows?">
+
+`imul` keeps only the low 32 bits of the true product, so the result wraps around modulo 2³². JVMS §6.5 `imul`: *"The result is the 32 low-order bits of the true mathematical result in a sufficiently wide two's-complement format, represented as a value of type int."* and *"Despite the fact that overflow may occur, execution of an imul instruction never throws a run-time exception."* The Java language defines `*` on ints the same way (JLS §15.17.1), so this isn't a JVM quirk: `area(50000, 50000)` really returns −1794967295 and `factorial(13)` really returns 1932053504. Use `long`, `Math.multiplyExact` (which throws `ArithmeticException` on overflow), or `BigInteger` when values can get large. Gowtham's fix was `long a = (long) width * height;`.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="Frames on the thread's stack, and the JIT's view">
+
+Frames live on the **JVM stack** of the thread that's running them; each thread has its own. Recursion makes this visible: `factorial(5)` needs five frames at once, `factorial(5000)` needs five thousand, and a deep enough recursion runs out of stack space and throws `StackOverflowError`. The Runtime data areas chapter measures exactly that.
+
+<SpecVsImpl>
+<Spec>
+
+The specification defines a **logical** model: an operand stack and a slot array per frame, with exact behavior for every instruction. Any JVM must produce exactly the results this model produces.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "templateTable.hpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/templateTable.hpp" }}>
+
+HotSpot's **template interpreter** follows the model closely: the operand stack lives in the frame's memory, but the value on **top** of the stack is usually cached in a CPU register ("top-of-stack caching": each instruction's machine-code template records the `TosState` it expects before and after it runs). When a method gets hot, the JIT compiler translates the whole stack-based sequence into **register-based machine code**. For example, `iload_0, iload_1, imul` typically becomes a single CPU multiply on two registers, and the `istore_2, iload_2` pair from Layer 3 typically disappears. (These are typical results of HotSpot's optimizing compiler, not guarantees; the JIT compilation chapter shows real compiled code.) The stack model is how bytecode *describes* the computation, not how fast code *runs* it.
+
+</Impl>
+</SpecVsImpl>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: two-slot longs, max_stack and compact encodings">
+
+### long and double take two slots
+
+<Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static long bigProduct(" />
+
+`bigProduct(int x, long y)` has `locals=5`: `x` in slot 0, `y` in slots **1 and 2**, `r` in slots **3 and 4**. On the operand stack a `long` also counts as two units: after `i2l` the stack holds one long (2 units), and `lload_1` pushes another (2 units): 4, which is `stack=4`. JVMS §2.6.1: *"A single local variable can hold a value of type boolean, byte, char, short, int, float, reference, or returnAddress. A pair of local variables can hold a value of type long or double."* Notice `i2l`: to multiply an `int` by a `long`, the int must first be converted, because `lmul` only accepts two longs.
+
+**Why two?** The specification defines one local-variable slot, and one unit of operand-stack depth, as big enough for one value of any of the small types: `int`, `float`, a reference (and the types that are ints in a frame), each at most 32 bits in the JVM's original design. Making every slot and every unit the same size keeps the bookkeeping trivial: parameter *k* is at a fixed slot number, `max_locals` and `max_stack` are plain counts, and the verifier can check them by counting. A 64-bit `long` or `double` doesn't fit in one such unit, so it gets **two**. In the specification's terms, `long` and `double` are the only **category 2** computational types (JVMS §2.11.1, Table 2.11.1-B); everything else is category 1. JVMS §2.6.2: *"At any point in time, an operand stack has an associated depth, where a value of type long or double contributes two units to the depth and a value of any other type contributes one unit."* A two-slot value is always addressed by its lower slot number (JVMS §2.6.1: *"Such a value may only be addressed using the lesser index."*). How a JVM really stores it is its own business: *"Implementors are free to decide the appropriate way to represent such values using the two local variables reserved for the value."* <Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> In HotSpot's interpreter each slot is one machine word ([abstractInterpreter.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/abstractInterpreter.hpp): `stackElementSize = stackElementWords * wordSize`), so on a 64-bit machine a slot could hold a whole `long`, but the slot *numbering* still follows the two-slot rule, because the class file was compiled against the specification's model.
+
+### How javac computes max_stack
+
+`javac` simulates the stack depth through every instruction and every branch, and records the maximum. `area` peaks at 2 (two operands before `imul`); `factorial` peaks at 3 (`n`, then `n` and `1` for `n - 1`); and `main`, which pushes `System.out` and then a call's arguments before each `println`, has `stack=4`. The verifier re-checks it, and the stepper's tests confirm the real bytecode never exceeds it.
+
+### Why so many tiny instructions?
+
+JVMS §2.11: *"A Java Virtual Machine instruction consists of a one-byte opcode specifying the operation to be performed, followed by zero or more operands supplying arguments or data that are used by the operation."* **Opcodes** are one byte, so there are at most 256 of them, and the most common cases get their own:
+
+- `iload_0` to `iload_3`: one-byte shortcuts for the most common slots; `iload 4` needs an extra byte.
+- `iconst_m1` to `iconst_5`: constants built into the opcode; `bipush 42` uses one extra byte; `sipush 412` uses two; bigger numbers come from the constant pool with `ldc`.
+- Comparisons fused with jumps (`if_icmple 7`): one instruction for "compare and branch".
+
+The specification states the reason itself: *"The decision to limit the Java Virtual Machine opcode to a byte and to forgo data alignment within compiled code reflects a conscious bias in favor of compactness, possibly at the cost of some performance in naive implementations."*
+
+</Layer>
+
+<Layer n={9} title="What this explains in practice">
+
+- **Overflow is silent.** `int` arithmetic wraps instead of failing. Use `Math.addExact`/`multiplyExact` where correctness matters (money, counts, sizes).
+- **Recursion costs a frame per call.** Deep recursion over big inputs risks `StackOverflowError`; a loop uses one frame. <Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> Tail-call elimination is not implemented in HotSpot as of JDK 21, so even a recursive call in tail position needs a new frame. (The specification's model is one frame per invocation; it doesn't ask for tail calls to be optimized either.)
+- **Locals are cheap.** A local variable is just a slot in the current frame; extracting a well-named local for readability costs essentially nothing, especially once JIT-compiled.
+- **Boxing is not free.** `Integer` values can't be on the operand stack as numbers. They're references, and arithmetic needs an `intValue()` call first (the desugaring from What javac actually produces).
+
+<Mistake title="Thinking the stack in &quot;stack trace&quot; and the operand stack are the same">
+
+A **stack trace** lists the **frames** on a thread's JVM stack (method by method). The **operand stack** is a tiny area *inside one frame*. Different "stacks", nested inside each other.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Reading bytecode in a performance investigation">
+
+A profiler shows one method in Bookshelf's pricing code taking far longer than expected. Gowtham runs `javap -c` on it and spots `invokevirtual Integer.intValue` and `invokestatic Integer.valueOf` inside the hot loop: a `List<Integer>` being summed with boxing on every element. Switching to an `int[]` removes the hidden calls and allocations from the loop. Reading the stack-machine code made the invisible cost visible.
+
+</Scenario>
+
+- **Debugging:** your IDE's debugger shows each frame's local variables, which come straight from the slots and `LocalVariableTable`.
+- **Bytecode tools:** libraries that generate or transform bytecode (used by Spring, Hibernate, Mockito and Java agents) must keep the stack and slots consistent, or the verifier rejects the class.
+- **Interviews:** "explain what happens in the JVM for `a = b + c`" is a classic way to test real understanding.
+
+### Check your understanding
+
+<Quiz
+  id="opstack-after"
+  options={[
+    { text: "Empty", why: "iadd consumes two values but pushes the result. The stack isn't empty until the result is stored or returned." },
+    { text: "One value: 8", correct: true, why: "iconst_3 and iconst_5 push 3 and 5; iadd pops both and pushes 8." },
+    { text: "Three values: 3, 5, 8", why: "Arithmetic instructions pop their inputs; they don't leave them on the stack." }
+  ]}
+>
+
+Starting with an empty operand stack, what is on it after `iconst_3`, `iconst_5`, `iadd`?
+
+</Quiz>
+
+<Quiz
+  id="opstack-slots"
+  options={[
+    { text: "Slot 1", correct: true, why: "In an instance method, slot 0 holds this; parameters start at slot 1." },
+    { text: "Slot 0", why: "That would be true for a static method. Instance methods reserve slot 0 for this." },
+    { text: "Slot 2", why: "Only if there were an earlier parameter or a long in slots 1–2." }
+  ]}
+>
+
+In an **instance** method `int price(int pages)`, which slot holds `pages`?
+
+</Quiz>
+
+<Quiz
+  id="opstack-long-slot"
+  options={[
+    { text: "Slot 1", why: "The long a takes two slots, 0 and 1, so slot 1 is the second half of a." },
+    { text: "Slot 2", correct: true, why: "f is static, so there's no this. a (a long, category 2) occupies slots 0 and 1, and b is next, in slot 2." },
+    { text: "Slot 3", why: "That would be the case for an instance method, where this takes slot 0 and a takes slots 1 and 2." }
+  ]}
+>
+
+In `static long f(long a, int b)`, which slot holds `b`?
+
+</Quiz>
+
+<Quiz
+  id="opstack-recursion"
+  options={[
+    { text: "One frame, reused for each call", why: "Each invocation gets its own frame: its own n, its own operand stack." },
+    { text: "Four frames, one per active call", correct: true, why: "factorial(4) calls factorial(3), which calls factorial(2), which calls factorial(1). At the deepest point, four frames are on the stack." },
+    { text: "It depends on the JIT", why: "The specification's model is one frame per invocation. A JIT may inline calls internally, but the observable behavior, including stack traces, follows the model." }
+  ]}
+>
+
+At the deepest point of `factorial(4)`, how many frames of `factorial` are on the thread's stack?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is a stack frame and what does it contain?" level="Mid" followUp="Where are objects stored, then?">
+
+A frame is created for each method invocation and destroyed when it completes. It contains a local variable array (parameters and locals, with `this` in slot 0 for instance methods, and longs and doubles taking two slots), an operand stack where instructions take their inputs and leave their results, and a reference to the class's run-time constant pool. Their sizes (`max_locals`, `max_stack`) are computed by the compiler and stored in the method's Code attribute. For the follow-up: frames hold primitive values and references; the objects themselves live on the heap.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why is the JVM a stack machine rather than a register machine?" level="Senior" followUp="So why does Android convert Java bytecode to register-based Dalvik bytecode?">
+
+Stack-based bytecode doesn't depend on how many registers a CPU has, which keeps it portable; it's compact, because instructions don't need register operands; and it's simple to verify and to compile. The cost is more instructions per expression, but that matters only for interpretation: the JIT compiler translates the stack operations into register-based machine code for the actual CPU. For the follow-up: Android's Dalvik bytecode is register-based by design. The trade-off its designers chose is fewer, larger instructions, because a register instruction names its operands and saves the separate loads and stores; that suits interpretation on devices where the interpreter's per-instruction cost matters. Either way the stack-vs-register choice is about the *bytecode format*: the CPU underneath has registers in both cases.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Be the JVM for sumTo(3)">
+
+Using the `sumTo` bytecode (choose sumTo in the stepper's method list to see it), execute `sumTo(3)` by hand on paper. Track slots `[n, sum, i]` and the operand stack after every instruction. How many times does `if_icmpgt` execute, and what does `ireturn` return? Then check your trace with the stepper.
+
+<Hint n={1}>The loop test is at offset 4: load `i`, load `n`, and jump to 19 if `i > n`.</Hint>
+
+<Hint n={2}>Make a table with one row per instruction and columns `offset`, `[n, sum, i]` and `stack`. The first two iterations start like this: after offset 3, slots are `[3, 0, 1]`; after the first `iinc` (offset 13), `[3, 1, 2]`; after the second, `[3, 3, 3]`.</Hint>
+
+<Solution>
+
+The test runs **4 times**: for i = 1, 2 and 3 it falls through (the loop body adds `i` to `sum`); for i = 4 it jumps to offset 19. The slots end as `[3, 6, 4]`, and `ireturn` returns **6** (1 + 2 + 3). In the stepper, choose `sumTo` and arguments `3`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`int a = width * height;`}>
+
+1. **Compile time:** `javac` assigns `width` → slot 0, `height` → slot 1, `a` → slot 2, and emits `iload_0`, `iload_1`, `imul`, `istore_2`.
+2. **Frame:** when `area` is called, a frame with 3 slots and room for 2 operand-stack values is pushed; the arguments 5 and 3 are copied into slots 0 and 1.
+3. **Execution:** `iload_0` pushes 5; `iload_1` pushes 3; `imul` pops both and pushes 15 (wrapping around on overflow); `istore_2` pops 15 into slot 2.
+4. **Verification guarantee:** the verifier proved in advance that `imul` always sees two ints and the stack never exceeds 2.
+5. **JIT:** if `area` gets hot, HotSpot compiles it to machine code where the multiply works on CPU registers, with no operand stack in memory.
+
+</TraceThisLine>
+
+<Summary>
+
+- Every method invocation has a **frame** with **local variable slots** and an **operand stack**; their sizes (`locals=`, `stack=`) are computed by `javac`.
+- The JVM is a **stack machine**: loads push copies from slots, arithmetic pops operands and pushes results, stores pop into slots, returns hand the top value to the caller's stack.
+- Slot 0 is `this` in instance methods; `long`/`double` take **two** slots; small types are ints in a frame; `i++` on a local is `iinc`.
+- Branches and loops are compare-and-jump instructions; recursion creates one frame per call.
+- `int` arithmetic **wraps** silently on overflow; the JIT turns stack code into register-based machine code.
+
+</Summary>
+
+</Layer>

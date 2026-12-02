@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/MaxArrayLength.java",
+  "command": "java -Xmx64m MaxArrayLength.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:28.986Z",
+  "exitCode": 0,
+  "stdout": "new int[1_000]                 : allocated, length 1000\nnew int[Integer.MAX_VALUE]     : Requested array size exceeds VM limit\nnew int[Integer.MAX_VALUE - 1] : Requested array size exceeds VM limit\nnew int[Integer.MAX_VALUE - 2] : Java heap space\nnew int[100_000_000]           : Java heap space\nnew int[-1]: java.lang.NegativeArraySizeException: -1\n",
+  "stderr": "",
+  "nondeterministic": false
+}

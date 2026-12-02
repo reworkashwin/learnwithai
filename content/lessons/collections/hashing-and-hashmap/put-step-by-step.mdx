@@ -1,0 +1,741 @@
+<Layer n={1} title="Finding one employee among ten thousand">
+
+<Scenario title="The support desk that kept freezing">
+
+Bookshelf has grown. It now has **10,000 employees**, and Ashwin is building the internal support tool. Every time a support chat arrives, the tool must show the employee's name from their **employee ID**: "ticket from ID 5000", "ticket from ID 10000"…
+
+His first version keeps everyone in an array and, for each ticket, searches it from the start until it finds the matching ID. With a few test employees it feels instant. In production, with thousands of tickets per hour and 10,000 employees, the tool spends most of its time **looking through the array**.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+In the worst case, <strong>all 10,000</strong>. And when the ID doesn't exist at all, the search must check every single employee before it can say "not found". Here is the real program, run on JDK 21:
+</>}>
+
+If the array holds employees with IDs 1 to 10,000 in order, how many employees must the loop check to find **ID 10,000**? And to find an ID that **doesn't exist**?
+
+</ThinkFirst>
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/EmployeeSearch.java" output />
+
+Look at the pattern in the output: the number of checks **grows with the position** of the employee. Double the number of employees, and the slow searches get twice as slow. This is called a **linear search**, and it's the problem.
+
+### Could the ID itself tell us where to look?
+
+Here's the idea a good teacher would nudge you toward. Arrays are *very* fast when you know the position: `staff[4999]` jumps straight to slot 4999 without looking at anything else. So what if we stored each employee **at the position given by their ID**? Employee 5000 goes in slot 4999, and finding them is one step.
+
+That trick works here only because the IDs happen to be small, dense numbers (1 to 10,000). In real systems, keys look like this:
+
+- IDs that are huge or sparse: `982734501`, `17`, `400000000`. An array big enough for every possible ID would need *billions* of slots.
+- Keys that aren't numbers at all: an email `ashwin@bookshelf.com`, an ISBN `978-0441013593`, a product code `DUNE-HC-2019`.
+
+So we need something more general: **a way to turn any key, of any type, into a small array position**, quickly and always the same way for the same key. That "turn a key into a position" step is called **hashing**, and the class built around it is `HashMap`. This lesson follows one method, `put()`, all the way down, so you can see exactly how it does that.
+
+</Layer>
+
+<Layer n={2} title="The idea: a mailroom with numbered pigeonholes">
+
+Let's build the idea without any code first.
+
+<Analogy
+  title="The office mailroom"
+  breaks={<>A real HashMap doesn't keep a fixed number of pigeonholes: when it gets too full, it builds a bigger set and moves everything (you'll see this happen at the end of Layer 5). And unlike a person reading a name, the "rule" in HashMap is a calculation that must give the same answer every single time for the same key. That's why hashCode() and equals() have strict rules.</>}
+>
+
+Imagine the Bookshelf office has a wall of **16 numbered pigeonholes** (0 to 15) for mail. The office has a simple, fixed rule for which pigeonhole each employee's mail goes in: *take the employee ID, do a quick calculation, and get a number from 0 to 15.*
+
+- **Delivering mail (putting):** apply the rule to the ID, get pigeonhole 5, put the letter in pigeonhole 5.
+- **Collecting mail (getting):** apply the same rule, get 5, look **only** in pigeonhole 5. You never search the other 15.
+- **Two people, one pigeonhole:** with 10,000 employees and 16 pigeonholes, some people *must* share. That's fine: their letters are kept in pigeonhole 5 in a little row, newest at the back, and you check each envelope's name from the front until you find yours.
+
+</Analogy>
+
+That's the whole design of a **<Term id="map">map</Term>** built on a <Term id="hash-table">hash table</Term>. Here is the vocabulary, mapped to the mailroom:
+
+| Mailroom | Java / HashMap | Example |
+|---|---|---|
+| The employee ID on the envelope | The **key** | `101` |
+| The letter itself | The **value** | `"Ashwin"` |
+| One envelope (ID + letter) | An **entry** (in HashMap, a `Node` object) | `101=Ashwin` |
+| The fixed rule giving a number | The key's <Term id="hash-code">hash code</Term> plus HashMap's own math | `101` → bucket 5 |
+| The wall of pigeonholes | The **table**: an array of <Term id="bucket">buckets</Term> | `Node[16]` |
+| Two people sharing a pigeonhole | A <Term id="hash-collision">collision</Term> | `101` and `117` both → bucket 5 |
+| The little row of envelopes | A **chain** of nodes (<Term id="chaining">chaining</Term>) | `101 → 117` |
+| Checking the name on each envelope | Calling `equals()` on the keys | `117.equals(101)`? No. |
+
+<Recap>
+
+- A HashMap stores **key → value** pairs in an array of **buckets**.
+- A calculation on the key picks the bucket, so `put` and `get` look in **one** bucket instead of searching everything.
+- When keys share a bucket, they're kept in a **chain**, and `equals()` tells them apart.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and what put() gives back">
+
+From the developer's side, `put` has a very small contract, defined by the `Map` interface:
+
+| Call | What it does | What it returns |
+|---|---|---|
+| `put(key, value)` with a **new** key | Adds the pair | `null` (there was no previous value) |
+| `put(key, value)` with a key that's **already there** | **Replaces** the old value. The key stays; the map doesn't grow. | The **old** value |
+| `get(key)` | Looks the key up | The value, or `null` if the key isn't there |
+| `size()` | Counts the pairs | The number of distinct keys |
+
+That return value is often ignored, but it's useful. It tells you whether `put` **added** something or **replaced** something.
+
+<ThinkFirst answer={<>
+<code>null</code>, <code>null</code>, <code>null</code> for the three new employees, then <strong>Rahul</strong> (the old value that was replaced). <code>get(103)</code> is <strong>Gowtham</strong>, <code>get(999)</code> is <code>null</code>, and the size is <strong>3</strong>, not 4, because 102 was replaced, not added. The last line prints the whole map, <code>{"{101=Ashwin, 102=Rahul K, 103=Gowtham}"}</code>. Check it against the real output below. Layer 5 then shows, step by step, what happened inside the map on each of these calls.
+</>}>
+
+Before you look at the output: what will each of these 8 lines print? Pay special attention to line 4 (putting key 102 a second time) and to `size()`.
+
+</ThinkFirst>
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/FirstPut.java" output />
+
+Let's read the output like a teacher would:
+
+- **`null` ×3**: each of 101, 102 and 103 was new, so there was no previous value.
+- **`Rahul`**: key 102 already existed. `put` replaced the value with "Rahul K" and handed back the one it removed.
+- **`Gowtham`** and **`null`**: `get` finds 103; 999 was never added, so `get` returns `null`.
+- **`3`**: a map can never hold the same key twice. Replacing doesn't add a new entry.
+- **`{101=Ashwin, 102=Rahul K, 103=Gowtham}`**: printing a map shows its entries. The order here *looks* sorted, but that's a coincidence of where these keys landed. HashMap promises **no** order at all. You'll see a different order in Layer 5 and understand exactly why.
+
+<WhatIf q="the key is null?">
+
+HashMap allows **one** `null` key (and any number of `null` values). Its rule for `null` is simple: the hash is `0`, so it always goes to bucket 0. You'll see that line in the real source in Layer 8. Many other maps refuse null keys; for example, `ConcurrentHashMap` throws an exception.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={4} title="What's inside a HashMap, and the two small formulas">
+
+### The fields
+
+A `HashMap` object keeps just a few fields. Here they are, taken from the actual OpenJDK 21 source (lines in between are omitted):
+
+<SourceExcerpt id="hashmap-fields" title="HashMap.java: the important fields" />
+
+- **`table`**: the array of buckets. Each slot holds the first `Node` of a chain, or `null` if the bucket is empty.
+- **`size`**: how many key-value pairs the map holds.
+- **`threshold`**: when `size` goes **above** this number, the table grows. It's capacity × load factor, so 16 × 0.75 = 12.
+- **`loadFactor`**: how full the table may get. The default is 0.75 (the <Term id="load-factor">load factor</Term>).
+- **`modCount`**: counts structural changes (adds and removals). Iterators use it to detect that the map changed under them (Collections module).
+
+The word `transient` just means "don't include this field when the object is serialized". You can ignore it for now.
+
+### The node: one entry in a chain
+
+Each entry is a small object of class `HashMap.Node`:
+
+<SourceExcerpt id="hashmap-node" title="HashMap.java: the Node class" />
+
+It stores **four** things: the key's `hash` (saved so it never has to be recomputed), the `key`, the `value`, and `next`, a reference to the next node in the same bucket's chain (or `null`). That `next` reference is the "little row of envelopes" from the mailroom.
+
+### The defaults
+
+<SourceExcerpt id="hashmap-constants" title="HashMap.java: default sizes and thresholds" />
+
+`1 << 4` is 16 written in binary-shift form. The tree-related numbers (8 and 64) matter when a chain gets very long; you'll meet them in the treeification lesson.
+
+### Formula 1: spread the hash code
+
+<Fidelity level="impl" label="OpenJDK 21" /> Everything from here to the end of Layer 5 (spreading, the lazy table, `(n - 1) & hash`, appending at the tail of a chain) is how **OpenJDK 21's** `HashMap` does it. The `Map` contract doesn't require any of it. Layer 7 separates the promises from the implementation choices.
+
+Every key has a `hashCode()` (an `int`). HashMap doesn't use it directly; it first mixes it a little:
+
+```java
+hash = h ^ (h >>> 16)        // h = key.hashCode()
+```
+
+In plain words: **take the top 16 bits of the number and blend them into the bottom 16 bits.** `>>> 16` slides the bits 16 places to the right, so the top half moves to the bottom. `^` (XOR) combines two numbers bit by bit, giving 1 where the bits differ. This step is called <Term id="hash-spreading">hash spreading</Term>, and Layer 8 explains *why* it exists. For small numbers like 101, the top 16 bits are all zero, so the result is just 101.
+
+For a key with a big hash code, the mixing is visible. First, a reminder of what XOR (`^`) does to each pair of bits: the result is 1 when the two bits **differ**, and 0 when they're the same.
+
+| a | b | a ^ b |
+|---|---|---|
+| 0 | 0 | 0 |
+| 0 | 1 | 1 |
+| 1 | 0 | 1 |
+| 1 | 1 | 0 |
+
+On four bits at once: `1100 ^ 1010 = 0110`. And XOR with all zeros changes nothing: `1100 ^ 0000 = 1100`. Keep that second fact in mind for the top half below.
+
+Here is the String `"Ashwin"`, whose `hashCode()` is 1970315718, printed bit by bit by a real program:
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/SpreadBits.java" output />
+
+Read it top to bottom:
+
+- **`h`** is the original hash code, all 32 bits.
+- **`h >>> 16`** is the same bits slid 16 places right: the top half now sits in the bottom half, and the top is filled with zeros.
+- **`h ^ (h>>>16)`**: the top 16 bits are unchanged (XOR with zeros changes nothing), but the bottom 16 bits now depend on the top half too. The hash becomes 1970328758.
+- **`index`** keeps only the last four bits: bucket 6.
+
+For this particular key, the last four bits happen to be `0110` with or without spreading, so the bucket is the same. What spreading changed is the *other* low bits. Those decide where the key goes once the table grows to 32, 64, 128 buckets.
+
+### Formula 2: turn the hash into a bucket index
+
+```java
+index = (n - 1) & hash       // n = table length, always a power of two (16, 32, 64…)
+```
+
+This is the <Term id="bucket-index">bucket index</Term>. If bitwise operators feel unfamiliar, here's the gentle version.
+
+Computers store numbers in **binary**. 101 in binary is `1100101` (64 + 32 + 4 + 1). With `n = 16`, `n - 1 = 15`, which in binary is `1111`: four 1-bits.
+
+`&` (AND) compares two numbers bit by bit and keeps a 1 **only where both** have a 1. ANDing with `1111` therefore keeps **exactly the last four bits** of the hash and throws the rest away:
+
+```text
+hash   101 = 0110 0101
+mask    15 = 0000 1111
+         &   ---------
+index        0000 0101  = 5
+```
+
+Four bits can only represent 0 to 15, so the result is **always a valid index** for a 16-slot array. For non-negative numbers, this gives the same answer as `101 % 16`, the remainder after dividing by 16. It also has two advantages: a single AND is very cheap, and it never produces a negative index, even for negative hash codes (where `%` would). This trick only works because the table length is always a power of two, and that's exactly why HashMap keeps it that way.
+
+Here's the same math done by a real program, for several keys:
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/HashAndIndex.java" output />
+
+Three things worth noticing in that output:
+
+1. **101, 102, 103** land in buckets **5, 6, 7**: just their last four bits.
+2. **117** also lands in bucket **5**, colliding with 101. Different hash codes, same last four bits (117 = `0111 0101`).
+3. **"Aa" and "BB"** have the **same hash code**, 2112. That's a real, famous collision of `String.hashCode()`. They'll always share a bucket, in any table size.
+
+<Recap>
+
+- A HashMap is a `table` (an array of buckets), plus `size`, `threshold`, `loadFactor` and `modCount`.
+- Each entry is a `Node(hash, key, value, next)`; `next` links entries in the same bucket.
+- **hash = h ^ (h >>> 16)**, then **index = (n − 1) & hash**, which keeps the lowest bits of the hash.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="put() step by step: new key, same key, colliding key">
+
+Now let's run a small program and stop at every step. Each step tells you **what happens**, **why**, **what changed**, and **what to notice**. The diagram shows the map's fields and its bucket array; empty runs of buckets are collapsed to keep it readable.
+
+<Fidelity level="impl" label="OpenJDK 21" /> These steps follow the real `putVal()` code of OpenJDK 21 (`jdk-21.0.11-ga`), quoted in Layer 8. Other Java implementations, or later releases, may do it differently. Only `put`'s return values and the map's contents are guaranteed by the `Map` contract.
+
+`put` hands the real work to `putVal`, so here is what its five parameters mean before we start:
+
+| Parameter | What it carries | For `put(101, "Ashwin")` |
+|---|---|---|
+| `hash` | The spread hash, computed once by `hash(key)` | `101` |
+| `key` | The key object | the `Integer` 101 |
+| `value` | The new value | `"Ashwin"` |
+| `onlyIfAbsent` | `true` = keep an existing value (used by `putIfAbsent`) | `false` |
+| `evict` | Only used by the `LinkedHashMap` subclass hook | `true` |
+
+<StepThrough title="Executing PutWalkthrough.main" src="collections/hashing-and-hashmap/put-step-by-step/PutWalkthrough.java">
+
+<Frame title="new HashMap<>(): an empty map with no table yet" lines="7">
+
+**What happens:** The constructor runs. In OpenJDK 21 the no-argument constructor contains exactly one statement: `this.loadFactor = DEFAULT_LOAD_FACTOR;`. That's all.
+
+**Why:** Creating a 16-slot array costs memory, and many maps are created but never used, or used much later. So HashMap **delays creating the table until the first `put`**. This is called *lazy initialization*.
+
+**What changed:** A `HashMap` object exists on the heap with `table = null`, `size = 0`, `threshold = 0`, `loadFactor = 0.75`.
+
+**Notice:** "An empty HashMap has 16 buckets" is something people often say. Right after construction, it has **no buckets at all**.
+
+<BucketDiagram capacity={0} size={0} threshold={0} modCount={0} />
+
+</Frame>
+
+<Frame title="put(101, &quot;Ashwin&quot;), part 1: compute the hash" lines="9">
+
+**What happens:** `put` immediately calls `putVal(hash(key), key, value, false, true)`. First, `hash(key)` runs:
+
+- The key is an `Integer` (Java <Term id="autoboxing">autoboxed</Term> the `int` 101 for us), and `Integer.hashCode()` returns the number itself: **h = 101**.
+- `h >>> 16` = 0, because 101 has nothing in its top 16 bits.
+- `101 ^ 0` = **101**. So the hash is 101.
+
+**Why:** Every operation on a key starts by turning it into a hash. It's computed once here and passed along, so the rest of `putVal` never calls `hashCode()` again.
+
+**What changed:** Nothing in the map yet. We just have a number: 101.
+
+**Notice:** The two extra arguments: `false` means "replace the value if the key exists" (`putIfAbsent` passes `true` instead), and `true` (`evict`) only matters to a subclass called `LinkedHashMap`.
+
+<BucketDiagram capacity={0} size={0} threshold={0} modCount={0} />
+
+</Frame>
+
+<Frame title="put(101, &quot;Ashwin&quot;), part 2: no table yet, so resize() creates it" lines="9">
+
+**What happens:** The first line of `putVal` checks: is `table` null or empty? It is, so it calls `resize()`. Because both the table and the threshold are still zero, `resize()` uses the defaults: it creates a new `Node[16]` array and sets `threshold = (int)(0.75 × 16) = 12`.
+
+**Why:** This is the moment the lazy table finally gets built, on the first real need.
+
+**What changed:** `table` now points to an array of **16 empty buckets**; `threshold` is 12.
+
+**Notice:** The same method, `resize()`, is used for creating the first table **and** for growing it later. You'll see it again at the end of this lesson.
+
+<BucketDiagram capacity={16} size={0} threshold={12} modCount={0} />
+
+</Frame>
+
+<Frame title="put(101, &quot;Ashwin&quot;), part 3: index 5 is empty, so store a new Node" lines="9">
+
+**What happens:** `index = (16 − 1) & 101 = 5`. HashMap reads `tab[5]`: it's `null`, an empty bucket. So it creates a new `Node(hash=101, key=101, value="Ashwin", next=null)` and stores it in `tab[5]`. Then it adds 1 to `modCount`, adds 1 to `size` (now 1), checks `1 > 12` (no, so no resize), and **returns `null`**.
+
+**Why:** An empty bucket is the easy case: there's nothing to compare against, so the new entry simply becomes the first (and only) node in that bucket.
+
+**What changed:** Bucket 5 holds one node. `size = 1`, `modCount = 1`. The program prints `null`.
+
+**Notice:** The whole operation touched **one** array slot. It didn't look at the other 15 buckets at all. That's the speed the support desk needed.
+
+<BucketDiagram capacity={16} size={1} threshold={12} modCount={1} highlight={5} buckets={{ "5": [{ key: "101", value: "Ashwin", hash: 101, isNew: true }] }} />
+
+</Frame>
+
+<Frame title="put(102, &quot;Rahul&quot;) and put(103, &quot;Gowtham&quot;): more empty buckets" lines="10-11">
+
+**What happens:** The same path twice. 102 has hash 102, and `15 & 102 = 6`; bucket 6 is empty, so a new node goes there. 103 → hash 103 → index 7, empty, new node. Each call returns `null`.
+
+**Why:** Consecutive integers differ in their last bits, so they spread across neighbouring buckets.
+
+**What changed:** Buckets 5, 6 and 7 each hold one node. `size = 3`, `modCount = 3`.
+
+**Notice:** So far there have been no collisions, and no `equals()` calls at all.
+
+<BucketDiagram capacity={16} size={3} threshold={12} modCount={3} highlight={7} buckets={{ "5": [{ key: "101", value: "Ashwin", hash: 101 }], "6": [{ key: "102", value: "Rahul", hash: 102, isNew: true }], "7": [{ key: "103", value: "Gowtham", hash: 103, isNew: true }] }} />
+
+</Frame>
+
+<Frame title="put(102, &quot;Rahul K&quot;): same key, so replace the value" lines="12">
+
+**What happens:** Hash 102 → index 6. This time `tab[6]` is **not** empty: it holds the node for key 102. HashMap now asks two questions about that node:
+
+1. **Same hash?** `p.hash == hash`: 102 == 102, yes.
+2. **Same key?** First `p.key == key`: is it literally the same object? Then, if not, `key.equals(p.key)`.
+
+Both say yes, so this is the **same key**. HashMap saves the old value ("Rahul"), writes the new value ("Rahul K") into the existing node, and **returns "Rahul"**. It returns *before* reaching the `++modCount` and `++size` lines.
+
+**Why:** A map holds each key at most once. "Put the same key again" therefore means "update its value", never "add another entry".
+
+**What changed:** Only the value inside the bucket-6 node. `size` stays 3, and `modCount` stays 3 (replacing a value isn't a structural change). The program prints `Rahul`.
+
+**Notice:** The hash check comes first because comparing two ints is far cheaper than calling `equals()`. Different hashes mean different keys, so `equals()` can be skipped. Here, the `==` check even succeeds on its own, because both 102s are the same cached `Integer` object (Layer 6 explains why), so `equals()` never runs at all.
+
+<BucketDiagram capacity={16} size={3} threshold={12} modCount={3} highlight={6} buckets={{ "5": [{ key: "101", value: "Ashwin", hash: 101 }], "6": [{ key: "102", value: "Rahul K", hash: 102, changed: true }], "7": [{ key: "103", value: "Gowtham", hash: 103 }] }} />
+
+</Frame>
+
+<Frame title="put(117, &quot;Meera&quot;): a collision in bucket 5" lines="13">
+
+**What happens:** 117 has hash 117, and `15 & 117 = 5` (117 = `0111 0101`; its last four bits are `0101`). Bucket 5 already holds key 101. HashMap checks that node: **same hash?** 101 ≠ 117, so it's definitely a different key, and `equals()` isn't even needed.
+
+Since the bucket isn't a tree, HashMap walks the chain: the node's `next` is `null`, so it has reached the end. It creates a new node for 117 and links it as **`next` of the 101 node**. The chain length is checked against the treeify limit (it's tiny, so nothing happens). `++modCount`, `++size` (now 4), `4 > 12` is false, and it returns `null`.
+
+**Why:** This is **chaining**: a collision isn't an error, just a second envelope in the same pigeonhole. New nodes are appended at the **end** of the chain.
+
+**What changed:** Bucket 5 now holds a chain of two nodes: `101 → 117`. `size = 4`, `modCount = 4`.
+
+**Notice:** A later `get(117)` must check the 101 node first (hash differs, skip) and then find 117. A lookup in a collided bucket costs a little more, and that's why good hash codes matter.
+
+<BucketDiagram capacity={16} size={4} threshold={12} modCount={4} highlight={5} buckets={{ "5": [{ key: "101", value: "Ashwin", hash: 101 }, { key: "117", value: "Meera", hash: 117, isNew: true }], "6": [{ key: "102", value: "Rahul K", hash: 102 }], "7": [{ key: "103", value: "Gowtham", hash: 103 }] }} />
+
+</Frame>
+
+<Frame title="Printing the map: why the order is 101, 117, 102, 103" lines="15">
+
+**What happens:** `toString()` walks the table from bucket 0 to 15 and, inside each bucket, follows its chain.
+
+**Why:** Bucket 5 comes first, and its chain is `101 → 117`. Then come bucket 6 (102) and bucket 7 (103).
+
+**What changed:** Nothing. The program prints `4 {101=Ashwin, 117=Meera, 102=Rahul K, 103=Gowtham}`.
+
+**Notice:** 117 was inserted **last** but is printed **second**. HashMap's iteration order is **bucket order**, which depends on hash codes and table size. That's why the Javadoc says HashMap makes no guarantees about order. If you need insertion order, use `LinkedHashMap`; if you need sorted order, use `TreeMap`.
+
+<BucketDiagram capacity={16} size={4} threshold={12} modCount={4} buckets={{ "5": [{ key: "101", value: "Ashwin", hash: 101 }, { key: "117", value: "Meera", hash: 117 }], "6": [{ key: "102", value: "Rahul K", hash: 102 }], "7": [{ key: "103", value: "Gowtham", hash: 103 }] }} />
+
+</Frame>
+
+</StepThrough>
+
+Here is the real output of that program:
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/PutWalkthrough.java" output />
+
+### Now drive it yourself
+
+The walkthrough above was ours. In this simulator **you** choose the operations. It runs a line-by-line port of OpenJDK 21's `putVal()`, and an automated test checks its output against a real JDK after every operation. Press **Play** or step with ← →. The highlighted lines in the source panel are the real `putVal()` lines running at each step. Switch to **Advanced** to see the binary math, `modCount` and the shape of red-black trees. Try the presets: *Trigger a resize*, *Treeify: 11 colliding Strings*, and *Bad hashCode*.
+
+<Viz id="hashmap" />
+
+### Don't take our word for it: look inside a real HashMap
+
+The diagrams above are drawn by us. To prove they match reality, this program uses <Term id="reflection">reflection</Term> to read HashMap's **private** fields after each step and print every bucket. It needs a special JVM flag (`--add-opens`) to be allowed to look inside `java.util`. That's for learning only; never do this in real code.
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/PeekInside.java" output />
+
+Everything we drew is there: `table = null` before the first put, then a 16-slot table with threshold 12, keys in buckets 5, 6 and 7, the replaced value, and the `101 → 117` chain in bucket 5.
+
+The **last block** shows something new. After 9 more puts, the 13th entry pushed `size` to 13, which is greater than the threshold of 12. So `resize()` ran again: the table **doubled to 32**, the threshold became 24, and the entries were redistributed. Look where 117 went: **bucket 21**, while 101 stayed in bucket 5. With 32 buckets, the index uses **five** bits instead of four (mask `11111`), and 117's fifth bit is 1 while 101's is 0. So the old chain split in two. The resizing lesson covers this in detail.
+
+<Recap>
+
+- **New key, empty bucket:** create a node, `size++`, return `null`.
+- **Same key:** hash matches and `==`/`equals()` matches → replace the value, return the old one. `size` doesn't change.
+- **Colliding key:** walk the chain, append a new node at the end, `size++`, return `null`.
+- After every **add**, if `size > threshold`, the table doubles.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The Java rules HashMap depends on: hashCode, equals, boxing">
+
+HashMap is ordinary Java code. It works only because your keys follow a few language rules. Let's look at each one.
+
+### hashCode() picks the bucket; equals() confirms the key
+
+Think of it as a **two-step identity check**:
+
+1. `hashCode()` is a fast "probably" filter. It decides **which bucket** to look in. Different hash codes mean definitely different keys.
+2. `equals()` is the exact "yes or no". Within the bucket, it decides whether this node's key **really is** the one we're looking for.
+
+That's why the `Object` contract says: **if two objects are equal, they must have the same hash code.** If they didn't, two equal keys could land in different buckets, and HashMap would never compare them.
+
+<WhatIf q="a key class doesn't override equals() and hashCode() at all?">
+
+Then it inherits `Object`'s versions, which treat **every object as different from every other**, even with identical contents. Watch Bookshelf's catalog get a "duplicate" ISBN:
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/NoHashCode.java" output />
+
+Two `new Isbn("978-0441013593")` objects are two different objects. Their identity hash codes almost certainly differ, so they almost certainly land in different buckets. And even if they happened to share a bucket, `Object.equals()` would still say "not equal", because it only compares identity. Result: **two entries for the same ISBN**, and a lookup with a fresh `Isbn` object finds **nothing**. The fix is to override **both** methods based on `value`, or to use a `record`, which generates correct `equals()` and `hashCode()` for you.
+
+</WhatIf>
+
+### Autoboxing: where the Integer keys come from
+
+`employees.put(101, "Ashwin")` passes an `int`, but a `Map<Integer, String>` needs an `Integer` object. This conversion is called boxing, and the specification only says what it must produce. `javac` implements it by calling `Integer.valueOf(101)` for you (run `javap -c` on any such call and you'll see `invokestatic … Integer.valueOf`). <Fidelity level="impl" label="javac 21" />
+
+<Spec source={{ label: "JLS §5.1.7 Boxing Conversion", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.7" }}>
+
+For a constant `int` value between **−128 and 127**, the specification requires every boxing conversion to return **the same object**. So the `Integer` for 102 in `put(102, "Rahul")` and the one in `put(102, "Rahul K")` are literally the same object. That's why, in step 6, `p.key == key` was already true and `equals()` never had to run.
+
+</Spec>
+
+For bigger numbers like `1000`, you may get two different `Integer` objects. `==` fails, but `equals()` still correctly says they're equal. The `==` check is only a fast path; correctness always comes from `equals()`.
+
+### Generics only exist at compile time
+
+You wrote `Map<Integer, String>`, but inside, the table is just an array of `Node` objects. In Layer 8 you'll see `resize()` create it with `new Node[newCap]`, a plain array cast to `Node<K,V>[]`. Generic types are checked by the compiler and then *erased*; at run time, HashMap is storing plain objects. The generics module explains type erasure in depth.
+
+<Recap>
+
+- `hashCode()` chooses the bucket; `equals()` confirms the match. Equal objects **must** have equal hash codes.
+- Keys without proper `equals`/`hashCode` produce duplicates and failed lookups.
+- `int` keys are autoboxed to `Integer`; small values (−128 to 127) are cached, which is why `==` often succeeds first.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="In memory: what objects one put() really creates">
+
+Connect this lesson to the stack and heap from the JVM module. Here is memory right after the first `put(101, "Ashwin")`, inside `main`:
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "0" }, { name: "employees", type: "Map", ref: "1" }] }]}
+  heap={[
+    { id: "1", type: "HashMap", fields: [{ name: "table", type: "Node[]", ref: "2" }, { name: "size", type: "int", value: "1" }, { name: "threshold", type: "int", value: "12" }, { name: "loadFactor", type: "float", value: "0.75" }, { name: "modCount", type: "int", value: "1" }] },
+    { id: "2", type: "Node[] (length 16)", fields: [{ name: "[0]…[4]", value: "null" }, { name: "[5]", type: "Node", ref: "3" }, { name: "[6]…[15]", value: "null" }] },
+    { id: "3", type: "HashMap$Node", isNew: true, fields: [{ name: "hash", type: "int", value: "101" }, { name: "key", type: "Integer", ref: "4" }, { name: "value", type: "String", ref: "5" }, { name: "next", type: "Node", ref: null }] },
+    { id: "4", type: "Integer", note: "101, from Integer's cache of small values" },
+    { id: "5", type: "String", note: "\"Ashwin\" (a string literal)" },
+    { id: "0", type: "String[] (length 0)" }
+  ]}
+  fidelityNote="HashMap also has a few other fields (such as cached keySet/values/entrySet views, created lazily) that are omitted here. Object ids stand in for addresses."
+/>
+
+Follow the references from the stack: `employees → HashMap #1 → table #2 → slot [5] → Node #3 →` key `#4` and value `#5`. That chain of references is how a single `get(101)` reaches "Ashwin": a few pointer hops, no searching.
+
+What each new entry costs in memory:
+
+- **One `Node` object**, always: its header plus four fields (`hash`, `key`, `value`, `next`).
+- **The key object**, unless it already exists. Cached `Integer`s and string literals are shared; keys created at run time, like `Integer.valueOf(5000)` or a `String` read from a database, are new objects.
+- **The value object**, which is often an object you already had.
+- **A share of the table array**: empty buckets still cost one reference slot each.
+
+The table only grows. Removing entries makes their `Node` objects unreachable and eligible for garbage collection, but OpenJDK's HashMap never shrinks its table. A map that once held a million entries keeps its big array until the map itself becomes garbage. <Fidelity level="impl" label="OpenJDK 21" />
+
+<SpecVsImpl>
+<Spec source={{ label: "HashMap Javadoc (Java SE 21)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashMap.html" }}>
+
+**Promised by the API:** `put` returns the previous value or `null`; one `null` key is allowed; **no ordering guarantee**; constant-time `get`/`put` *assuming the hash function disperses elements properly*; and the class is **not synchronized**.
+
+</Spec>
+<Impl source={{ label: "OpenJDK 21 HashMap.java", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java" }} version="OpenJDK 21">
+
+**How this version does it:** a power-of-two `Node[]` table created lazily, `h ^ (h >>> 16)` spreading, `(n-1) & hash` indexing, appending to chains, converting long chains to trees (when a 9th node joins a bucket of 8, with a table of 64 or more; this keeps the worst case at O(log n) only when the colliding keys have distinct hashes or are `Comparable`), and doubling at `size > threshold`. All of these are implementation choices that could change in another release.
+
+</Impl>
+</SpecVsImpl>
+
+</Layer>
+
+<Layer n={8} title="The real source: putVal(), line by line">
+
+Everything you stepped through comes from one method. This is the **actual** `putVal` from OpenJDK 21, with its real line numbers. First, the public entry point and the hash function:
+
+<Note title="Version note">
+
+Both of this lesson's "clever" parts date from **JDK 8**. Tree bins arrived with [JEP 180](https://openjdk.org/jeps/180) ("Handle Frequent HashMap Collisions with Balanced Trees", delivered in JDK 8). The one-shift spreading `h ^ (h >>> 16)` came with the same JDK 8 rewrite of `HashMap`. JDK 7's `hash()` used a longer sequence of shifts and XORs ([JDK 7 source](https://github.com/openjdk/jdk/blob/jdk7-b147/jdk/src/share/classes/java/util/HashMap.java#L264-L270)). The code below is unchanged in that respect through JDK 21.
+
+</Note>
+
+<SourceExcerpt id="hashmap-put" title="HashMap.java: put()" />
+
+<SourceExcerpt id="hashmap-hash" title="HashMap.java: hash()" />
+
+Note the `key == null ? 0` part: that's the null-key rule from Layer 3. Now the heart of it:
+
+<SourceExcerpt id="hashmap-putval" title="HashMap.java: putVal()" />
+
+Reading it with everything you now know:
+
+- **634–635** (after the declarations on 633): if there's no table yet, `resize()` creates one. That was step 3, the lazy table.
+- **636–637:** compute `i = (n - 1) & hash` and read the bucket. **Empty? Create a node there.** That was steps 4 and 5.
+- **640–642:** the bucket's **first** node has the same hash and the same key (`==` or `equals`)? Remember it as `e`. That was step 6, the replace.
+- **643–644:** if the bucket has already been converted into a red-black tree, let the tree insert the entry (treeification lesson).
+- **646–657:** otherwise, **walk the chain**. At the end (`p.next == null`), append a new node (**648**). Find the key along the way? Stop (**653–655**). That was step 7, the collision.
+- **649–650:** `binCount` counts the nodes already walked past. It reaches `TREEIFY_THRESHOLD - 1 = 7` when the bucket already held **8 nodes** and the new one is the **9th**. Then `treeifyBin` is called. Inside, it only builds a tree when the table has at least 64 buckets; with a smaller table, it calls `resize()` instead, because spreading the keys over more buckets is the cheaper fix.
+- **659–664:** if `e` was found, it's an existing key: save the old value, replace it, and **return the old value**. `onlyIfAbsent` is what makes `putIfAbsent` skip the replacement.
+- **667–671:** only for **new** entries: `modCount++`, `size++`, resize if `size > threshold`, and return `null`.
+- **`afterNodeAccess` / `afterNodeInsertion`** are empty hooks in `HashMap`. `LinkedHashMap` overrides them to maintain its insertion-order and access-order lists.
+
+And here's the first part of `resize()`, the branch that created our very first table:
+
+<SourceExcerpt id="hashmap-resize-first" title="HashMap.java: resize(), sizing the new table" />
+
+With no old table and no initial threshold, it takes the `else` branch: `newCap = 16`, `newThr = (int)(0.75 × 16) = 12`. Notice `new Node[newCap]` followed by a cast to `Node<K,V>[]`: that's the type-erasure detail from Layer 6.
+
+### Why spread the hash at all?
+
+Look at the comment right above `hash()` in the source: with power-of-two tables, keys whose hash codes differ **only in their high bits** would always collide, because the mask throws the high bits away. The last part of `HashAndIndex`'s output (in Layer 4) shows exactly that:
+
+- Hash codes 65,536, 131,072 and 196,608 would **all land in bucket 0** without spreading.
+- With spreading, they go to buckets **1, 2 and 3**.
+
+One XOR and one shift is the cheapest possible fix, and long chains are covered by trees anyway, so HashMap doesn't need anything more expensive.
+
+<DeepDive title="Why is the table length always a power of two?">
+
+Two reasons, both visible in this lesson. First, `(n - 1) & hash` only works as a fast "remainder" when `n` is a power of two. Second, when the table doubles, each entry either **stays at index `i`** or **moves to `i + oldCapacity`**, decided by a single bit of its hash. So resizing never needs to recompute hash codes. You saw this in PeekInside: 117 moved from 5 to 5 + 16 = 21. Even if you ask for `new HashMap<>(100)`, the table is rounded up to the next power of two, 128.
+
+Where is that 128 kept, since the table is still created lazily? The constructor has no table to size yet, so it **parks the requested capacity in the `threshold` field**: `this.threshold = tableSizeFor(initialCapacity);` (line 455). On the first `put`, `resize()` finds no old table but a positive old threshold, and takes the middle branch you saw above: `else if (oldThr > 0) // initial capacity was placed in threshold` → `newCap = oldThr;` (lines 697–698). Only then is the real threshold computed: `(int)(128 × 0.75) = 96`. So one field does two jobs: "requested capacity" before the table exists, "resize limit" afterwards.
+
+</DeepDive>
+
+</Layer>
+
+<Layer n={9} title="Performance, limits and the bugs that hurt">
+
+### How fast is put()?
+
+- **Typical case: constant time, O(1).** Compute the hash, do one AND, read one array slot, maybe check a short chain. The cost doesn't grow with the number of entries, *as long as hash codes spread well*. This is exactly what the Javadoc promises.
+- **Bad case: everything in one bucket.** If many keys share a bucket, every `put` and `get` must walk a long chain. With a terrible `hashCode()` (say, one that always returns 42), the map degrades into a linked list, and each operation becomes **O(n)**.
+- **Java 8+ safety net:** when one chain grows past 8 nodes in a table of at least 64 buckets, HashMap turns that bucket into a balanced **tree**. That caps the worst case at **O(log n)**, but only when the colliding keys either have **distinct hash codes** (different hashes that happen to share a bucket) or are **`Comparable`**, so the tree has a way to order them. The source comment says exactly that: tree bins provide *"worst-case O(log n) operations when keys either have distinct hashes or are orderable"* (HashMap.java, OpenJDK 21, lines 165–167). Keys with identical hash codes that aren't `Comparable` still end up being searched one by one inside the tree. This is also a defence against attackers who deliberately send colliding keys, and it works best for keys like `String`, which is `Comparable`.
+- **Resizing:** occasionally a `put` triggers a resize, which moves every entry, an O(n) step. It happens rarely, at 13, 25, 49 entries and so on, so on average each `put` stays O(1). If you know the size in advance, create the map with `HashMap.newHashMap(expectedSize)` (Java 19+) to avoid resizing entirely.
+
+### Memory
+
+Each entry costs at least a `Node` object, plus a reference slot in the table, which stays at most 75% full. For millions of small entries this adds up. Primitive-specialized maps from third-party libraries exist for exactly that reason.
+
+### Not thread-safe
+
+<Preview to="concurrency/concurrent-collections-internals/concurrenthashmap-internals">
+
+Look at `++size` and the chain append in `putVal`. If two threads run them at the same moment, updates can be lost and chains corrupted. `HashMap` is documented as **not synchronized**. For shared maps, use `ConcurrentHashMap`, which uses careful atomic operations and per-bucket locking. Its internals need the Concurrency module first.
+
+</Preview>
+
+### The classic production bug: mutating a key
+
+<Scenario title="The stock count that vanished">
+
+Bookshelf's inventory service keeps `Map<BookId, String> stock`. A developer notices a typo in an ISBN and "fixes" it by changing the `isbn` field of the `BookId` object that's **already a key in the map**. Suddenly the warehouse dashboard shows no stock for that book, while the map's size says the entry is still there.
+
+</Scenario>
+
+<CodeExample src="collections/hashing-and-hashmap/put-step-by-step/MutableKeyBug.java" output />
+
+Why, step by step:
+
+1. When the entry was added, its bucket was chosen from the **old** ISBN's hash, and the node saved that hash.
+2. After the change, `get(id)` computes the **new** hash, goes to a **different** bucket (or compares against a different saved hash), and finds nothing.
+3. Looking up the **old** ISBN goes to the right bucket and matches the saved hash, but `equals()` now compares against the **changed** key object, and fails.
+
+The entry is still in the map, but **no key can ever reach it again**. It's lost. **Rule: never change a key object in a way that affects its `equals()`/`hashCode()` while it's in a map.** Immutable keys (`String`, `Integer`, records with immutable fields) make this bug impossible.
+
+<Mistake title="Relying on iteration order">
+
+Code that "works" because a HashMap happened to iterate in a convenient order can break when the map resizes, when keys change, or in another Java version. If order matters, choose `LinkedHashMap` or `TreeMap` on purpose.
+
+</Mistake>
+
+<Mistake title="Ignoring put()'s return value when it matters">
+
+`put` tells you whether you replaced something. If silently overwriting would be a bug (for example, two products with the same SKU), check the return value, or use `putIfAbsent` / `merge` to express what you mean.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where put() shows up in real applications">
+
+<Scenario title="The price cache">
+
+Bookshelf's catalog page calls a slow pricing service. Ashwin adds a small cache: `Map<String, Price> priceByIsbn`. On each request he checks the map first, and only calls the service on a miss, then `put`s the result. Page load drops from 800 ms to 40 ms. This is the same `put()` you just traced: hash of the ISBN string, one bucket, one node.
+
+</Scenario>
+
+Everyday places you'll see HashMap's `put`:
+
+- **Lookups by ID or key:** users by ID, products by SKU, configuration by name.
+- **Counting and grouping:** `counts.merge(city, 1, Integer::sum)` counts orders per city; `Collectors.groupingBy(...)` builds a map of lists (in OpenJDK, a `HashMap`, although the Javadoc doesn't promise the type).
+- **De-duplication:** `HashSet` is backed by a `HashMap` whose values are all one dummy object; the set's elements are the map's keys (covered in the Sets chapter).
+- **Frameworks:** JSON objects parsed into `Map<String, Object>`, HTTP headers and query parameters, Spring's environment properties: maps keyed by name everywhere.
+- **Caches:** simple in-memory caches start as a `HashMap` (or `ConcurrentHashMap` once threads are involved), and evolve into Redis in the distributed systems module.
+
+### Check your understanding
+
+<Quiz
+  id="hashmap-put-index"
+  options={[
+    { text: "Bucket 5, colliding with key 101", correct: true, why: "37 in binary is 0010 0101. AND with 15 (0000 1111) keeps 0101 = 5. Same bucket as 101, so it's appended to that chain." },
+    { text: "Bucket 37", why: "The table only has 16 buckets (0–15), so the index must be reduced: (16 − 1) & 37." },
+    { text: "Bucket 2", why: "37 / 16 rounds down to 2, but the index is the remainder (the low bits), not the quotient." },
+    { text: "Bucket 7", why: "Check the last four bits again: 37 = 32 + 4 + 1 → …0101 = 5." }
+  ]}
+>
+
+In a HashMap with 16 buckets, where does `put(37, "Priya")` place its entry? (For a small `Integer`, the hash equals the number itself.)
+
+</Quiz>
+
+<Quiz
+  id="hashmap-put-return"
+  options={[
+    { text: "null, and size becomes 2", why: "That happens for a new key. \"Aa\" is already in the map." },
+    { text: "\"first\", and size stays 1", correct: true, why: "Same key: same hash, and equals() is true. The value is replaced, the old value is returned, and the size doesn't change." },
+    { text: "\"second\", and size becomes 2", why: "put returns the previous value, not the new one, and it never stores the same key twice." }
+  ]}
+>
+
+`Map<String, String> m = new HashMap<>();` then `m.put("Aa", "first");` then `m.put("Aa", "second");`. What does the second `put` return, and what is `m.size()`?
+
+</Quiz>
+
+<Quiz
+  id="hashmap-put-collision-keys"
+  options={[
+    { text: "One entry, because the hash codes are equal", why: "Equal hash codes only mean \"same bucket\". The keys are different (equals() is false), so both are stored." },
+    { text: "Two entries in the same bucket, chained", correct: true, why: "\"Aa\" and \"BB\" both have hash code 2112, so they share a bucket; equals() says they're different keys, so the second is appended to the chain." },
+    { text: "An exception is thrown for the collision", why: "Collisions are normal. HashMap handles them by chaining (or trees)." }
+  ]}
+>
+
+What happens after `m.put("Aa", "x"); m.put("BB", "y");`?
+
+</Quiz>
+
+<Quiz
+  id="hashmap-put-resize"
+  options={[
+    { text: "When the 12th entry is added", why: "The check is size > threshold. With 12 entries, 12 > 12 is false." },
+    { text: "When the 13th entry is added", correct: true, why: "The threshold is 0.75 × 16 = 12; after the 13th insertion, size 13 > 12 triggers resize(). PeekInside showed it: the table went from 16 to 32." },
+    { text: "When the 16th entry is added, when the table is full", why: "HashMap resizes before the table is full, at 75%, to keep chains short." }
+  ]}
+>
+
+With the default settings, when does a new `HashMap` first grow from 16 to 32 buckets?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What happens internally when you call map.put(key, value) on a HashMap?" level="Mid" followUp="What changes if the key already exists?">
+
+`put` calls `putVal(hash(key), …)`. `hash()` spreads the key's `hashCode()` as `h ^ (h >>> 16)`. If the table doesn't exist yet, `resize()` creates it (16 buckets, threshold 12 by default). The index is `(n − 1) & hash`. If that bucket is empty, a new `Node` is stored there. Otherwise HashMap compares the saved hash, then `==`/`equals()`, against the first node; for a tree bucket it delegates to the tree; otherwise it walks the chain, appending a new node at the end (and treeifying when a chain grows past 8 nodes, if the table has at least 64 buckets; otherwise it resizes. That keeps the worst case at O(log n) when the keys have distinct hashes or are `Comparable`). For an existing key, it replaces the value and returns the old one without changing `size`. For a new key, it increments `modCount` and `size`, resizes when `size > threshold`, and returns `null`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why must you override hashCode() whenever you override equals()?" level="Junior" followUp="Is the opposite also a problem: overriding hashCode() but not equals()?">
+
+HashMap uses `hashCode()` to choose the bucket and only calls `equals()` on keys in that bucket. If two equal objects had different hash codes, they could land in different buckets and never be compared, so the map would store "duplicates" and fail lookups. The `Object` contract requires equal objects to have equal hash codes for exactly this reason.
+
+For the follow-up: yes. Two objects with the same contents would now land in the same bucket, but `Object.equals()` compares identity, so `putVal`'s `equals()` check still says "different key". You get duplicates in one chain instead of in two buckets. Override both, from the same fields, or use a `record`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why is HashMap's capacity always a power of two, and what does h ^ (h >>> 16) do?" level="Senior" followUp="Do tree bins guarantee O(log n) for any key type?">
+
+A power-of-two length lets the index be computed as `(n − 1) & hash`, a cheap mask that's always non-negative. It also makes resizing simple: each entry stays at `i` or moves to `i + oldCap`, decided by one bit. The downside is that the mask ignores high bits, so hash codes differing only in high bits would collide. `h ^ (h >>> 16)` folds the high 16 bits into the low 16 at almost no cost; tree bins handle any remaining heavy collisions. Both are OpenJDK implementation choices, in place since JDK 8.
+
+For the follow-up: no. A tree bin orders nodes by hash first and then, if the keys are `Comparable`, by `compareTo`. If many keys have the *same* hash and are not `Comparable`, the tree can't order them, and lookups fall back to searching them one by one. The worst case is O(log n) only when the keys have distinct hashes or are orderable.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the buckets, then prove it">
+
+A `HashMap<Integer, String>` with the default size receives, in this order: `put(5, "A")`, `put(21, "B")`, `put(37, "C")`, `put(100, "D")`, `put(21, "E")`.
+
+1. Which bucket does each key go to?
+2. Draw the final chains.
+3. What does each `put` return, and what is the final `size()`?
+
+<Hint n={1}>For small `Integer` keys, the hash is the number itself. Use the last four bits: 5 = 0101, 21 = 1 0101, 37 = 10 0101, 100 = 110 0100.</Hint>
+
+<Hint n={2}>New nodes are appended to the **end** of a chain. The second `put(21, …)` finds an existing key.</Hint>
+
+<Solution>
+
+1. 5 → bucket 5, 21 → bucket 5, 37 → bucket 5, 100 → bucket 4.
+2. Bucket 4: `100=D`. Bucket 5: `5=A → 21=E → 37=C`.
+3. The returns are `null`, `null`, `null`, `null`, then `"B"` (the replaced value). The final size is **4**.
+
+To verify, copy `PeekInside.java` from Layer 5, change the keys, and run it with the same `--add-opens` flag.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`employees.put(117, "Meera");`}>
+
+1. **Developer view:** add employee 117. It returns the previous value for 117, which is `null` because 117 is new.
+2. **Language:** `117` is autoboxed with `Integer.valueOf(117)` (a cached instance); `"Meera"` is a string literal object.
+3. **put → putVal:** `hash(117)`: `hashCode()` is 117, `117 >>> 16` is 0, so the hash is 117. Call `putVal(117, key, value, false, true)`.
+4. **Table:** it already exists (16 buckets). Index = `15 & 117` = 5.
+5. **Bucket 5** holds the 101 node. Its hash 101 ≠ 117, so it's a different key and `equals()` isn't needed. It's not a tree, so walk the chain: `next` is `null`, the end. Append `new Node(117, key, value, null)` as `101.next`. The chain is short, so no treeify.
+6. **Bookkeeping:** `modCount` 3 → 4, `size` 3 → 4; `4 > 12` is false, so no resize. Return `null`.
+7. **Memory:** one new `HashMap$Node` object on the heap, referenced from the 101 node's `next` field, so it's reachable from `main`'s `employees` variable through the table.
+
+</TraceThisLine>
+
+<Summary>
+
+- Searching a list by key is **linear**: cost grows with size. HashMap turns the key into an **array index**, so it looks in one bucket.
+- `hash = h ^ (h >>> 16)` (spreading), `index = (n − 1) & hash` (the low bits, because `n` is a power of two).
+- The table is created **lazily** on the first `put`: 16 buckets, threshold 12.
+- **Empty bucket:** new node, return `null`. **Same key:** replace the value, return the old one, same size. **Collision:** append to the chain, return `null`.
+- After each **new** entry, `size > threshold` doubles the table, and entries split between `i` and `i + oldCap`.
+- `hashCode()` chooses the bucket; `equals()` confirms the key. Keys must implement both, consistently, and must **not be mutated** while in a map.
+- O(1) on average, chains become trees to cap the worst case (O(log n) when the colliding keys have distinct hashes or are `Comparable`), HashMap is **not thread-safe**, and it promises **no iteration order**.
+
+</Summary>
+
+</Layer>

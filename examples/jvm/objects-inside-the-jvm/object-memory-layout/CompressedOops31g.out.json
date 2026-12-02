@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/CompressedOops31g.java",
+  "command": "java -Xmx31g -Xlog:gc+heap+coops=debug CompressedOops31g.java | grep -E 'coops|UseCompressed'",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:35.274Z",
+  "exitCode": 0,
+  "stdout": "[0.004s][debug][gc,heap,coops] Protected page at the reserved heap base: 0x0000007000000000 / 16777216 bytes\n[0.004s][debug][gc,heap,coops] Heap address: 0x0000007001000000, size: 31744 MB, Compressed Oops mode: Non-zero disjoint base: 0x0000007000000000, Oop shift amount: 3\nUseCompressedOops = true (ERGONOMIC)\nUseCompressedClassPointers = true (DEFAULT)\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the heap's start address is chosen when the JVM reserves memory and differs between runs"
+}

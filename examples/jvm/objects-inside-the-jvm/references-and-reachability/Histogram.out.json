@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/references-and-reachability/Histogram.java",
+  "command": "javac Histogram.java   (JDK 21.0.11)\n$ java -cp <classes> Histogram   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:40:13.462Z",
+  "exitCode": 0,
+  "stdout": " num     #instances         #bytes  class name (module)\n-------------------------------------------------------\n   1:         50000        1200000  Histogram$Book\n   2:         50000        1200000  Histogram$Review\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the rank column (#1, #2, ...) depends on how many JDK-internal objects exist at that moment"
+}

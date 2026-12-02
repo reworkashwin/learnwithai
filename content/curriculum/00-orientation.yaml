@@ -1,0 +1,146 @@
+code: M00
+slug: orientation
+order: 0
+title: Orientation & Toolchain
+shortTitle: Orientation & Toolchain
+evolutionStage: 0
+why: Later modules assume the learner understands memory, processes, binary numbers and how to compile/run Java without an IDE. Many learners don't, and the original curriculum never teaches it.
+chapters:
+  - code: C1
+    slug: how-computers-run-programs
+    title: How computers run programs
+    lessons:
+      - code: L1
+        slug: cpu-memory-and-storage
+        title: CPU, memory and storage
+        status: planned
+        outline:
+          - What a CPU does (fetch/decode/execute)
+          - RAM vs disk
+          - Why memory access speed matters (cache intuition)
+      - code: L2
+        slug: binary-hexadecimal-and-bits
+        title: Binary, hexadecimal and bits
+        status: planned
+        outline:
+          - Number bases
+          - Bytes
+          - two's complement for int
+          - Overflow (Integer.MAX_VALUE + 1)
+          - Why hex appears in hash codes and memory addresses
+      - code: L3
+        slug: bitwise-operators
+        title: Bitwise operators
+        status: planned
+        outline:
+          - "& | ^ ~ << >> >>>"
+          - Masks
+          - Powers of two
+          - Used later by HashMap's (n-1) & hash (forward link)
+      - code: L4
+        slug: operating-systems-processes-and-the-shell
+        title: Operating systems, processes and the shell
+        status: planned
+        outline:
+          - What an OS does
+          - Processes
+          - Files & paths
+          - Environment variables
+          - Terminal essentials
+      - code: L5
+        slug: compiled-vs-interpreted-vs-javas-way
+        title: Compiled vs interpreted vs "Java's way"
+        status: planned
+        outline:
+          - Machine code
+          - Compilers
+          - Interpreters
+          - Why portability mattered in 1995
+          - Bridge to M01
+  - code: C2
+    slug: your-java-toolchain
+    title: Your Java toolchain
+    lessons:
+      - code: L1
+        slug: installing-a-jdk-and-whats-inside-it
+        title: Installing a JDK and what's inside it
+        status: planned
+        outline:
+          - Vendors (OpenJDK builds), JAVA_HOME, PATH, bin/ tools
+      - code: L2
+        slug: javac-and-java-by-hand
+        title: javac and java by hand
+        status: planned
+        outline:
+          - compile/run without an IDE
+          - source-file mode (java Hello.java)
+          - Compact source files & instance main (JDK 25, JEP 512)
+      - code: L3
+        slug: packages-classpath-and-jar-files
+        title: Packages, classpath and JAR files
+        status: planned
+        outline:
+          - Packages ↔ directories
+          - -cp
+          - creating/running a JAR
+          - Manifest
+      - code: L4
+        slug: the-ide-as-a-tool-not-magic
+        title: The IDE as a tool, not magic
+        status: planned
+        outline:
+          - What IntelliJ/VS Code do for you
+          - Debugger basics (breakpoints, stepping, watches)
+      - code: L5
+        slug: maven-essentials
+        title: Maven essentials
+        status: planned
+        outline:
+          - Why build tools exist
+          - pom.xml
+          - Coordinates
+          - Dependencies from Maven Central
+          - Mvn package. (Depth comes in M13. This is enough for M06/M07.)
+      - code: L6
+        slug: git-essentials
+        title: Git essentials
+        status: planned
+        outline:
+          - commits, branches, remotes
+          - Enough to follow along
+  - code: C3
+    slug: oop-refresher-with-internals-hooks
+    title: OOP refresher, with internals hooks
+    lessons:
+      - code: L1
+        slug: static-vs-instance
+        title: static vs instance
+        status: planned
+        outline:
+          - class-level vs object-level state
+          - Why main is static
+          - "forward: where statics live (M01)"
+      - code: L2
+        slug: interfaces-vs-abstract-classes
+        title: Interfaces vs abstract classes
+        status: planned
+        outline:
+          - default/static/private interface methods
+          - When to use each
+      - code: L3
+        slug: access-modifiers-final-and-immutability-basics
+        title: Access modifiers, final, and immutability basics
+        status: planned
+      - code: L4
+        slug: nested-inner-local-and-anonymous-classes
+        title: Nested, inner, local and anonymous classes
+        status: planned
+        outline:
+          - The hidden outer reference
+          - "forward: lambdas (M02)"
+      - code: L5
+        slug: how-to-read-javadoc-and-the-jdk
+        title: How to read Javadoc and the JDK source
+        status: planned
+        outline:
+          - Navigating docs.oracle.com, the OpenJDK GitHub repo, and the API spec vs implementation. This sets up the "source tour" sections used throughout

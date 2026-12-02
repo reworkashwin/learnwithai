@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/MaxLengthAllTypes.java",
+  "command": "java -Xmx64m MaxLengthAllTypes.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:29.297Z",
+  "exitCode": 0,
+  "stdout": "new byte[MAX_VALUE - 1]  : Requested array size exceeds VM limit\nnew byte[MAX_VALUE - 2]  : Java heap space\nnew long[MAX_VALUE - 1]  : Requested array size exceeds VM limit\nnew long[MAX_VALUE - 2]  : Java heap space\nnew Object[MAX_VALUE - 1]: Requested array size exceeds VM limit\nnew Object[MAX_VALUE - 2]: Java heap space\nnew Object[MAX_VALUE - 3]: Java heap space\n",
+  "stderr": "",
+  "nondeterministic": false
+}

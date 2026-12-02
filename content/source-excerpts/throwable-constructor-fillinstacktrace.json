@@ -1,0 +1,56 @@
+{
+  "id": "throwable-constructor-fillinstacktrace",
+  "file": "java/lang/Throwable.java",
+  "from": 249,
+  "to": 259,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/Throwable.java#L249-L259",
+  "rows": [
+    {
+      "line": 249,
+      "text": "/**"
+    },
+    {
+      "line": 250,
+      "text": " * Constructs a new throwable with {@code null} as its detail message."
+    },
+    {
+      "line": 251,
+      "text": " * The cause is not initialized, and may subsequently be initialized by a"
+    },
+    {
+      "line": 252,
+      "text": " * call to {@link #initCause}."
+    },
+    {
+      "line": 253,
+      "text": " *"
+    },
+    {
+      "line": 254,
+      "text": " * <p>The {@link #fillInStackTrace()} method is called to initialize"
+    },
+    {
+      "line": 255,
+      "text": " * the stack trace data in the newly created throwable."
+    },
+    {
+      "line": 256,
+      "text": " */"
+    },
+    {
+      "line": 257,
+      "text": "public Throwable() {"
+    },
+    {
+      "line": 258,
+      "text": "    fillInStackTrace();"
+    },
+    {
+      "line": 259,
+      "text": "}"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/GenerationFlags.java",
+  "command": "javac GenerationFlags.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xmx64m -XX:+PrintFlagsFinal -cp <classes> GenerationFlags | grep -E '\\b(MaxTenuringThreshold|InitialTenuringThreshold|TargetSurvivorRatio|SurvivorRatio|NewRatio|GCCardSizeInBytes|AlwaysTenure|NeverTenure|UseCountedLoopSafepoints|LoopStripMiningIter)'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:31:58.988Z",
+  "exitCode": 0,
+  "stdout": "     bool AlwaysTenure                             = false                                     {product} {default}\n     uint GCCardSizeInBytes                        = 512                                       {product} {default}\n    uintx InitialTenuringThreshold                 = 7                                         {product} {default}\n    uintx LoopStripMiningIter                      = 0                                         {product} {default}\n    uintx LoopStripMiningIterShortLoop             = 0                                         {product} {default}\n    uintx MaxTenuringThreshold                     = 15                                        {product} {default}\n     bool NeverTenure                              = false                                     {product} {default}\n    uintx NewRatio                                 = 2                                         {product} {default}\n    uintx SurvivorRatio                            = 8                                         {product} {default}\n    uintx TargetSurvivorRatio                      = 50                                        {product} {default}\n     bool UseCountedLoopSafepoints                 = false                                  {C2 product} {default}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

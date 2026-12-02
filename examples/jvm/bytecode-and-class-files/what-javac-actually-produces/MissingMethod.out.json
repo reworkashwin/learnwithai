@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/what-javac-actually-produces/MissingMethod.java",
+  "command": "java MissingMethod.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:54:59.788Z",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "MissingMethod.java:4: error: cannot find symbol\n        System.out.println(title.lenght());\n                                ^\n  symbol:   method lenght()\n  location: variable title of type String\n1 error\nerror: compilation failed\n",
+  "nondeterministic": false
+}

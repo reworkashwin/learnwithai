@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/DefaultVersionDemo.java",
+  "command": "java DefaultVersionDemo.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:16.416Z",
+  "exitCode": 0,
+  "stdout": "CLIENT: preferred version HTTP_2\nSERVER: GET /books/42 HTTP/1.1\nSERVER: header names [Connection, Host, Http2-settings, Upgrade, User-agent]\nSERVER: Upgrade = h2c\nSERVER: Connection = Upgrade, HTTP2-Settings\nCLIENT: status 200, version actually used HTTP_1_1\n",
+  "stderr": "",
+  "nondeterministic": false
+}

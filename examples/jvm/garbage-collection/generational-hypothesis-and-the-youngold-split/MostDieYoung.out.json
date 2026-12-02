@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/MostDieYoung.java",
+  "command": "javac MostDieYoung.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xmx64m -Xmn8m -cp <classes> MostDieYoung   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:02:52.977Z",
+  "exitCode": 0,
+  "stdout": "allocated by main: 233 MB\nCopy              collections:  36, total time: 2 ms\nMarkSweepCompact  collections:   0, total time: 0 ms\nTenured Gen       used now: 1,218 KB\nSurvivor Space    used now: 4 KB\nlong-lived Books kept: 200\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the number of collections and their times depend on JIT timing and the machine"
+}

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization/InitOrderMoved.java",
+  "command": "java InitOrderMoved.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:45.593Z",
+  "exitCode": 0,
+  "stdout": "touching Catalog.authors:\n  books field (books=0, authors=0)\n  first static block (books=120, authors=0)\n  second static block (books=120, authors=0)\n  authors field (books=120, authors=0)\nauthors = 45\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/ContentLengthBug.java",
+  "command": "java ContentLengthBug.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:15.996Z",
+  "exitCode": 0,
+  "stdout": "Content-Length header: 26, bytes actually sent: 27\nHttpClient: status 200, no exception\nHttpClient body: {\"title\":\"Les Misérables\"\n1st body on the connection: {\"title\":\"Les Misérables\"\n2nd status-line as read:    }HTTP/1.1 200 OK\nstarts with \"HTTP/1.1\"?    false\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/NativeMemorySummary.java",
+  "command": "javac NativeMemorySummary.java   (JDK 21.0.11)\n$ java -XX:NativeMemoryTracking=summary -Xmx64m -cp <classes> NativeMemorySummary | grep -E '^-|threads #|\\(stack:'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:51:01.684Z",
+  "exitCode": 0,
+  "stdout": "-                 Java Heap (reserved=65536KB, committed=65536KB)\n-                     Class (reserved=1048737KB, committed=609KB)\n-                    Thread (reserved=35067KB, committed=35067KB)\n                            (threads #17)\n                            (stack: reserved=35020KB, committed=35020KB, peak=35020KB)\n-                      Code (reserved=247845KB, committed=7733KB)\n-                        GC (reserved=54886KB, committed=54886KB)\n-                 GCCardSet (reserved=15KB, committed=15KB)\n-                  Compiler (reserved=4213KB, committed=4213KB)\n-                  Internal (reserved=212KB, committed=212KB)\n-                     Other (reserved=34KB, committed=34KB)\n-                    Symbol (reserved=1599KB, committed=1599KB)\n-    Native Memory Tracking (reserved=236KB, committed=236KB)\n-        Shared class space (reserved=16384KB, committed=12880KB, readonly=0KB)\n-               Arena Chunk (reserved=559KB, committed=559KB)\n-                   Tracing (reserved=32KB, committed=32KB)\n-                    Module (reserved=43KB, committed=43KB)\n-                 Safepoint (reserved=32KB, committed=32KB)\n-           Synchronization (reserved=170KB, committed=170KB)\n-            Serviceability (reserved=17KB, committed=17KB)\n-                 Metaspace (reserved=65549KB, committed=3149KB)\n-      String Deduplication (reserved=1KB, committed=1KB)\n-                   Unknown (reserved=0KB, committed=0KB)\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the sizes and the number of JVM-internal threads vary between runs, machines and JDK builds"
+}

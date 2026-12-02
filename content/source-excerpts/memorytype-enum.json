@@ -1,0 +1,104 @@
+{
+  "id": "memorytype-enum",
+  "file": "java/lang/management/MemoryType.java",
+  "from": 34,
+  "to": 56,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK java.management",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.management/share/classes/java/lang/management/MemoryType.java#L34-L56",
+  "rows": [
+    {
+      "line": 34,
+      "text": "public enum MemoryType {"
+    },
+    {
+      "line": 35,
+      "text": ""
+    },
+    {
+      "line": 36,
+      "text": "    /**"
+    },
+    {
+      "line": 37,
+      "text": "     * Heap memory type."
+    },
+    {
+      "line": 38,
+      "text": "     * <p>"
+    },
+    {
+      "line": 39,
+      "text": "     * The Java virtual machine has a <i>heap</i>"
+    },
+    {
+      "line": 40,
+      "text": "     * that is the runtime data area from which"
+    },
+    {
+      "line": 41,
+      "text": "     * memory for all class instances and arrays are allocated."
+    },
+    {
+      "line": 42,
+      "text": "     */"
+    },
+    {
+      "line": 43,
+      "text": "    HEAP(\"Heap memory\"),"
+    },
+    {
+      "line": 44,
+      "text": ""
+    },
+    {
+      "line": 45,
+      "text": "    /**"
+    },
+    {
+      "line": 46,
+      "text": "     * Non-heap memory type."
+    },
+    {
+      "line": 47,
+      "text": "     * <p>"
+    },
+    {
+      "line": 48,
+      "text": "     * The Java virtual machine manages memory other than the heap"
+    },
+    {
+      "line": 49,
+      "text": "     * (referred as <i>non-heap memory</i>).  The non-heap memory includes"
+    },
+    {
+      "line": 50,
+      "text": "     * the <i>method area</i> and memory required for the internal"
+    },
+    {
+      "line": 51,
+      "text": "     * processing or optimization for the Java virtual machine."
+    },
+    {
+      "line": 52,
+      "text": "     * It stores per-class structures such as a runtime"
+    },
+    {
+      "line": 53,
+      "text": "     * constant pool, field and method data, and the code for"
+    },
+    {
+      "line": 54,
+      "text": "     * methods and constructors."
+    },
+    {
+      "line": 55,
+      "text": "     */"
+    },
+    {
+      "line": 56,
+      "text": "    NON_HEAP(\"Non-heap memory\");"
+    }
+  ]
+}

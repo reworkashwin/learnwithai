@@ -1,0 +1,112 @@
+{
+  "id": "javac-lower-string-switch",
+  "file": "com/sun/tools/javac/comp/Lower.java",
+  "from": 3887,
+  "to": 3932,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK javac",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/jdk.compiler/share/classes/com/sun/tools/javac/comp/Lower.java#L3887-L3932",
+  "rows": [
+    {
+      "line": 3887,
+      "text": "public JCTree visitStringSwitch(JCTree tree, JCExpression selector, List<JCCase> caseList) {"
+    },
+    {
+      "line": 3888,
+      "text": "    int alternatives = caseList.size();"
+    },
+    {
+      "line": 3889,
+      "text": ""
+    },
+    {
+      "line": 3890,
+      "text": "    if (alternatives == 0) { // Strange but legal possibility (only legal for switch statement)"
+    },
+    {
+      "line": 3891,
+      "text": "        return make.at(tree.pos()).Exec(attr.makeNullCheck(selector));"
+    },
+    {
+      "line": 3892,
+      "text": "    } else {"
+    },
+    {
+      "line": 3893,
+      "text": "        /*"
+    },
+    {
+      "line": 3894,
+      "text": "         * The general approach used is to translate a single"
+    },
+    {
+      "line": 3895,
+      "text": "         * string switch statement into a series of two chained"
+    },
+    {
+      "line": 3896,
+      "text": "         * switch statements: the first a synthesized statement"
+    },
+    {
+      "line": 3897,
+      "text": "         * switching on the argument string's hash value and"
+    },
+    {
+      "line": 3898,
+      "text": "         * computing a string's position in the list of original"
+    },
+    {
+      "line": 3899,
+      "text": "         * case labels, if any, followed by a second switch on the"
+    },
+    {
+      "line": 3900,
+      "text": "         * computed integer value.  The second switch has the same"
+    },
+    {
+      "line": 3901,
+      "text": "         * code structure as the original string switch statement"
+    },
+    {
+      "line": 3902,
+      "text": "         * except that the string case labels are replaced with"
+    },
+    {
+      "line": 3903,
+      "text": "         * positional integer constants starting at 0."
+    },
+    {
+      "line": 3904,
+      "text": "         *"
+    },
+    {
+      "line": 3905,
+      "text": "         * The first switch statement can be thought of as an"
+    },
+    {
+      "line": 3906,
+      "text": "         * inlined map from strings to their position in the case"
+    },
+    {
+      "line": 3907,
+      "text": "         * label list.  An alternate implementation would use an"
+    },
+    {
+      "line": 3908,
+      "text": "         * actual Map for this purpose, as done for enum switches."
+    },
+    {
+      "line": 3909,
+      "text": "         *"
+    },
+    {
+      "line": 3910,
+      "text": "// …"
+    },
+    {
+      "line": 3932,
+      "text": "         */"
+    }
+  ]
+}

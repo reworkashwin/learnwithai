@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/references-and-reachability/ObjectGraph.java",
+  "command": "javac ObjectGraph.java   (JDK 21.0.11)\n$ java -cp <classes> ObjectGraph   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:40:14.945Z",
+  "exitCode": 0,
+  "stdout": "reachable from library: shelf true, book true, author true\nafter shelves.clear():  shelf false, book false, author false\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "System.gc() is only a request; on HotSpot 21 with G1 it collects in practice, but the specification doesn't promise it"
+}

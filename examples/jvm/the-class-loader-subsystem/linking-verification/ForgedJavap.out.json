@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/linking-verification/ForgedJavap.java",
+  "command": "javac --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED ForgedJavap.java   (JDK 21.0.11)\n$ java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED -cp <classes> ForgedJavap   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:06:57.963Z",
+  "exitCode": 0,
+  "stdout": "=== javap -c -v NoStackMap\n  public static java.lang.String title();\n    descriptor: ()Ljava/lang/String;\n    flags: (0x0009) ACC_PUBLIC, ACC_STATIC\n    Code:\n      stack=2, locals=0, args_size=0\n         0: sipush        412\n         3: sipush        300\n         6: if_icmple     12\n         9: ldc           #8                  // String long book\n        11: areturn\n        12: ldc           #10                 // String short book\n        14: areturn\n=== javap -c -v WithStackMap\n  public static java.lang.String title();\n    descriptor: ()Ljava/lang/String;\n    flags: (0x0009) ACC_PUBLIC, ACC_STATIC\n    Code:\n      stack=2, locals=0, args_size=0\n         0: sipush        412\n         3: sipush        300\n         6: if_icmple     12\n         9: ldc           #8                  // String long book\n        11: areturn\n        12: ldc           #10                 // String short book\n        14: areturn\n      StackMapTable: number_of_entries = 1\n        frame_type = 12 /* same */\n",
+  "stderr": "",
+  "nondeterministic": false
+}

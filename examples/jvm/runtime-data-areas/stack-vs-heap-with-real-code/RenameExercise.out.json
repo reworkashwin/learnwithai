@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/stack-vs-heap-with-real-code/RenameExercise.java",
+  "command": "java RenameExercise.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:32.465Z",
+  "exitCode": 0,
+  "stdout": "Dune Messiah\n",
+  "stderr": "",
+  "nondeterministic": false
+}

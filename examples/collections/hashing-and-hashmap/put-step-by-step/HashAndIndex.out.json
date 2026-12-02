@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/HashAndIndex.java",
+  "command": "java HashAndIndex.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:05.508Z",
+  "exitCode": 0,
+  "stdout": "Table length n = 16, mask n-1 = 15 = 00000000 00001111\n\n101        hashCode=101         hash=101         low bits=00000000 01100101  index=5\n102        hashCode=102         hash=102         low bits=00000000 01100110  index=6\n103        hashCode=103         hash=103         low bits=00000000 01100111  index=7\n117        hashCode=117         hash=117         low bits=00000000 01110101  index=5\n\"Ashwin\"   hashCode=1970315718  hash=1970328758  low bits=11010100 10110110  index=6\n\"Aa\"       hashCode=2112        hash=2112        low bits=00001000 01000000  index=0\n\"BB\"       hashCode=2112        hash=2112        low bits=00001000 01000000  index=0\n\nWhy spread the bits? Keys whose hash codes differ only in high bits:\nhashCode=65536   without spreading -> index 0, with spreading -> index 1\nhashCode=131072  without spreading -> index 0, with spreading -> index 2\nhashCode=196608  without spreading -> index 0, with spreading -> index 3\n",
+  "stderr": "",
+  "nondeterministic": false
+}

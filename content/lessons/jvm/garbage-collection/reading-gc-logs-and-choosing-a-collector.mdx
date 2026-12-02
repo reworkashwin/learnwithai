@@ -1,0 +1,691 @@
+<Layer n={1} title="Before you change a flag, find out what the collector is doing">
+
+<Scenario title="Rahul's two proposals">
+
+Rahul is on call for **Bookshelf** this week. Two things are slow: the nightly **catalog import** job takes twice as long as last month, and the `/search` endpoint has latency spikes. In the team chat, three suggestions arrive within a minute: "give it `-Xmx8g`", "switch to ZGC, it has no pauses", and "set `-XX:MaxGCPauseMillis=5`". Each comes from a blog post. Nobody has looked at what the garbage collector is actually doing.
+
+Gowtham, the team's most experienced engineer, asks one question before anyone changes anything: *"What does the GC log say?"* The service has never had GC logging turned on.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Turn on GC logging (on JDK 9 and later, <code>-Xlog:gc</code>, or <code>-Xlog:gc*:file=gc.log</code> for the details) and read it, or attach a tool such as <code>jstat</code> or JFR to the running process. Each proposal is a guess about a cause: <code>-Xmx8g</code> assumes the heap is too small; ZGC assumes the spikes are GC pauses; a 5 ms pause target assumes G1's pauses are too long. The log tells you which of those, if any, is true: how often the GC runs, why, how long each pause takes, and how full the heap is afterwards. Changing three things at once, without that, means you won't know which change helped or hurt.
+</>}>
+
+Before reading on: what single piece of information would tell Rahul which (if any) of the three proposals is worth trying? How would he get it without restarting the service with three new flags?
+
+</ThinkFirst>
+
+You've met the collectors in this chapter: G1 in <LessonLink to="jvm/garbage-collection/g1" />, ZGC, Serial, Parallel and Shenandoah in <LessonLink to="jvm/garbage-collection/zgc-and-low-latency-collection" />. This lesson is about working with them in practice:
+
+- How does the JVM's **unified logging** (`-Xlog`) work: tags, levels, outputs and decorators?
+- How do you read a real **G1 log**, line by line, from one-line summaries down to the phases of a single pause?
+- What does HotSpot choose **by itself** when you pass no flags (collector, `-Xms`, `-Xmx`), and how do containers and `-XX:MaxRAMPercentage` change that?
+- Which tools show the GC of a **running** JVM (`jstat`, `jcmd`, MXBeans, JFR)?
+- How do you **choose** a collector and tune it without guessing?
+
+Every log, flag value and tool output below comes from real runs on **OpenJDK 21.0.11 (HotSpot)** on one machine: macOS on Apple Silicon, 12 CPUs, 24 GB of RAM. Several defaults depend on the machine, and the lesson points out each one.
+
+</Layer>
+
+<Layer n={2} title="The idea: one switchboard for everything the JVM wants to tell you">
+
+Before JDK 9, every part of HotSpot had its own logging flags: `-XX:+PrintGC`, `-XX:+PrintGCDetails`, `-XX:+PrintGCDateStamps`, `-Xloggc:file`, a different set for class loading, another for safepoints, each with its own format. JDK 9 replaced them with one framework, <Term id="unified-logging">unified JVM logging</Term>, controlled by one option: `-Xlog`.
+
+<Analogy
+  title="The Bookshelf warehouse intercom"
+  breaks={<>An intercom loses what nobody listens to; HotSpot doesn't even produce a message whose tag set and level aren't selected, so unselected logging costs almost nothing. Channels on an intercom are exclusive, but a log message has a <em>set</em> of tags (for example <code>gc,heap</code>), and one selector can pick up many sets at once with a wildcard. And unlike announcements, the messages' wording is not a stable API: it changes between JDK releases.</>}
+>
+
+Bookshelf's warehouse has an intercom with many **channels**: "loading dock", "forklifts", "inventory". Every announcement goes out on one or more channels, at a **volume**: whisper (only for whoever is debugging), normal, or alarm.
+
+- You choose which **channels** you listen to and how quiet an announcement may be for you to still hear it: "loading dock at normal volume and louder".
+- You choose **where** you listen: the speaker in the office, or a recorder that writes everything to tape, with a new tape every hour.
+- You choose what **label** each announcement gets on the tape: the time of day, the seconds since opening, which room it came from.
+- By default, everyone hears only **alarms**, on every channel.
+
+</Analogy>
+
+| On the intercom | In `-Xlog` (HotSpot 21) |
+|---|---|
+| A channel | A **tag**, such as `gc`, `heap`, `phases`, `safepoint`, `class` |
+| Announcing on "loading dock + forklifts" | A message's **tag set**, such as `gc,heap` |
+| Volume | A **level**: `trace`, `debug`, `info`, `warning`, `error` (and `off`) |
+| Office speaker or tape recorder | The **output**: `stdout`, `stderr`, or `file=…` with rotation |
+| The label on each announcement | **Decorators**: `uptime`, `time`, `level`, `tags`, `pid`, `tid`, … |
+| Alarms only, by default | Without `-Xlog`, HotSpot logs `warning` and `error` on all tags to stdout |
+
+The second idea of this lesson is that the JVM already chose a lot before your first line of code ran: which collector, how big the heap may grow, how many GC threads to use. HotSpot calls this <Term id="gc-ergonomics">ergonomics</Term>: defaults computed from the machine. Most of the time, the right first step is to **measure** with those defaults, read the log, and change one thing only if the evidence says so.
+
+<Recap>
+
+- Since JDK 9, all JVM logging goes through one framework and one option: `-Xlog:what:output:decorators:output-options`.
+- *What* = tag sets and levels; *output* = stdout, stderr or a file; *decorators* = the bracketed labels at the start of each line.
+- Ergonomics = HotSpot's machine-dependent defaults. Measure them before overriding them.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you type: -Xlog, -Xms, -Xmx, and the defaults">
+
+### The syntax
+
+The `java` command's manual for JDK 21 gives the synopsis as `-Xlog[:[what][:[output][:[decorators][:output-options[,...]]]]]`, where *what* is *"a combination of tags and levels of the form tag1[+tag2...][*][=level][,...]"*. Two rules from the same page matter most: *"Unless the wildcard (*) is specified, only log messages tagged with exactly the tags specified are matched"*, and *"Omitting decorators defaults to uptime, level, and tags."*
+
+This program runs a JVM that does nothing but call `System.gc()` once, with several `-Xlog` options, and counts the lines each one prints. Then it shows the same message with four different decorator settings:
+
+<ThinkFirst answer={<>
+<code>-Xlog:gc</code> prints the fewest lines: only messages whose tag set is exactly <code>gc</code>, which is the "one line per GC" summary (plus the "Using G1" line). <code>-Xlog:gc+heap</code> picks only messages tagged exactly <code>gc,heap</code>; adding <code>*</code> also picks <code>gc,heap,exit</code> and other sets containing both tags. <code>-Xlog:gc*</code> picks every tag set that contains <code>gc</code>, and <code>=debug</code> also lowers the level, so many more messages qualify.
+</>}>
+
+Order these options by how many lines they'll print for one `System.gc()`: `-Xlog:gc`, `-Xlog:gc+heap`, `-Xlog:gc+heap*`, `-Xlog:gc*`, `-Xlog:gc*=debug`.
+
+</ThinkFirst>
+
+<CodeExample src="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/XlogSyntax.java" output />
+
+What to notice:
+
+- **Exact match versus wildcard.** `gc+heap` matched only the four `Eden/Survivor/Old/Humongous regions` lines (tag set exactly `gc,heap`). `gc+heap*` added the heap summary printed at exit (tag set `gc,heap,exit`).
+- **`-Xlog:gc*` is the usual "GC details" setting**, and `=debug` multiplies the volume. That's why production systems log `gc*` at `info` to a file, and switch to `debug` only while investigating.
+- **Decorators** are the bracketed prefix. `[0.016s][info][gc]` is the default `uptime,level,tags`. `uptimemillis,tid` gives milliseconds since JVM start and the OS thread id that logged the line. `none` removes the prefix entirely. The message itself, `GC(0) Pause Full (System.gc()) 2M->1M(10M) 0.925ms`, is the same in all four.
+- **Old flags still work, with a warning.** `-XX:+PrintGCDetails` on JDK 21 prints *"-XX:+PrintGCDetails is deprecated. Will use -Xlog:gc* instead."* and then behaves like `-Xlog:gc*`.
+
+### Writing the log to a file
+
+In production, the log goes to a file: `-Xlog:gc*:file=gc.log`. The manual describes rotation: *"Files are rotated by default with up to 5 rotated files of target size 20 MB, unless configured otherwise"*, and you can write, for example, `-Xlog:gc*:file=gc.log:uptime,level,tags:filecount=10,filesize=50M`. In the file name, `%p` expands to the process id and `%t` to the start time, so `file=gc-%p.log` keeps each JVM's log separate.
+
+### -Xms and -Xmx
+
+The two flags everyone knows, quoted from the JDK 21 manual:
+
+- `-Xms size`: *"Sets the minimum and the initial size (in bytes) of the heap."*
+- `-Xmx size`: *"Specifies the maximum size (in bytes) of the heap. … The default value is chosen at runtime based on system configuration. For server deployments, -Xms and -Xmx are often set to the same value."*
+
+What does "chosen at runtime" mean on this machine? This program starts a JVM with several flag combinations and asks each, through `HotSpotDiagnosticMXBean`, which collector it picked and what its heap limits are, together with *where* each value came from (`ERGONOMIC` = computed by HotSpot, `VM_CREATION` = from the command line):
+
+<CodeExample src="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/Ergonomics.java" output />
+
+One possible output: the first line belongs to *this* machine (12 CPUs, 24 GB). Read it row by row:
+
+- **No flags:** G1, chosen ergonomically; max heap 6,144 MB, which is exactly **¼ of 24 GB**; initial heap 384 MB, exactly **1/64 of 24 GB**. Oracle's JDK 21 ergonomics page lists these defaults: *"Initial heap size of 1/64 of physical memory"* and *"Maximum heap size of 1/4 of physical memory"*.
+- **`-XX:MaxRAM=1g`** tells HotSpot to size the heap as if the machine had 1 GB: max 256 MB (¼), initial 16 MB (1/64). The collector is still G1: `MaxRAM` changes heap sizing, not the machine-class check (Layer 8 shows why).
+- **`-XX:MaxRAMPercentage=75`** with 1 GB: max heap 768 MB. This is the flag people use in containers to say "the heap may use 75% of the memory I'm given".
+- **`-XX:MaxRAM=200m`**: a tiny machine. A quarter would be 50 MB, which HotSpot considers too small, so it uses `MinRAMPercentage` (50%) instead: about 100 MB (104 MB after rounding to the heap's alignment).
+- **`-XX:ActiveProcessorCount=1`**: pretend there is one CPU. HotSpot no longer considers this a <Term id="server-class-machine">server-class machine</Term> and picks **Serial**, not G1.
+- **`-Xmx2g`** and **`-Xms512m -Xmx512m`**: explicit values win, and their origin shows `VM_CREATION`. With `-Xms` equal to `-Xmx`, the heap starts at its full size and never needs to grow.
+
+### All the ergonomic values at once
+
+`-XX:+PrintFlagsFinal` prints every flag's final value and marks how it was set. Filtered to the GC sizing flags:
+
+<CodeExample src="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/ErgoFlags.java" output />
+
+The `{ergonomic}` values (`UseG1GC`, `MaxHeapSize`, `InitialHeapSize`, `G1HeapRegionSize` = 4 MB, `ConcGCThreads` = 3) were computed for this machine. The `{default}` ones are the built-in defaults: `MaxRAMPercentage` 25, `MinRAMPercentage` 50, `InitialRAMPercentage` 1.5625 (= 1/64), `MaxGCPauseMillis` 200 (G1's pause-time goal). `MaxRAM` 128 GB is the cap on how much RAM HotSpot assumes even on a bigger machine. (`MaxRAMFraction` slips through the filter; it's the deprecated predecessor of `MaxRAMPercentage`.)
+
+<Recap>
+
+- `-Xlog:<tag-selection>:<output>:<decorators>:<output-options>`. Without `*`, tags match exactly; `gc*` picks every GC tag set; levels go from `trace` (most) to `error` (least).
+- Production: `-Xlog:gc*:file=gc.log` (rotated by default: 5 files of about 20 MB).
+- Without `-Xmx`/`-Xms`, HotSpot uses ¼ and 1/64 of the RAM it sees (on this machine: 6 GB and 384 MB) and picks G1 on a server-class machine, Serial otherwise.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: where log lines and defaults come from">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+The specification says *"The heap may be of a fixed size or may be expanded as required by the computation and may be contracted if a larger heap becomes unnecessary."* Nothing in it defines `-Xmx`, `-Xms`, `-Xlog`, collectors or their logs. Options starting with `-X` and `-XX` are HotSpot's own. The JDK 21 `java` manual calls the `-X` options *"General purpose options that are specific to the Java HotSpot Virtual Machine. They aren't guaranteed to be supported by all JVM implementations, and are subject to change."* The same goes for the `-XX` options, and they really do disappear between releases (as `ZGenerational` did in JDK 24).
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "JEP 158: Unified JVM Logging (JDK 9)", url: "https://openjdk.org/jeps/158" }}>
+
+JEP 158's summary: *"Introduce a common logging system for all components of the JVM."* Its default decorations: *"The default decorations are: uptime, level, tags."* JEP 271 (also JDK 9) then moved GC logging onto it: *"Reimplement GC logging using the unified JVM logging framework introduced in JEP 158."* and defined the meaning of the plain `gc` tag: *"-Xlog:gc (only log on the "gc" tag at info level) should be similar to what -XX:+PrintGC did, which was printing one line per GC."*
+
+</Impl>
+</SpecVsImpl>
+
+### The parts of the logging framework
+
+- **Log sites.** Inside HotSpot's C++ code, a message is written with a macro that names its level and tags, for example `log_info(gc, cpu)("User=%3.2fs Sys=%3.2fs Real=%3.2fs", …)`. That's the line that ends every pause in Layer 5.
+- **Tag sets.** The tags of one log site, such as `gc,cpu`. Tags themselves are a fixed list compiled into the JVM (`-Xlog:help` prints them).
+- **Outputs.** Each output (stdout, stderr, each file) has its own configuration: which tag sets at which levels, and which decorators. You can have several, for example `-Xlog:gc` to stdout and `-Xlog:gc*:file=gc.log` at the same time.
+- **Decorations.** Added by the framework, not by the log site. That's why the same message could be decorated four ways in Layer 3.
+- **Runtime control.** Everything can also be changed in a running JVM: `jcmd <pid> VM.log output=… what=gc*` (the manual: *"Everything that can be specified on the command line can also be specified dynamically with the VM.log command."*). You don't need a restart to turn GC logging on.
+
+### How a GC summary line is assembled
+
+<Figure caption="The parts of one -Xlog:gc line from a real G1 run, and where each comes from in HotSpot 21. The decorators are added by the logging framework; the rest is written by GCTraceTimeLoggerImpl::log_end (gcTraceTime.cpp, lines 50–70) with the pause name built by G1YoungGCTraceTime (g1YoungCollector.cpp, lines 78–86).">
+
+```text
+[0.275s][info][gc] GC(5) Pause Young (Normal) (G1 Evacuation Pause) 215M->63M(256M) 0.283ms
+└──────┘└────┘└──┘ └───┘ └────────┘ └──────┘ └───────────────────┘ └──┘ └─┘ └────┘ └─────┘
+ uptime level tags  GC id  pause     pause     cause                used  used heap  pause
+ (deco- (deco-(deco- (prefix kind      type      (GCCause)           before after cap.  duration
+ rator) rator)rator) for gc tags)                                    (MB)   (MB)  (MB)
+```
+
+</Figure>
+
+- **`GC(5)`**: the GC id, added as a prefix to every message logged during that collection (JEP 271: *"The prefix support in the unified logging framework is used to add the GC id to GC log messages."*). It lets you `grep` all lines of one collection.
+- **`Pause Young (Normal) (G1 Evacuation Pause)`**: G1's pause kind, its type (`Normal`, `Concurrent Start`, `Prepare Mixed`, `Mixed`, …) and the **cause**. `G1 Evacuation Pause` means "eden is full"; other causes include `System.gc()`, `G1 Humongous Allocation` and `Metadata GC Threshold`.
+- **`215M->63M(256M)`**: heap used before the pause, used after, and the heap's current capacity (committed size), all in MB.
+- **`0.283ms`**: the pause's wall-clock duration.
+
+### Where the defaults come from
+
+Ergonomics runs once, very early in JVM startup, before the heap exists:
+
+1. **Count the machine.** How many CPUs are active (`os::active_processor_count()`, which `-XX:ActiveProcessorCount` overrides and, on Linux, container limits can lower) and how much physical memory there is (`os::physical_memory()`, also container-aware on Linux).
+2. **Pick a collector, if none was given** (`GCConfig::select_gc_ergonomically`): G1 on a server-class machine, Serial otherwise.
+3. **Size the heap, if not given** (`Arguments::set_heap_size`): a percentage of the memory HotSpot assumes, `MaxRAM` or physical memory, whichever applies.
+4. **Size the collector**: number of parallel and concurrent GC threads, G1 region size, and so on, from the CPU count and the heap size.
+
+Layer 8 shows the source of steps 2 and 3.
+
+<Recap>
+
+- The JVMS doesn't define heap flags, collectors or logs: they're HotSpot's (JEP 158 and JEP 271, JDK 9).
+- A log message has a level and a tag set; outputs choose what to show and how to decorate it; `jcmd VM.log` changes this at run time.
+- A G1 summary line = decorators + `GC(id)` + pause kind, type and cause + used before → after (capacity) + duration.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: reading a real G1 log">
+
+This program runs the Bookshelf catalog service twice in fresh JVMs with a fixed 256 MB heap (`-Xms256m -Xmx256m`): it loads a catalog of 300,000 `Book`s that stays reachable, serves one million search requests that each create 20 short-lived `SearchResult`s, and finally calls `System.gc()`. The first run logs with `-Xlog:gc` to stdout. The second logs `-Xlog:gc*` to a file; the program then prints all lines of one ordinary young pause, `GC(5)`, and of the final full GC.
+
+<CodeExample src="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/G1LogTour.java" output />
+
+One possible output. Exact times and counts vary between runs; the pattern doesn't.
+
+### Part 1: the one-line summaries
+
+<Steps>
+<Step title="Using G1">
+
+**What:** the first line names the collector. **Why:** with `-Xlog:gc`, this is one of the few non-pause messages tagged exactly `gc`. **What changed:** nothing; it's a startup message. **Notice:** always check this line first. A surprising amount of "tuning" is done on a collector the JVM isn't actually running.
+
+</Step>
+<Step title="GC(0) to GC(3): the catalog is loading">
+
+**What:** young pauses where **used after** keeps rising (26M, 38M, 62M, 63M…). **Why:** the catalog's `Book`s survive every collection, so they're copied to survivor space and then promoted to the old generation (<LessonLink to="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split" />). **What changed:** the old generation grows by the catalog. **Notice:** these early pauses take a few milliseconds, longer than later ones, because copying survivors is the expensive part of a young collection.
+
+</Step>
+<Step title="GC(4) onward: steady state">
+
+**What:** every line reads about `215M->63M(256M)` and takes a fraction of a millisecond. **Why:** between pauses, the requests fill eden with `SearchResult`s that are all dead by the next pause; only the ~63 MB catalog is live, and it's already old. **What changed:** eden emptied, nothing promoted. **Notice:** the number after the arrow is the most useful number in the whole log: **heap used after GC** approximates the live data. Here it is flat, which means no leak. A leak shows up as "used after" creeping upward pause after pause (<LessonLink to="jvm/garbage-collection/memory-leaks-in-a-gcd-language" />).
+
+</Step>
+<Step title="Pause Full (System.gc())">
+
+**What:** a full, stop-the-world collection of the entire heap, triggered by the explicit call. **Why:** `System.gc()` asks for it; on G1 that means a full compaction by default. **What changed:** used dropped to the truly live data (about 56 MB in the run shown). **Notice:** the cause in parentheses tells you who asked. `System.gc()` means application code or a library; `G1 Compaction Pause` would mean G1 ran out of room, which is a far more serious signal (the exercise below hunts one).
+
+</Step>
+</Steps>
+
+### Part 2: one young pause in detail (`-Xlog:gc*`)
+
+<Steps>
+<Step title="gc,start: Pause Young (Normal) (G1 Evacuation Pause)">
+
+**What:** the pause begins; the same title is repeated at the end with sizes and time. **Why:** the `gc,start` tag set marks starts, so a log with many concurrent events can be matched up. **What changed:** all application threads are now stopped at a safepoint (<LessonLink to="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency" />). **Notice:** everything up to the matching end line is pause time.
+
+</Step>
+<Step title="gc,task: Using 6 workers of 10 for evacuation">
+
+**What:** in the run shown, G1 used 6 of its 10 parallel GC threads (`ParallelGCThreads` = 10 on this machine). **Why:** G1 sizes the worker count per pause from the amount of work, so small pauses don't pay for waking up every thread. **What changed:** nothing in the heap. **Notice:** if pauses are long and this shows few workers on a big machine, look at CPU limits (containers, `ActiveProcessorCount`).
+
+</Step>
+<Step title="gc,phases: Pre Evacuate, Merge Heap Roots, Evacuate Collection Set, Post Evacuate, Other">
+
+**What:** how the pause's time split between its phases. **Why:** each is a different kind of work: preparing; collecting roots and remembered-set entries that point into the regions being collected; copying live objects out (*evacuating* them); cleaning up afterwards; and everything else. **What changed:** live young objects were copied, references to them fixed. **Notice:** `Evacuate Collection Set` dominates when many objects survive; a large `Merge Heap Roots` points at remembered sets (<LessonLink to="jvm/garbage-collection/g1" />). Add `-Xlog:gc+phases=debug` to see each phase's sub-steps.
+
+</Step>
+<Step title="gc,heap: Eden regions: 152->0(152)">
+
+**What:** eden regions before → after (target eden size for the next cycle). **Why:** a young pause empties eden completely; the number in parentheses is how many eden regions G1 plans to let the application fill before the next young pause (its young-generation target minus survivors, from `G1HeapTransition::print`). **What changed:** in the run shown, 152 regions of 1 MB (G1's region size for a 256 MB heap) became free. **Notice:** if the target in parentheses shrinks pause after pause, G1 is shrinking eden to meet its pause-time goal, which means more frequent pauses.
+
+</Step>
+<Step title="gc,heap: Survivor regions: 1->1(20), Old regions: 60->60, Humongous regions: 6->6">
+
+**What:** the other region kinds, before → after; for survivors, the number in parentheses is the maximum number of survivor regions. **Why:** survivors received the few `SearchResult`s still in use at the moment of the pause; the old generation, holding the catalog, wasn't touched by this young collection. **What changed:** practically nothing outside eden. **Notice:** six **humongous** regions: those are the `HashMap`'s big internal arrays (hundreds of thousands of buckets), each larger than half a region (<LessonLink to="jvm/runtime-data-areas/the-heap" />). G1's tuning guide suggests watching exactly this line when humongous objects might be the problem.
+
+</Step>
+<Step title="gc,metaspace: Metaspace: 221K(384K)->221K(384K) …">
+
+**What:** class metadata used (committed), before → after, split into the non-class and class parts. **Why:** Metaspace is outside the heap (<LessonLink to="jvm/runtime-data-areas/method-area-and-metaspace" />) but reported here because a GC can unload classes. **What changed:** nothing; a young pause doesn't unload classes. **Notice:** a full GC with cause `Metadata GC Threshold` means Metaspace, not the heap, triggered it.
+
+</Step>
+<Step title="gc: … 216M->64M(256M) 0.479ms and gc,cpu: User=0.00s Sys=0.00s Real=0.00s">
+
+**What:** the summary line, then CPU time during the pause: `User` and `Sys` are the CPU time the **whole process** used (in user and kernel mode) while the pause lasted, and `Real` is the wall-clock time, all in seconds with two decimals. **Why:** `GCTraceCPUTime` reads the process's times at the start and end of the pause (Layer 8). **What changed:** nothing; it's a report. **Notice:** sub-millisecond pauses round to `0.00s`. For longer pauses, `User` much larger than `Real` means many GC threads worked in parallel (good); `Real` much larger than `User + Sys` means the GC threads were *waiting*, for example because the machine or container was out of CPU or the process was swapping.
+
+</Step>
+</Steps>
+
+### Part 3: the full GC
+
+The full collection's lines show its own phases, **`Phase 1: Mark live objects`** to **`Phase 5: Reset Metadata`**, then the region transitions. Compare them with the young pause:
+
+- `Old regions: 60->57` and `Humongous regions: 6->3`: a full GC collects the **whole** heap. Old regions were compacted, and three humongous regions, old `HashMap` arrays left behind when the map resized, turned out to be garbage.
+- `Eden regions: 86->0(153)`: the full GC also emptied eden.
+- `User` is now larger than `Real`: several GC threads (`Using 6 workers of 10 for full compaction`) worked in parallel. G1's full GC has been parallel since JDK 10 (JEP 307).
+
+<WhatIf q="the log says Pause Young (Concurrent Start) (G1 Humongous Allocation)?">
+
+The type `Concurrent Start` means this young pause also started a **concurrent marking cycle** of the old generation, and the cause says why: a humongous allocation pushed heap occupancy over G1's threshold. You'll then see `Concurrent Mark Cycle`, `Pause Remark` and `Pause Cleanup` lines, followed by `Pause Young (Prepare Mixed)` and `Pause Young (Mixed)` pauses that collect old regions too. The exercise's real log has all of these. One such cycle is normal; a continuous stream of them means the old generation is under pressure.
+
+</WhatIf>
+
+<WhatIf q="a pause line ends with (Evacuation Failure)?">
+
+During that young pause, G1 couldn't find free regions to copy surviving objects into, so it left some objects where they were. That's expensive, and Oracle's G1 tuning guide says what usually follows: *"Full GCs are typically preceded by garbage collections that encounter an evacuation failure indicated by (Evacuation Failure) tags."* It's a sign the heap is too small for the live data plus the allocation rate, or that marking starts too late.
+
+</WhatIf>
+
+<Recap>
+
+- Start with the summary lines: collector name, pause kinds, causes, **used after GC** (≈ live data; watch its trend), and pause times.
+- In `-Xlog:gc*`, a pause is a block of lines with the same `GC(n)`: workers, phases, region transitions (eden target in parentheses), Metaspace, summary, CPU times.
+- `Pause Full (G1 Compaction Pause)` and `(Evacuation Failure)` are the warning signs; `System.gc()` is a request from code.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What Java code sees, and the calls that touch the GC">
+
+Java code can't control the collector, but a few APIs interact with it, and all three have common misconceptions.
+
+**`System.gc()` is a suggestion.** Its JDK 21 Javadoc: *"Calling the gc method suggests that the Java Virtual Machine expend effort toward recycling unused objects in order to make the memory they currently occupy available for reuse by the Java Virtual Machine."* In HotSpot with G1 it runs a full stop-the-world collection, as the log above showed, unless `-XX:+ExplicitGCInvokesConcurrent` turns it into a concurrent cycle or `-XX:+DisableExplicitGC` makes HotSpot ignore it (both named in Oracle's G1 tuning guide). Calling it "to free memory" in a service usually makes latency worse, not better.
+
+**`Runtime.maxMemory()` reflects `-Xmx`.** `Runtime.getRuntime().maxMemory()` returns the maximum amount of memory the JVM will attempt to use for the heap. It's how a program can discover the ergonomic choice at run time.
+
+**`java.lang.management` exposes the collector.** `GarbageCollectorMXBean` gives each collector's name, collection count and accumulated time; `MemoryPoolMXBean` gives each pool's usage. These are standard Java SE APIs, so monitoring libraries (Micrometer, Prometheus exporters) build on them. The *names* of the beans and pools are implementation-specific, as the previous lesson showed for each collector.
+
+**`com.sun.management.HotSpotDiagnosticMXBean`** goes further: the final value and origin of every `-XX` flag, as `Ergonomics` used. It's in a JDK-specific module, not part of Java SE.
+
+**Misconception: "Calling `System.gc()` before a measurement makes it fair."** It changes the heap state (everything promoted or compacted), costs a full pause, and isn't guaranteed to do anything on every JVM. Proper benchmarks use a harness designed for it (<LessonLink to="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh" />).
+
+<Recap>
+
+- `System.gc()` is a request; on G1 it's a full stop-the-world collection unless disabled or made concurrent by flags.
+- `Runtime.maxMemory()`, `GarbageCollectorMXBean` and `MemoryPoolMXBean` are standard; their values and bean names depend on the collector.
+- `HotSpotDiagnosticMXBean` (JDK-specific) reads flag values and their origins.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="JVM and memory: the heap is not the whole process">
+
+`-Xmx` limits the **Java heap**. A JVM process uses more memory than that: Metaspace for class metadata, the code cache for compiled code, thread stacks, the GC's own data structures (G1's remembered sets and marking bitmaps, for example), direct buffers, and native memory used by the JVM and libraries (<LessonLink to="jvm/runtime-data-areas/code-cache-and-direct-memory" />). In a container with a 1 GB memory limit, `-Xmx1g` is a recipe for the process being killed by the container runtime, without any Java exception, when the total crosses the limit.
+
+**Container awareness (Linux).** The JDK 21 manual describes `-XX:-UseContainerSupport` as: *"Linux only: The VM now provides automatic container detection support, which allows the VM to determine the amount of memory and number of processors that are available to a Java process running in docker containers. It uses this information to allocate system resources. The default for this flag is true, and container support is enabled by default."* So on Linux, inside a container, "physical memory" in Layer 4's steps means the **container's** memory limit, and the CPU count respects its CPU quota. And `-XX:MaxRAM`'s default, per the manual, is *"the maximum amount of available memory to the JVM process or 128 GB, whichever is lower"*, where available memory is *"the minimum of the machine's physical memory and any constraints set by the environment (e.g. container)."*
+
+This lesson's runs are on macOS, where the flag doesn't exist (it's defined in HotSpot's Linux-specific `globals_linux.hpp`), which is why `Ergonomics` simulated a smaller machine with `-XX:MaxRAM` and `-XX:ActiveProcessorCount`. Two consequences matter in practice:
+
+- With the default `MaxRAMPercentage` of 25, a container with a 2 GB limit gets a 512 MB heap, often much less than the team expects. Container deployments usually set `-XX:MaxRAMPercentage` (commonly somewhere between 50 and 75) or an explicit `-Xmx`, leaving the rest for non-heap memory.
+- A container limited to one CPU (or less than about 2 GB of memory) is **not** a server-class machine on JDK 21, so the JVM silently picks **Serial**, as `-XX:ActiveProcessorCount=1` showed.
+
+**Committed versus used.** The log's `(256M)` is the heap's *committed* size, memory the JVM has claimed from the OS; `used` is what objects occupy. With `-Xms` smaller than `-Xmx`, the committed size grows (and may shrink) at GCs; with them equal, it's fixed from the start, which avoids resizing and makes the process's memory use predictable. For ZGC, Oracle's guide also notes that uncommitting memory *"might have a negative impact on the latency of Java threads"*.
+
+<Recap>
+
+- `-Xmx` caps the heap only; the process also needs Metaspace, code cache, stacks, GC data and native memory. Leave room below a container limit.
+- On Linux, HotSpot reads container memory and CPU limits by default (`UseContainerSupport`); percentages like `MaxRAMPercentage` then apply to the container's limit.
+- A 1-CPU or small-memory container gets Serial by default on JDK 21. `-Xms` = `-Xmx` fixes the committed heap size.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the source behind the defaults and the log">
+
+All source below is **actual source** from OpenJDK at tag `jdk-21.0.11-ga`, unchanged unless marked trimmed.
+
+### The server-class test
+
+[os.cpp, lines 1894–1927](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/os.cpp#L1894-L1927), trimmed of the two early returns for `NeverActAsServerClassMachine` and `AlwaysActAsServerClassMachine`:
+
+```cpp
+bool os::is_server_class_machine() {
+  // …
+  bool         result            = false;
+  const unsigned int    server_processors = 2;
+  const julong server_memory     = 2UL * G;
+  // We seem not to get our full complement of memory.
+  //     We allow some part (1/8?) of the memory to be "missing",
+  //     based on the sizes of DIMMs, and maybe graphics cards.
+  const julong missing_memory   = 256UL * M;
+
+  /* Is this a server class machine? */
+  if ((os::active_processor_count() >= (int)server_processors) &&
+      (os::physical_memory() >= (server_memory - missing_memory))) {
+    const unsigned int logical_processors =
+      VM_Version::logical_processors_per_package();
+    if (logical_processors > 1) {
+      const unsigned int physical_packages =
+        os::active_processor_count() / logical_processors;
+      if (physical_packages >= server_processors) {
+        result = true;
+      }
+    } else {
+      result = true;
+    }
+  }
+  return result;
+}
+```
+
+At least 2 active processors and at least 2 GB − 256 MB = **1,792 MB** of physical memory. That's exactly what Oracle's ergonomics page says: *"The VM considers machines as server-class if the VM detects two or more processors and physical memory larger than or equal to 1792 MB."* Note it reads `os::physical_memory()`, not `MaxRAM`, which is why `-XX:MaxRAM=1g` kept G1 in `Ergonomics` while `-XX:ActiveProcessorCount=1` switched to Serial.
+
+The choice itself, [gcConfig.cpp, lines 98–111](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gcConfig.cpp#L98-L111):
+
+```cpp
+void GCConfig::select_gc_ergonomically() {
+  if (os::is_server_class_machine()) {
+#if INCLUDE_G1GC
+    FLAG_SET_ERGO_IF_DEFAULT(UseG1GC, true);
+#elif INCLUDE_PARALLELGC
+    FLAG_SET_ERGO_IF_DEFAULT(UseParallelGC, true);
+#elif INCLUDE_SERIALGC
+    FLAG_SET_ERGO_IF_DEFAULT(UseSerialGC, true);
+#endif
+  } else {
+#if INCLUDE_SERIALGC
+    FLAG_SET_ERGO_IF_DEFAULT(UseSerialGC, true);
+#endif
+  }
+}
+```
+
+`FLAG_SET_ERGO` is what makes `PrintFlagsFinal` print `{ergonomic}` and `getOrigin()` return `ERGONOMIC`.
+
+**Newer Java (JDK 27):** [JEP 523](https://openjdk.org/jeps/523), *"Make the Garbage-First (G1) garbage collector the default collector in all environments, rather than just server environments."* From that release, a one-CPU container gets G1 too. On JDK 21, it gets Serial.
+
+### The max heap computation
+
+[arguments.cpp, `Arguments::set_heap_size`, lines 1537–1601](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/arguments.cpp#L1537-L1601), heavily trimmed to the path taken when `-Xmx` isn't given (the full function also converts the deprecated `…Fraction` flags and handles compressed-oops limits):
+
+```cpp
+    phys_mem = FLAG_IS_DEFAULT(MaxRAM) ? MIN2(os::physical_memory(), (julong)MaxRAM)
+                                       : (julong)MaxRAM;
+  // …
+  // If the maximum heap size has not been set with -Xmx,
+  // then set it as fraction of the size of physical memory,
+  // respecting the maximum and minimum sizes of the heap.
+  if (FLAG_IS_DEFAULT(MaxHeapSize)) {
+    julong reasonable_max = (julong)((phys_mem * MaxRAMPercentage) / 100);
+    const julong reasonable_min = (julong)((phys_mem * MinRAMPercentage) / 100);
+    if (reasonable_min < MaxHeapSize) {
+      // Small physical memory, so use a minimum fraction of it for the heap
+      reasonable_max = reasonable_min;
+    } else {
+      // Not-small physical memory, so require a heap at least
+      // as large as MaxHeapSize
+      reasonable_max = MAX2(reasonable_max, (julong)MaxHeapSize);
+    }
+```
+
+Here `MaxHeapSize` still holds its built-in default, `ScaleForWordSize(96*M)` from `gc_globals.hpp`; on a 64-bit JVM `ScaleForWordSize(x)` is `x * 13 / 10` (`globals_shared.hpp`), so about 125 MB. So: on a machine where half the memory is less than that, the heap gets **half** the memory (the `MaxRAM=200m` row: about 100 MB); otherwise it gets `MaxRAMPercentage` (25%) of it, but never less than the built-in default. With 24 GB: 25% = 6 GB, matching `MaxHeapSize = 6442450944` in `PrintFlagsFinal`.
+
+### The two ends of every pause line
+
+The summary line, [gcTraceTime.cpp, lines 50–70](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gcTraceTime.cpp#L50-L70):
+
+```cpp
+void GCTraceTimeLoggerImpl::log_end(Ticks end) {
+  double duration_in_ms = TimeHelper::counter_to_millis(end.value() - _start.value());
+
+  LogStream out(_out_end);
+
+  out.print("%s", _title);
+
+  if (_gc_cause != GCCause::_no_gc) {
+    out.print(" (%s)", GCCause::to_string(_gc_cause));
+  }
+
+  if (_heap_usage_before != SIZE_MAX) {
+    CollectedHeap* heap = Universe::heap();
+    size_t used_before_m = _heap_usage_before / M;
+    size_t used_m = heap->used() / M;
+    size_t capacity_m = heap->capacity() / M;
+    out.print(" " SIZE_FORMAT "M->" SIZE_FORMAT "M("  SIZE_FORMAT "M)", used_before_m, used_m, capacity_m);
+  }
+
+  out.print_cr(" %.3fms", duration_in_ms);
+}
+```
+
+That confirms Layer 4's reading: `used before → used after (capacity)`, integer megabytes (rounded down), then the duration with three decimals. For G1's young pauses, the title is built by `snprintf(…, "Pause Young (%s) (%s)%s", …)` from the pause type, the cause and an optional `" (Evacuation Failure)"` ([g1YoungCollector.cpp, lines 78–86](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1YoungCollector.cpp#L78-L86)). The pause types come from a fixed list in `g1GCPauseType.hpp`: `"Normal"`, `"Prepare Mixed"`, `"Concurrent Start"`, `"Cleanup"`, `"Remark"`, `"Mixed"`, `"Full"`.
+
+The CPU line, [gcTraceTime.cpp, lines 91–99](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gcTraceTime.cpp#L91-L99), trimmed:
+
+```cpp
+GCTraceCPUTime::~GCTraceCPUTime() {
+  if (_active) {
+    double real_time, user_time, system_time;
+    bool valid = os::getTimesSecs(&real_time, &user_time, &system_time);
+    if (valid) {
+      user_time -= _starting_user_time;
+      system_time -= _starting_system_time;
+      real_time -= _starting_real_time;
+      log_info(gc, cpu)("User=%3.2fs Sys=%3.2fs Real=%3.2fs", user_time, system_time, real_time);
+```
+
+`os::getTimesSecs` reads the **process's** CPU times, so `User` and `Sys` include every thread that ran during the pause, not just GC threads (during a stop-the-world pause, that's mostly the GC workers).
+
+### Version notes
+
+- **JDK 9:** unified logging (JEP 158) and unified GC logging (JEP 271). `-XX:+PrintGC`, `-XX:+PrintGCDetails` and `-Xloggc` became deprecated aliases (on JDK 21, `PrintGCDetails` still works with the warning shown in Layer 3).
+- **JDK 9:** G1 the default on server-class machines (JEP 248).
+- **JDK 10:** G1's full GC became parallel (JEP 307).
+- **Newer Java (JDK 27):** G1 the default in all environments (JEP 523).
+
+<Recap>
+
+- Server-class = ≥ 2 active CPUs and ≥ 1,792 MB physical memory (`os::is_server_class_machine`); then G1, otherwise Serial (JDK 21).
+- Default max heap = `MaxRAMPercentage` (25%) of the memory HotSpot assumes, or 50% on very small machines.
+- A pause line is printed by `GCTraceTimeLoggerImpl::log_end`; `User/Sys/Real` come from process CPU times.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Choosing a collector and tuning it without guessing">
+
+### Watching a running JVM
+
+Logs need a flag at startup. For a JVM that's already running, the JDK has tools that attach to it. This program starts the Bookshelf workload on a background thread, then runs `jstat` and `jcmd` from the same JDK **against its own process** and finally reads the MXBeans from inside:
+
+<CodeExample src="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/GcTools.java" output />
+
+One possible output. How to read it:
+
+- **`jstat -gc <pid> 500 4`** prints one line per sample: capacities (`…C`) and usage (`…U`) in KB for survivor spaces `S0`/`S1`, eden `E`, old `O`, Metaspace `M` and compressed class space `CCS`, then counts and times (seconds) of young (`YGC`, `YGCT`), full (`FGC`, `FGCT`) and concurrent (`CGC`, `CGCT`) collections, and the total `GCT`. In the run shown, `EU` (eden used) jumps up and down as eden fills and empties, `OU` (old used, the catalog) stays nearly flat, and `YGC` climbs by several every half second. The JDK 21 `jstat` manual documents the columns, for example *"EU: Eden space utilization (KB)."* (The `CGC`/`CGCT` columns aren't in the manual's list, though `jstat` prints them.)
+- **`jcmd <pid> GC.heap_info`**: a snapshot of the heap in the collector's own words, here G1's total and used size, region size and young/survivor region counts.
+- **`GarbageCollectorMXBean`**: count and accumulated time per collector bean. The time is in milliseconds; for G1's young bean it tracks the young pauses.
+- **`MemoryPoolMXBean`**: used and peak usage per heap pool. Eden's usage at a random moment says little; old gen's usage after collections says a lot.
+
+### JFR: the same facts as structured events
+
+The log is text, meant for people. JFR records the same facts as typed events, meant for tools (JDK Mission Control, or your own code). This program records `jdk.GarbageCollection` and `jdk.GCHeapSummary` events in-process and prints a few:
+
+<CodeExample src="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/GcEvents.java" output />
+
+One possible output. Each GC has a name (`G1New` for a young collection, `G1Full` for a full one), a cause (the same strings as in the log), its longest pause and, from the heap summaries, heap used before and after. In production you'd start a recording with `-XX:StartFlightRecording` or `jcmd <pid> JFR.start` and open the file in JDK Mission Control instead of writing code.
+
+### Choosing a collector
+
+Oracle's JDK 21 GC tuning guide starts with advice that surprises many people: *"Unless your application has rather strict pause-time requirements, first run your application and allow the VM to select a collector."* Then: *"If necessary, adjust the heap size to improve performance."* Only after that does it give starting points:
+
+| If… | Start with | From the guide |
+|---|---|---|
+| Small data set (up to about 100 MB), or one processor and no pause requirements | Serial | *"select the serial collector with the option -XX:+UseSerialGC"* |
+| Peak throughput first, pauses of a second or more acceptable | Parallel (or let the VM choose) | *"let the VM select the collector or select the parallel collector with -XX:+UseParallelGC"* |
+| Response time matters more than throughput, pauses must be short | G1 | *"select the mostly concurrent collector with -XX:+UseG1GC"* |
+| Response time is a high priority | ZGC (on JDK 21 with `-XX:+ZGenerational`) | the guide recommends *"a fully concurrent collector"* |
+
+The guide adds that *"These guidelines provide only a starting point for selecting a collector because performance is dependent on the size of the heap, the amount of live data maintained by the application, and the number and speed of available processors."* The three goals pull against each other: **throughput** (share of time not spent in GC), **latency** (how long any one pause or stall is) and **footprint** (memory used). The previous lesson's `PauseCompare` measured exactly that tension.
+
+### The tuning method
+
+1. **Define the goal in numbers**: "p99 latency under 50 ms", "import finishes in 2 hours", "fits in a 2 GB container". Without a goal, there's nothing to tune towards.
+2. **Measure with the defaults first**, with GC logging on: `-Xlog:gc*:file=gc.log`. Logging at `info` costs little; leave it on in production.
+3. **Read the evidence.** Is GC even the problem? Compare pause times with the latency spikes; compute the share of time in GC; watch heap used after GC for a trend.
+4. **Change one thing at a time**, usually the heap size first, and measure again under the same load. If you change the collector, the heap and the pause target together and things improve, you don't know which one helped, and one of them may be hurting.
+5. **Prefer goals over knobs.** G1 is built to meet a pause-time goal by resizing the young generation itself. Oracle's guide: *"Avoid limiting the young generation size to particular values by using options like -Xmn, -XX:NewRatio and others because the young generation size is the main means for G1 to allow it to meet the pause-time. Setting the young generation size to a single value overrides and practically disables pause-time control."*
+
+### Common mistakes
+
+- **`-Xmx` equal to the container limit.** The heap isn't the process; the container kills the JVM without a Java error.
+- **A tiny `MaxGCPauseMillis` "to get short pauses".** G1 obeys by shrinking eden, which means far more frequent pauses and lower throughput; below what G1 can achieve, it's simply missed.
+- **Copying flags from an old blog post**: `-XX:+UseConcMarkSweepGC` (the JVM won't start on JDK 21), `-XX:+PrintGCDetails` (deprecated), `-Xmn` with G1 (disables its pause control).
+- **Tuning without a log**, or comparing runs with different load.
+
+<Recap>
+
+- `jstat -gc`, `jcmd GC.heap_info`, the MXBeans and JFR all watch a running JVM without a restart.
+- Choose by goal: footprint (Serial), throughput (Parallel), balance (G1, the default), latency (ZGC, Shenandoah). Oracle's guide: first let the VM choose, then adjust the heap.
+- Tuning method: goal in numbers → measure with defaults and logging → read → change one thing → measure again.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="What the log told Rahul">
+
+Rahul turns on GC logging for the import job with `jcmd <pid> VM.log output=/tmp/import-gc.log what=gc*` on the running process (no restart) and for `/search` at its next deploy. The import log is full of `(Evacuation Failure)` young pauses and several `Pause Full (G1 Compaction Pause)` lines, each tens of milliseconds, and heap used after each full GC is close to the maximum. The job keeps every imported row in memory, and last month's catalog doubled; the heap, never set explicitly, is the ergonomic ¼ of a small VM. He raises `-Xmx` for the import job only, and the full GCs disappear.
+
+The `/search` log tells a different story: young pauses of 2–3 ms, flat heap-after-GC, no full GCs. The latency spikes don't line up with any pause. GC isn't the problem there; a JFR recording later points at lock contention in a cache. Nobody switches to ZGC, and nobody sets `MaxGCPauseMillis=5`.
+
+</Scenario>
+
+- **In production:** keep `-Xlog:gc*:file=…` (rotated) on all the time; it's cheap and it's the first thing you want after an incident. Export the MXBeans to your monitoring. Keep JFR's always-on recording (`-XX:StartFlightRecording`) where allowed.
+- **In containers:** set `-XX:MaxRAMPercentage` or `-Xmx` deliberately; check which collector you got (a 1-CPU container gets Serial on JDK 21).
+- **Connections:** the Production module returns to GC logs, heap dumps and JFR in incident investigations; <LessonLink to="jvm/garbage-collection/memory-leaks-in-a-gcd-language" /> uses "heap used after GC" as its first leak signal; <LessonLink to="jvm/garbage-collection/reference-types" /> explains the reference-processing lines you'll see in `gc+ref` logs.
+
+### Check your understanding
+
+<Quiz
+  id="gclog-used-after"
+  options={[
+    { text: "215M: the heap is almost full, so it needs more memory", why: "215M is heap used just before the pause, mostly dead request objects in eden. It says how much was allocated since the last GC, not how much is live." },
+    { text: "63M: roughly the live data, since it's what's left after the young pause", correct: true, why: "After a young collection, used ≈ old generation + survivors. Watching this number's trend across pauses is the simplest leak and sizing signal." },
+    { text: "256M: the amount of live data", why: "256M is the heap's committed capacity, here fixed by -Xms256m -Xmx256m." },
+    { text: "0.283ms: the time the objects lived", why: "That's the pause duration." }
+  ]}
+>
+
+In `GC(5) Pause Young (Normal) (G1 Evacuation Pause) 215M->63M(256M) 0.283ms`, which number best estimates how much data the application actually keeps alive?
+
+</Quiz>
+
+<Quiz
+  id="gclog-tag-selection"
+  options={[
+    { text: "Only messages tagged exactly gc,heap", why: "That's -Xlog:gc+heap without the wildcard." },
+    { text: "Every message whose tag set contains both gc and heap, at info level or more severe", correct: true, why: "The * matches every tag set that includes the listed tags, e.g. gc,heap and gc,heap,exit. The default level is info." },
+    { text: "Every GC message at every level", why: "That would be -Xlog:gc*=trace." },
+    { text: "Messages tagged gc or heap", why: "+ means 'and', not 'or'." }
+  ]}
+>
+
+What does `-Xlog:gc+heap*` select?
+
+</Quiz>
+
+<Quiz
+  id="gclog-spot-the-bug"
+  options={[
+    { text: "Nothing: these are three good tuning changes", why: "Even if each might help, changing them together hides which one did what, and two of them actively fight G1's own sizing." },
+    { text: "-Xmn2g fixes the young generation size, which practically disables G1's pause-time control, and all three changes at once can't be evaluated", correct: true, why: "Oracle's G1 guide: setting the young generation size to a single value \"overrides and practically disables pause-time control\". Plus MaxGCPauseMillis=5 is likely unattainable, and changing three things at once violates 'one change at a time'." },
+    { text: "-Xmx8g is too large for G1", why: "G1 handles large heaps fine; the guide recommends it for heaps of several gigabytes." },
+    { text: "MaxGCPauseMillis is a ZGC flag", why: "It's a goal used by G1 (default 200 ms) and Parallel." }
+  ]}
+>
+
+Spot the bug. After a latency complaint, a pull request changes Bookshelf's G1 service from no GC flags to `-Xmx8g -Xmn2g -XX:MaxGCPauseMillis=5`, with the description "GC tuning". What's wrong with this change?
+
+</Quiz>
+
+<Quiz
+  id="gclog-container-serial"
+  options={[
+    { text: "A bug in the container runtime", why: "The JVM chose Serial deliberately." },
+    { text: "With one CPU, HotSpot 21 doesn't treat the machine as server-class, so it picks Serial", correct: true, why: "os::is_server_class_machine needs at least 2 active processors and 1,792 MB; container support makes the JVM see the container's CPU limit. JEP 523 changes this in JDK 27." },
+    { text: "Serial is always the default inside containers", why: "With 2+ CPUs and enough memory, the default is G1 inside containers too." },
+    { text: "The image sets -XX:+UseSerialGC", why: "Possible in general, but then the flag's origin would be the command line, not ERGONOMIC." }
+  ]}
+>
+
+A JDK 21 service in a Linux container limited to 1 CPU and 4 GB reports, via `HotSpotDiagnosticMXBean`, `UseSerialGC = true (ERGONOMIC)`. Why?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Walk me through a G1 young-pause log line and what you'd look for." level="Mid" followUp="What signals would make you worried about an upcoming full GC?">
+
+`[0.275s][info][gc] GC(5) Pause Young (Normal) (G1 Evacuation Pause) 215M->63M(256M) 0.283ms`: the decorators (uptime, level, tags), the GC id that ties together all lines of this collection, the pause kind and type (`Normal` young, versus `Concurrent Start`, `Prepare Mixed`, `Mixed`), the cause (`G1 Evacuation Pause` = eden full), heap used before → after (committed capacity) in MB, and the pause duration. I look at three things over time: pause durations against the latency goal; how often pauses happen (allocation rate); and "used after", which approximates live data, for an upward trend (a leak or a growing data set). With `-Xlog:gc*` I'd check the region transitions (eden target in parentheses shrinking, humongous region counts), phase times and `User/Sys/Real` (Real ≫ User+Sys means the GC threads didn't get CPU). For the follow-up: `(Evacuation Failure)` on young pauses, back-to-back `Concurrent Start` cycles, mixed collections that don't reduce old occupancy, many humongous allocations, and heap used after GC approaching the maximum. Then `Pause Full (G1 Compaction Pause)` is likely next.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How does the JVM choose its heap size and collector if you don't set them, and why does that matter in Kubernetes?" level="Senior" followUp="How would you size the heap for a pod with a 2 GiB memory limit?">
+
+HotSpot ergonomics, JDK 21: it determines the active CPUs and the physical memory, and on Linux with `UseContainerSupport` (default on) both come from the container's limits. A machine with at least 2 CPUs and about 1,792 MB is server-class and gets G1; otherwise Serial (JEP 523 makes G1 the default everywhere in JDK 27). The max heap defaults to `MaxRAMPercentage` = 25% of that memory (50% on very small machines), the initial heap to 1/64. In Kubernetes that means a 2 GiB pod gets a 512 MB heap by default, often far less than intended, and a 1-CPU pod silently runs Serial. The follow-up: the heap isn't the whole process, so I'd leave room for Metaspace, code cache, thread stacks, GC structures and direct memory: typically `-XX:MaxRAMPercentage` around 60–75 (or an explicit `-Xmx`, maybe 1.2–1.4 GB), then verify with the GC log (heap used after GC) and the container's memory metrics under real load, and adjust. Also set the CPU request so the JVM sees at least 2 CPUs if G1 is wanted.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Diagnose Rahul's import job">
+
+Rahul's import job keeps every imported `Book` in a list (a growing live set) and creates a 2 KB parse buffer per row. Run it on G1 with `-Xmx40m` and with `-Xmx128m`, logging with `-Xlog:gc`, and answer from the logs: (1) which kinds of pauses appear in each run, (2) which log lines show the heap is too small, and (3) what the fix is, and why that and not "switch to ZGC".
+
+<Hint n={1}>Count the pause kinds: `Pause Young (Normal)`, `(Concurrent Start)`, `(Prepare Mixed)`, `(Mixed)`, `Pause Remark`/`Cleanup`, `Pause Full`. Look for the suffix `(Evacuation Failure)` and the cause `G1 Compaction Pause`.</Hint>
+
+<Hint n={2}>Compare "used after" in the full GC lines with the maximum heap. If the live data alone is more than half the heap, what room is left for G1 to copy survivors into?</Hint>
+
+<Solution>
+
+<CodeExample src="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/FullGcHunt.java" output />
+
+One possible output. (1) At `-Xmx40m`, the log has many young pauses, some marked `(Evacuation Failure)`, concurrent cycles (Remark/Cleanup) and mixed pauses, and several `Pause Full (G1 Compaction Pause)`; at `-Xmx128m`, only a handful of ordinary young pauses. (2) The `(Evacuation Failure)` lines (no free regions to copy survivors into) and the `Pause Full (G1 Compaction Pause)` lines, whose "used after" (about 23 MB in the run shown) is more than half of the 40 MB heap: the live set barely fits, exactly the pattern Oracle's guide describes, full GCs *"typically preceded by garbage collections that encounter an evacuation failure"*. (3) Give the heap room for the live data plus headroom: a larger `-Xmx` (one change, then measure again). Switching to ZGC wouldn't help: a concurrent collector needs *more* headroom, and with this little the job would stall instead of pausing.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`java -Xlog:gc*:file=gc.log -jar bookshelf.jar   # JDK 21, on a 12-CPU, 24 GB machine; then one young GC happens`}>
+
+1. **Argument parsing (HotSpot):** `-Xlog:gc*:file=gc.log` configures a file output for every tag set containing `gc`, at `info`, with default decorators (uptime, level, tags) and default rotation (5 files, ~20 MB).
+2. **Ergonomics:** 12 active CPUs and 24 GB, so `os::is_server_class_machine()` is true → `UseG1GC` set ergonomically; `set_heap_size` → max heap 25% = 6 GB, initial 1/64 = 384 MB; G1 picks its region size and worker counts.
+3. **Startup log lines:** `Using G1`, region size, heap capacities, worker counts (`gc,init`).
+4. **Allocation:** threads allocate in TLABs in eden until eden's target is reached.
+5. **Young pause:** a safepoint stops all threads; `gc,start` logs `GC(n) Pause Young (Normal) (G1 Evacuation Pause)`; workers evacuate live objects (`gc,phases` lines); `G1HeapTransition` logs the region transitions; `log_end` prints `used before → after (capacity) duration`; `GCTraceCPUTime` prints `User/Sys/Real`.
+6. **Afterwards:** threads resume; you read the block by its `GC(n)` id, and the trend of "used after" across blocks.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Unified logging** (JDK 9, JEP 158/271): `-Xlog:<tags[=level]>:<output>:<decorators>:<output-options>`. `gc` = one line per GC; `gc*` = all GC details; wildcards match tag sets containing the tags; decorators default to `uptime,level,tags`; `file=` with rotation for production; `jcmd VM.log` at run time.
+- **Reading G1:** `GC(id) Pause Young (type) (cause) used-before->used-after(capacity) time`. Watch pause times, frequency and **used after GC**; in `gc*`, the phases, region transitions, Metaspace and `User/Sys/Real`. Warning signs: `(Evacuation Failure)`, `Pause Full (G1 Compaction Pause)`.
+- **Ergonomics (HotSpot 21):** server-class = ≥ 2 CPUs and ≥ 1,792 MB → G1, else Serial; max heap 25% and initial 1/64 of the memory seen (50% on tiny machines); on Linux, container limits count. Use `-XX:MaxRAMPercentage` or `-Xmx`, and leave room for non-heap memory.
+- **Tools:** `jstat -gc`, `jcmd GC.heap_info`, `GarbageCollectorMXBean`/`MemoryPoolMXBean`, JFR GC events.
+- **Choosing and tuning:** let the VM choose first, then size the heap; pick a collector by goal (throughput, latency, footprint); measure first, change one thing at a time, and prefer goals (`MaxGCPauseMillis`) over fixed sizes (`-Xmn`).
+
+</Summary>
+
+</Layer>

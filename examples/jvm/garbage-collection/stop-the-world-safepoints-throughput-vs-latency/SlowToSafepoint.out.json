@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency/SlowToSafepoint.java",
+  "command": "javac SlowToSafepoint.java   (JDK 21.0.11)\n$ java -cp <classes> SlowToSafepoint   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:12:14.588Z",
+  "exitCode": 0,
+  "stdout": "== Parallel GC: -XX:+UseParallelGC\n   ParallelGCSystemGC   reaching safepoint:   72.480 ms   whole pause:   78.739 ms\n   ParallelGCSystemGC   reaching safepoint:   27.572 ms   whole pause:   34.905 ms\n   ParallelGCSystemGC   reaching safepoint:   30.657 ms   whole pause:   33.557 ms\n== Parallel GC + loop safepoint polls: -XX:+UseParallelGC -XX:+UseCountedLoopSafepoints -XX:LoopStripMiningIter=1000\n   ParallelGCSystemGC   reaching safepoint:    0.052 ms   whole pause:    6.912 ms\n   ParallelGCSystemGC   reaching safepoint:    0.050 ms   whole pause:    2.323 ms\n   ParallelGCSystemGC   reaching safepoint:    0.034 ms   whole pause:    2.274 ms\n== G1 (polls are on by default): -XX:+UseG1GC\n   G1CollectFull        reaching safepoint:    0.032 ms   whole pause:    1.983 ms\n   G1CollectFull        reaching safepoint:    0.032 ms   whole pause:    1.187 ms\n   G1CollectFull        reaching safepoint:    0.043 ms   whole pause:    1.214 ms\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "how long reaching the safepoint takes depends on where in its loop the worker happens to be"
+}

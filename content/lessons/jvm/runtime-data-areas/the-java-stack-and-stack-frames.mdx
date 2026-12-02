@@ -1,0 +1,912 @@
+<Layer n={1} title="A stack trace with 1,024 identical lines">
+
+<Scenario title="Meera's category importer">
+
+Meera writes the job that imports the publisher's category tree into **Bookshelf**: *Books → Fiction → Sci-Fi → Space Opera → …*. Her method `importCategory` saves one category and then calls itself for each child. It works for weeks.
+
+Then a publisher sends a broken file in which a category is listed as its own child. The import fails with `java.lang.StackOverflowError`, and the log shows an enormous stack trace: line after line of `at Importer.importCategory(Importer.java:31)`, all identical. Meera counts them with a script: exactly **1,024** lines. There's no `run()` or `main` at the bottom, the methods that started the job.
+
+Her colleague Rahul suggests: *"Just give it more stack, add `-Xss16m`."* Meera isn't convinced. She wants to know what "the stack" is, why it has a limit at all, why the trace stops at 1,024, and whether more stack would fix anything.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The trace is missing the bottom of the stack because <strong>HotSpot records at most 1,024 frames in a stack trace by default</strong>. The thread had many more frames than that; the trace kept only the newest 1,024. You'll verify that number, and the flag that controls it, in Layer 7.
+
+And no, more stack wouldn't fix it: a category that contains itself makes the recursion <em>endless</em>. Any stack size, however large, fills up eventually. A bigger stack only delays the crash.
+</>}>
+
+Two questions: why might the stack trace stop at a suspiciously round 1,024 lines, without showing the methods that started the job? And would `-Xss16m` fix Meera's import?
+
+</ThinkFirst>
+
+### What you already know, and what's missing
+
+In the bytecode chapter you looked inside **one** frame: its local variable slots and its operand stack, and you watched `factorial(3)` create three frames. This lesson looks at the thing that holds all the frames: the thread's **stack**. You'll learn:
+
+- how frames are pushed and popped as methods call and return, or throw;
+- what a stack trace really is, and how to read the stack while your program runs;
+- why the stack has a fixed size, what decides how deep you can go, and what happens at the limit;
+- how HotSpot lays out frames and detects an overflow, from its real source code.
+
+</Layer>
+
+<Layer n={2} title="The idea: a tower of trays">
+
+<Analogy
+  title="The reading-room tray tower"
+  breaks={<>A real tray can be any size and you can add trays until the ceiling. How many slots a frame needs is decided by <code>javac</code> before the method ever runs (<code>max_locals</code>, <code>max_stack</code>), and the tower's maximum height is fixed when the thread starts. And when something goes badly wrong, the JVM doesn't remove trays one by one at a calm pace: an exception can sweep several of them off the tower in one go (Layer 6).</>}
+>
+
+Bookshelf has a reading room where a librarian handles requests with a **tower of trays**:
+
+- A new request gets a **fresh tray**, placed **on top** of the tower. The tray holds that request's own notes.
+- The librarian only ever works on the **top tray**.
+- If a request needs a sub-task ("first, look up the author"), a new tray for the sub-task goes on top. The first tray waits underneath, unchanged.
+- When the top task is done, its tray is **removed**, and its answer is written onto the tray below, which becomes the top again.
+- The tower has a **maximum height**. If someone keeps adding trays without ever finishing any, it eventually hits the ceiling.
+
+</Analogy>
+
+| In the reading room | In the JVM |
+|---|---|
+| The tower of trays | The thread's <Term id="jvm-stack">JVM stack</Term> |
+| One tray | One <Term id="stack-frame">stack frame</Term>: one method call in progress |
+| The notes on a tray | The frame's local variables and operand stack |
+| Putting a tray on top | **Pushing** a frame: calling a method |
+| Removing the top tray and passing its answer down | **Popping** a frame: returning, with the return value going to the caller's frame |
+| The top tray, the one being worked on | The <Term id="current-frame">current frame</Term>, belonging to the *current method* |
+| Hitting the ceiling | <Term id="stack-overflow-error">`StackOverflowError`</Term> |
+| One tower per librarian | One stack per thread |
+
+Here's the same idea with Bookshelf code. When `main` calls `checkout`, which calls `reserve`, the stack grows upward:
+
+<Figure caption="The main thread's JVM stack while reserve() runs: three frames, newest on top. Teaching model: real stacks usually grow toward lower memory addresses, and frames hold more than their names (Layer 8).">
+
+```text
+          ┌──────────────┐
+          │ reserve()    │  ← current frame (top): running now
+          ├──────────────┤
+          │ checkout()   │    waiting for reserve() to return
+          ├──────────────┤
+          │ main()       │    waiting for checkout() to return
+          └──────────────┘
+           main thread's JVM stack
+```
+
+</Figure>
+
+When `reserve` returns, its frame is popped and `checkout` is current again. When `checkout` returns, `main` is current again. Calls finish in the **reverse** order they started: last in, first out. That's why the structure is a stack.
+
+<Recap>
+
+- Each thread has one **JVM stack**; it holds one **frame** per method call that has started and not yet finished.
+- Calling a method **pushes** a frame; returning **pops** it, handing the result to the frame below.
+- Only the top frame, the **current frame**, is running. The ones below are paused, waiting.
+- The stack has a maximum size. Too many nested calls → `StackOverflowError`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="See the stack from your own code">
+
+You don't have to imagine the stack: Java lets you look at it. `StackWalker` (Java 9+) walks the **current thread's** stack, top frame first.
+
+<PredictOutput
+  id="rda-stack-walk"
+  src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/StackWalk.java"
+  options={[
+    { text: "main, checkout, reserve, printFrames (oldest first)", why: "StackWalker starts at the top of the stack: the newest frame, which is the method running right now." },
+    { text: "printFrames, reserve, checkout, main (newest first)", correct: true, why: "The walk starts with the current frame (printFrames) and goes down toward the oldest one (main). Each frame also knows the line it's paused at." },
+    { text: "Only printFrames: the other methods have finished", why: "They haven't finished. checkout is waiting for reserve to return, and reserve is waiting for printFrames. Their frames are all still on the stack." }
+  ]}
+>
+
+Inside `reserve()`, `printFrames()` walks the stack. Which frames does it print, and in which order?
+
+</PredictOutput>
+
+Look at the line numbers in the real output. `reserve (line 4)` and `checkout (line 3)` are the lines where those methods are **paused**: each one is in the middle of a call and will continue from exactly there when the call returns. `main (line 14)` is paused at `checkout(...)`. Every waiting frame remembers where it stopped.
+
+### You've been reading stacks all along
+
+A <Term id="stack-trace">stack trace</Term> is the same list, printed for an exception. When an exception object is created, the JVM records the frames on the current thread's stack at that moment, newest first. Here is the same call chain, except that the innermost method throws:
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/TraceShape.java" output />
+
+Each `at` line is one frame. The first `at` is where the exception was created (`findBook`, line 8); each line below it is a caller that was waiting, with the line it was paused at. Reading a stack trace top to bottom is reading the stack from the top down.
+
+### When a method throws: frames are thrown away, several at once
+
+Frames are also popped when a method **doesn't** return normally. In this program `findBook` throws an exception that nothing catches until `main`:
+
+<PredictOutput
+  id="rda-stack-unwind"
+  src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/Unwind.java"
+>
+
+Predict all five lines. In particular: do the `finally` blocks run? In which order? How many frames does `main` see once it has caught the exception?
+
+</PredictOutput>
+
+What the real run shows:
+
+- **`findBook: frames on the stack = 4`**: `findBook`, `reserve`, `checkout`, `main`.
+- **`reserve`'s `finally` runs first, then `checkout`'s.** The exception travels **down** the stack, top to bottom. Each frame it passes through gets a chance to run its `finally` block, and is then discarded.
+- **`reserve: found it` and `checkout: reserved!` never print.** Those frames never continue past the call that threw.
+- **`main: frames on the stack = 1`**: three frames were popped by one exception. Only `main` remains, and it carries on normally.
+
+### Recursion: the same method, many frames
+
+A recursive method is a method that calls itself. Each call gets its **own** frame with its own local variables, even though it's the same code. This program counts the shelves in a small category tree, printing the number of frames on the stack each time it enters a category:
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/CategoryTree.java" output />
+
+The indentation of the output *is* the stack. Entering a child adds a frame (2 → 3 → 4); leaving it removes one. `Sci-Fi` has no children, so its call returns without calling anything: that's the **base case**, the reason the recursion ends. Notice that `History` sees 3 frames again: by the time it's entered, the `Fiction` and `Sci-Fi` frames are already gone. Layer 5 walks through this run step by step.
+
+<Recap>
+
+- `StackWalker` and stack traces both show a thread's frames, newest (top) first, each with the line it's paused at.
+- Returning pops one frame. An exception can pop several frames on its way down, running each frame's `finally` first.
+- Recursion pushes a new frame per call, each with its own locals. The base case is what lets the frames start popping.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="What the specification says a JVM stack is">
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.2 Java Virtual Machine Stacks", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2" }}>
+
+*"Each Java Virtual Machine thread has a private Java Virtual Machine stack, created at the same time as the thread. A Java Virtual Machine stack stores frames (§2.6). A Java Virtual Machine stack is analogous to the stack of a conventional language such as C: it holds local variables and partial results, and plays a part in method invocation and return. Because the Java Virtual Machine stack is never manipulated directly except to push and pop frames, frames may be heap allocated. The memory for a Java Virtual Machine stack does not need to be contiguous."*
+
+</Spec>
+
+Read it phrase by phrase:
+
+- **"private … created at the same time as the thread"**: one stack per thread, born with it (the overview lesson's per-thread areas).
+- **"stores frames"**: a stack holds nothing but frames. Your local variables are inside the frames.
+- **"never manipulated directly except to push and pop frames"**: no bytecode instruction can reach into another frame, or into the stack as a whole. A method sees only its own frame. That's why a JVM is free to store frames anywhere, even on the heap, and in pieces.
+
+The specification also says how big a stack may be, and what happens at the limit:
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.2", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2" }}>
+
+*"This specification permits Java Virtual Machine stacks either to be of a fixed size or to dynamically expand and contract as required by the computation."*
+
+*"If the computation in a thread requires a larger Java Virtual Machine stack than is permitted, the Java Virtual Machine throws a StackOverflowError."*
+
+*"If Java Virtual Machine stacks can be dynamically expanded, and expansion is attempted but insufficient memory can be made available to effect the expansion, or if insufficient memory can be made available to create the initial Java Virtual Machine stack for a new thread, the Java Virtual Machine throws an OutOfMemoryError."*
+
+</Spec>
+
+### The current frame
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.6 Frames", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6" }}>
+
+*"Only one frame, the frame for the executing method, is active at any point in a given thread of control. This frame is referred to as the current frame, and its method is known as the current method. The class in which the current method is defined is the current class."*
+
+*"A frame ceases to be current if its method invokes another method or if its method completes. When a method is invoked, a new frame is created and becomes current when control transfers to the new method. On method return, the current frame passes back the result of its method invocation, if any, to the previous frame. The current frame is then discarded as the previous frame becomes the current one."*
+
+*"Note that a frame created by a thread is local to that thread and cannot be referenced by any other thread."*
+
+</Spec>
+
+### Inside each frame (a quick reminder)
+
+You studied the inside of a frame in <LessonLink to="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables" />. In one sentence: each frame has its own **local variable array** (parameters first, `this` in slot 0 for instance methods), its own **operand stack**, and a reference to the current class's **run-time constant pool**, and the sizes of the first two are fixed by `javac` (`max_locals`, `max_stack`). One more sentence from §2.6 matters for this lesson: *"A frame may be extended with additional implementation-specific information, such as debugging information."* A real JVM adds its own bookkeeping to each frame. Layer 8 shows exactly what HotSpot adds.
+
+<Figure caption="The main thread's JVM stack inside reserve() in StackWalk. Each frame is one call in progress; the parts of each frame come from JVMS §2.6. The 'paused at' notes are where each waiting frame will continue. Teaching model: sizes and the order of a frame's parts are up to the implementation.">
+
+```text
+ top ──►┌────────────────────────────────────────────────┐
+        │ printFrames()            ← current frame       │
+        │   locals: (none)   operand stack: …            │
+        ├────────────────────────────────────────────────┤
+        │ reserve(String isbn, int copies)               │
+        │   locals: [0] isbn ●→ "978-…"   [1] copies = 1 │
+        │   paused at: the call to printFrames() (line 4)│
+        ├────────────────────────────────────────────────┤
+        │ checkout(String isbn)                          │
+        │   locals: [0] isbn ●→ "978-…"                  │
+        │   paused at: the call to reserve() (line 3)    │
+        ├────────────────────────────────────────────────┤
+        │ main(String[] args)                            │
+        │   locals: [0] args ●→ String[0]                │
+        │   paused at: the call to checkout() (line 14)  │
+bottom─►└────────────────────────────────────────────────┘
+```
+
+</Figure>
+
+Notice that `reserve` and `checkout` each have their **own** `isbn` slot. Both refer to the same `String` object on the heap (the value was copied from caller to callee), but they're two different variables in two different frames.
+
+<Recap>
+
+- A JVM stack is private to one thread, created with it, and holds only frames. Bytecode can only push and pop frames, never reach into one that isn't current.
+- The spec allows fixed-size or growing stacks; exceeding the allowed size throws `StackOverflowError`.
+- Exactly one frame per thread is **current**. A call makes the callee's frame current; a return discards it and makes the caller's frame current again.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: CategoryTree, frame by frame">
+
+Let's run `CategoryTree` slowly. At each step: **what happens**, **why**, **what changed** on the stack, and **what to notice**. To keep the pictures readable, the diagrams show only the variables `c`, `frames` and `total` of each `countBooks` frame, and only the four `Category` objects on the heap (the `String`s, the lists and the `indent` parameter are left out).
+
+<StepThrough title="Executing CategoryTree" src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/CategoryTree.java">
+
+<Frame title="main builds the tree" lines="19-23">
+
+**What happens:** `main` creates four `Category` records on the heap, children first, and keeps references to them in four local variables.
+
+**Why:** a child must exist before the parent's list can contain it.
+
+**What changed:** one frame on the stack (`main`), four objects on the heap. `Books` refers to `Fiction` and `History`; `Fiction` refers to `Sci-Fi`.
+
+**Notice:** the *tree* is on the heap. The stack hasn't grown yet: building data doesn't push frames, calling methods does.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "scifi", type: "Category", ref: "1" }, { name: "fiction", type: "Category", ref: "2" }, { name: "history", type: "Category", ref: "3" }, { name: "books", type: "Category", ref: "4", changed: true }] }]}
+  heap={[{ id: "1", type: "Category Sci-Fi" }, { id: "2", type: "Category Fiction", note: "children: Sci-Fi" }, { id: "3", type: "Category History" }, { id: "4", type: "Category Books", note: "children: Fiction, History", isNew: true }]}
+  fidelityNote="Only the variables this lesson needs are drawn. Object ids (#1, #2…) stand in for real addresses."
+/>
+
+</Frame>
+
+<Frame title="countBooks(Books): the first frame is pushed" lines="24,8-11">
+
+**What happens:** `main` calls `countBooks(books, "")`. The JVM pushes a new frame. Its parameter `c` receives a copy of the reference in `books`. The method asks `StackWalker` how many frames exist (2: itself and `main`), prints `enter Books`, and sets `total = 1`.
+
+**Why:** every invocation gets its own frame (JVMS §2.6).
+
+**What changed:** two frames. `main` is paused at line 24, in the middle of the `println` expression: it still has to receive a return value before it can print.
+
+**Notice:** the call happens *inside* an expression. `main`'s frame keeps the half-built expression on its operand stack while it waits.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", slots: [{ name: "books", type: "Category", ref: "4" }] }, { method: "countBooks(Books)", current: true, slots: [{ name: "c", type: "Category", ref: "4", changed: true }, { name: "frames", type: "int", value: "2", changed: true }, { name: "total", type: "int", value: "1", changed: true }] }]}
+  heap={[{ id: "1", type: "Category Sci-Fi" }, { id: "2", type: "Category Fiction" }, { id: "3", type: "Category History" }, { id: "4", type: "Category Books" }]}
+  fidelityNote="Only the variables this lesson needs are drawn. Object ids (#1, #2…) stand in for real addresses."
+/>
+
+</Frame>
+
+<Frame title="countBooks(Fiction): a second countBooks frame" lines="12-13,8-11">
+
+**What happens:** the loop takes the first child, `Fiction`, and calls `countBooks(child, "  ")`. A new frame is pushed. It counts 3 frames, prints `enter Fiction`, and sets **its own** `total = 1`.
+
+**Why:** it's the same method, but a new invocation, so a new frame with new slots.
+
+**What changed:** three frames. Two of them run the same code and both have a `total`, but the values are independent: `Books`'s frame is paused at line 13 with `total = 1`, waiting for this call's answer.
+
+**Notice:** this is the heart of recursion. The variables aren't shared between calls, because each call has its own frame.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", slots: [{ name: "books", type: "Category", ref: "4" }] }, { method: "countBooks(Books)", slots: [{ name: "c", type: "Category", ref: "4" }, { name: "total", type: "int", value: "1" }] }, { method: "countBooks(Fiction)", current: true, slots: [{ name: "c", type: "Category", ref: "2", changed: true }, { name: "frames", type: "int", value: "3", changed: true }, { name: "total", type: "int", value: "1", changed: true }] }]}
+  heap={[{ id: "1", type: "Category Sci-Fi" }, { id: "2", type: "Category Fiction" }, { id: "3", type: "Category History" }, { id: "4", type: "Category Books" }]}
+  fidelityNote="Only the variables this lesson needs are drawn. Object ids (#1, #2…) stand in for real addresses."
+/>
+
+</Frame>
+
+<Frame title="countBooks(Sci-Fi): the deepest point" lines="12-13,8-11">
+
+**What happens:** `Fiction` has one child, so it calls `countBooks(Sci-Fi, "    ")`. Four frames now. `Sci-Fi` prints `enter Sci-Fi`, sets `total = 1`, and its loop runs **zero** times because it has no children.
+
+**Why:** an empty `children()` list is the **base case**: a call that doesn't call itself again.
+
+**What changed:** the stack is at its maximum for this program: 4 frames.
+
+**Notice:** the maximum depth of a recursion is the depth of the data it walks (here, the tree's height), not the number of calls in total. This run makes 4 calls of `countBooks` but never has more than 3 of them on the stack at once.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", slots: [{ name: "books", type: "Category", ref: "4" }] }, { method: "countBooks(Books)", slots: [{ name: "c", type: "Category", ref: "4" }, { name: "total", type: "int", value: "1" }] }, { method: "countBooks(Fiction)", slots: [{ name: "c", type: "Category", ref: "2" }, { name: "total", type: "int", value: "1" }] }, { method: "countBooks(Sci-Fi)", current: true, slots: [{ name: "c", type: "Category", ref: "1", changed: true }, { name: "frames", type: "int", value: "4", changed: true }, { name: "total", type: "int", value: "1", changed: true }] }]}
+  heap={[{ id: "1", type: "Category Sci-Fi" }, { id: "2", type: "Category Fiction" }, { id: "3", type: "Category History" }, { id: "4", type: "Category Books" }]}
+  fidelityNote="Only the variables this lesson needs are drawn. Object ids (#1, #2…) stand in for real addresses."
+/>
+
+</Frame>
+
+<Frame title="Sci-Fi returns 1: its frame is popped" lines="15-16,13">
+
+**What happens:** `Sci-Fi` prints `leave Sci-Fi -> returns 1` and executes `return total;`. Its frame is discarded, and the value 1 is handed to `Fiction`'s frame, which finishes `total += …`: its `total` becomes 2.
+
+**Why:** JVMS §2.6.4: on a normal return, execution continues in the invoker's frame *"with the returned value (if any) pushed onto the operand stack of that frame."*
+
+**What changed:** three frames. `Sci-Fi`'s `c`, `frames` and `total` no longer exist anywhere. `Fiction`'s `total` is now 2.
+
+**Notice:** only the **value** travels back. The variable `total` of the popped frame is gone, but its value lives on in the caller.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", slots: [{ name: "books", type: "Category", ref: "4" }] }, { method: "countBooks(Books)", slots: [{ name: "c", type: "Category", ref: "4" }, { name: "total", type: "int", value: "1" }] }, { method: "countBooks(Fiction)", current: true, slots: [{ name: "c", type: "Category", ref: "2" }, { name: "total", type: "int", value: "2", changed: true }] }]}
+  heap={[{ id: "1", type: "Category Sci-Fi" }, { id: "2", type: "Category Fiction" }, { id: "3", type: "Category History" }, { id: "4", type: "Category Books" }]}
+  fidelityNote="Only the variables this lesson needs are drawn. Object ids (#1, #2…) stand in for real addresses."
+/>
+
+</Frame>
+
+<Frame title="Fiction returns 2; History is called and returns 1" lines="13,8-16">
+
+**What happens:** `Fiction`'s loop ends; it prints `leave Fiction -> returns 2` and returns. `Books`'s `total` becomes 1 + 2 = 3. The loop moves to the second child, `History`, pushing a new frame (3 frames again, as printed). `History` has no children, so it returns 1 at once, and `Books`'s `total` becomes 4.
+
+**Why:** the loop in `Books`'s frame continues exactly where it paused, with its own `total` intact.
+
+**What changed:** the `History` frame was pushed into **the same position** that `Fiction`'s frame occupied a moment ago. Stack memory is reused constantly.
+
+**Notice:** the stack grew and shrank twice under the same `Books` frame. It isn't a log of past calls; it holds only the calls in progress *right now*.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", slots: [{ name: "books", type: "Category", ref: "4" }] }, { method: "countBooks(Books)", current: true, slots: [{ name: "c", type: "Category", ref: "4" }, { name: "total", type: "int", value: "4", changed: true }] }]}
+  heap={[{ id: "1", type: "Category Sci-Fi" }, { id: "2", type: "Category Fiction" }, { id: "3", type: "Category History" }, { id: "4", type: "Category Books" }]}
+  fidelityNote="Only the variables this lesson needs are drawn. Object ids (#1, #2…) stand in for real addresses."
+/>
+
+</Frame>
+
+<Frame title="Books returns 4 to main" lines="15-16,24">
+
+**What happens:** `Books` prints `leave Books -> returns 4` and returns. Its frame is popped; `main` receives 4, finishes building the string, and prints `total shelves: 4`. Then `main` returns, and the thread's stack is empty.
+
+**Why:** every call that was started has now completed.
+
+**What changed:** the heap still holds the four categories until the program ends. The stack held up to four frames and is now empty.
+
+**Notice:** the data structure (a tree on the heap) and the call structure (a stack of frames) had the same shape while the recursion ran. That's typical: recursion uses the stack to remember "where was I in the parent?".
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "books", type: "Category", ref: "4" }] }]}
+  heap={[{ id: "1", type: "Category Sci-Fi" }, { id: "2", type: "Category Fiction" }, { id: "3", type: "Category History" }, { id: "4", type: "Category Books" }]}
+  fidelityNote="Only the variables this lesson needs are drawn. Object ids (#1, #2…) stand in for real addresses."
+/>
+
+</Frame>
+
+</StepThrough>
+
+### Try it in the simulator
+
+In the simulator below, choose the preset **"A real copy vs an alias"** and step through it. Watch the stack column: calling `copyOf(original)` pushes a frame, and then the constructor call inside it pushes **another one** on top (`Book(String title, int pages)`). When the constructor finishes, its frame is popped; when `copyOf` executes `return`, its frame is popped and only the returned **reference** travels back to `main`. Then edit the program: call `addPages` or `bump` and watch each call push and pop exactly one frame.
+
+<Viz id="jvm-memory" preset="A real copy vs an alias" />
+
+<Recap>
+
+- Each call pushes a frame whose variables are independent of every other frame's, even for the same method.
+- A return pops the current frame and pushes the return value onto the caller's operand stack.
+- The stack holds only calls in progress. Its depth at any moment is the length of the current chain of calls.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Returns, exceptions and recursion, as the JVM defines them">
+
+### A normal return
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.6.4 Normal Method Invocation Completion", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6.4" }}>
+
+*"The current frame (§2.6) is used in this case to restore the state of the invoker, including its local variables and operand stack, with the program counter of the invoker appropriately incremented to skip past the method invocation instruction. Execution then continues normally in the invoking method's frame with the returned value (if any) pushed onto the operand stack of that frame."*
+
+</Spec>
+
+That sentence holds three facts you saw in Layer 5:
+
+1. **The caller's state is restored** exactly as it was: its locals and its half-finished operand stack.
+2. **The caller continues just after the call instruction**, not at the start of the method. That's why each waiting frame in `StackWalk` showed the line it was paused at.
+3. **The return value goes onto the caller's operand stack**, ready for whatever the caller does next (`total += …`, or building a string).
+
+### An abrupt return: exceptions unwind the stack
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.6.5 Abrupt Method Invocation Completion", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6.5" }}>
+
+*"A method invocation completes abruptly if execution of a Java Virtual Machine instruction within the method causes the Java Virtual Machine to throw an exception (§2.10), and that exception is not handled within the method."* … *"A method invocation that completes abruptly never returns a value to its invoker."*
+
+</Spec>
+
+And from §2.6: a frame is destroyed *"when its method invocation completes, whether that completion is normal or abrupt (it throws an uncaught exception)."* So when `findBook` threw in `Unwind`, the JVM looked for a handler in `findBook`; none, so that frame was discarded. Then it looked in `reserve` (only a `finally`, which runs and rethrows), discarded that frame, then `checkout`, then found a matching `catch` in `main`. Popping frames one after another while searching for a handler is called **unwinding** the stack.
+
+<WhatIf q="nobody catches the exception, not even main?">
+
+Then the unwinding pops `main`'s frame too, and the thread's stack is empty. The thread ends, and the JVM's default handler prints `Exception in thread "main" …` with the stack trace that was recorded when the exception was created. If it was the last non-daemon thread, the JVM exits. In a server, the request thread's top-level code usually catches the exception first, so one failing request doesn't kill the thread.
+
+</WhatIf>
+
+### Recursion and mutual recursion
+
+A method that calls itself gets a new frame per call, as you saw. There's no special "recursion mode": a recursive call is an ordinary call instruction (`invokestatic`, `invokevirtual` …). Here is the bytecode `javac` produced for the endless recursion `small(n + 1)` from an example used later in this lesson. The self-call is right there at offset 11:
+
+<Bytecode src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/FrameSize.java" method="static void small(" highlight="5,13" />
+
+Even though the call is the very last thing `small` does (a *tail call*), it is compiled as a normal call, and every execution of it pushes a new frame. Neither `javac` nor HotSpot turns it into a loop: the `Overflow` example in Layer 7, which runs with the JIT compiler enabled, overflows on exactly such a method.
+
+Recursion can also be **mutual**: `a()` calls `b()`, which calls `a()` again. You often write this without noticing, for example with `toString()` on two objects that refer to each other:
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/CyclicToString.java" output />
+
+`Author.toString()` builds a string containing `books`, so it calls `Book.toString()`, which includes `author`, so it calls `Author.toString()` again… There's no base case, because the object graph on the heap has a **cycle**. The stack trace is full of alternating `toString` frames. This is one of the most common real-world `StackOverflowError`s, and the same thing happens with generated `equals()` and `hashCode()` methods on objects that refer to each other.
+
+<WhatIf q="the method had a base case, but the input was just very deep?">
+
+Then the recursion is correct but can still run out of stack. A category chain a million levels deep needs a million frames at once. Layer 9 shows that with real output, and the fix: replace the call stack with a data structure on the heap.
+
+</WhatIf>
+
+<Recap>
+
+- A normal return restores the caller's frame, continues just after the call, and pushes the return value onto the caller's operand stack (§2.6.4).
+- An uncaught exception discards frames one by one (running `finally` blocks) until a handler is found; such a call never returns a value (§2.6.5).
+- A recursive call is an ordinary call; each one costs a frame, even in tail position. Cycles in object graphs create accidental mutual recursion.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="How big is the stack? What HotSpot does">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.2", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2" }}>
+
+- A stack may be fixed-size or grow and shrink; its memory needn't be contiguous; frames may even be heap-allocated.
+- *"A Java Virtual Machine implementation may provide the programmer or the user control over the initial size of Java Virtual Machine stacks"*: whether you can set a size, and how, is up to the implementation.
+- Exceeding the permitted size throws `StackOverflowError`.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "JDK 21 java launcher reference: -Xss", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html" }}>
+
+- Each platform Java thread runs on its own operating-system thread, and its Java frames live on that thread's **native stack**, which has a **fixed size** chosen when the thread is created.
+- The size comes from `-Xss` (or `-XX:ThreadStackSize`). The JDK 21 reference: *"Sets the thread stack size (in bytes)."* Defaults depend on the platform, for example 1024 KB on Linux/x64 and 2048 KB on macOS/AArch64.
+- Code can also ask for a size per thread with `new Thread(group, task, name, stackSize)` or `Thread.ofPlatform().stackSize(…)`. The Javadoc calls it a suggestion (Layer 8).
+- **Virtual threads** (Java 21) store their stacks differently; the overview lesson mentioned them and the Concurrency module covers them.
+
+</Impl>
+</SpecVsImpl>
+
+### Measure it: more stack, deeper recursion
+
+This program starts three fresh JVMs with three different `-Xss` values and lets each one recurse until it overflows. The `-Xint` flag runs the bytecode interpreter only, without JIT compilation, so frame sizes stay the same throughout the run.
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/StackSize.java" output />
+
+This is **one possible output**: the exact numbers depend on the JVM build, the platform, and how much of the stack was already in use. What doesn't change: a bigger stack gives a deeper recursion, roughly in proportion (going from 1 MB to 4 MB gives about four times the depth here). The 256 KB stack gets proportionally less: only about a sixth of the 1 MB depth, not a quarter. A fixed part of every stack is never available to your recursion: the frames that started the thread, and the zones HotSpot keeps at the end of each stack (Layer 8). On the macOS/AArch64 machine used for this course, those zones are a 16 KB red zone + a 16 KB yellow zone + a 16 KB reserved zone + an 80 KB shadow zone (20 × 4 KB): about **128 KB**, almost half of a 256 KB stack, set aside at the end of every stack. You can check this against the output: the 1 MB → 4 MB step tells you a frame of `down` costs roughly 128 bytes here (about 24,500 more frames for 3 MB more stack). At that rate, both the 256 KB run and the 1 MB run left a little under 120 KB of their stack unused by `down`'s frames: about the size of those zones. The smaller the stack, the bigger that fixed part is in proportion.
+
+### What a stack trace records, and why Meera saw 1,024 lines
+
+A stack trace is recorded when the exception object is **created**, not when it's thrown or printed. For an exception your code creates, like `TraceShape`'s `new IllegalStateException(…)`, the `Throwable` constructor does it:
+
+<SourceExcerpt id="throwable-constructor-fillinstacktrace" title="java.lang.Throwable (actual source)" />
+
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "sharedRuntime.cpp, throw_StackOverflowError_common (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/sharedRuntime.cpp#L817-L830" }}>
+
+A `StackOverflowError` that HotSpot throws itself is the exception to that rule. Running the constructor would mean calling Java code, which needs more stack, and the thread has just run out. So HotSpot skips the constructor: it allocates the error object directly and fills in its stack trace from C++. Its source says: *"We avoid using the normal exception construction in this case because it performs an upcall to Java, and we're already out of stack space."* The trace is still taken at the moment the error object is created, which is what you see below.
+
+</Impl>
+
+Either way, the JVM walks the current thread's stack and records the frames (`fillInStackTrace()` in the constructor, `java_lang_Throwable::fill_in_stack_trace` in HotSpot's C++). For a deep stack, HotSpot doesn't record them all. Here's the endless recursion again, with the default settings:
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/Overflow.java" output />
+
+The stack had far more than 1,000 frames, yet the trace holds exactly **1024**, and both the top and the bottom entry are `countShelves`: the `main` frame below them was cut off. That's Meera's mystery. The cap is a HotSpot option, `MaxJavaStackTraceDepth`, and you can prove it by changing it:
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/TraceDepth.java" output />
+
+With `-XX:MaxJavaStackTraceDepth=50`, the same overflow records exactly 50 frames. The option is defined in HotSpot's [globals.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L1286-L1289) (jdk-21.0.11-ga) with default 1024 and the description *"The maximum number of lines in the stack trace for Java exceptions (0 means all)"*. The trace keeps the **newest** frames, the ones nearest the error, which are usually the interesting part.
+
+Notice also the last line of `Overflow`'s output: `main` caught the `StackOverflowError` and carried on normally. By the time the `catch` block ran, all the `countShelves` frames had been unwound, so there was plenty of stack again.
+
+### Frames and garbage collection
+
+Live frames keep the objects their slots refer to reachable; the "Stack vs heap with real code" lesson and the garbage collection chapter go further.
+
+### JIT-compiled frames: one physical frame, several Java frames
+
+When HotSpot's JIT compiler compiles a hot method, it often **inlines** the methods it calls: it copies their code into the caller, so no call happens at run time. Then one *physical* frame on the native stack does the work of several Java calls. Stack traces and `StackWalker` still show every Java method, because HotSpot keeps enough debugging information to rebuild them. Its source code calls the rebuilt ones *vframes*: *"vframes are virtual stack frames representing source level activations. A single frame may hold several source level activations in the case of optimized code."* ([vframe.hpp, jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/vframe.hpp#L39-L42)). This is also why recursion depth changes once code is compiled: compiled frames usually have a different size than interpreted ones.
+
+<Recap>
+
+- HotSpot: one fixed-size native stack per platform thread, sized by `-Xss` (default 1024 KB on Linux/x64, 2048 KB on macOS/AArch64).
+- Bigger stack → deeper recursion, but the exact depth is never a fixed number.
+- A stack trace is captured when the exception object is created (for a JVM-thrown `StackOverflowError`, HotSpot fills it in directly, skipping the constructor), and HotSpot keeps at most `MaxJavaStackTraceDepth` (1024) frames, the newest ones.
+- Live frames keep their objects reachable. JIT inlining can merge several Java frames into one physical frame, but traces still show them all.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: frame layout and overflow detection in HotSpot">
+
+### What a real interpreted frame contains
+
+The specification's frame has three parts. HotSpot's interpreter frame has those plus its own bookkeeping, the *"implementation-specific information"* that §2.6 allows. Here is the layout from HotSpot's x86 source, an **actual source** excerpt (a comment in [frame_x86.hpp, lines 28–52, jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/frame_x86.hpp#L28-L52)):
+
+```cpp
+// A frame represents a physical stack frame (an activation).  Frames can be
+// C or Java frames, and the Java frames can be interpreted or compiled.
+// In contrast, vframes represent source-level activations, so that one physical frame
+// can correspond to multiple source level frames because of inlining.
+// A frame is comprised of {pc, fp, sp}
+// ------------------------------ Asm interpreter ----------------------------------------
+// Layout of asm interpreter frame:
+//    [expression stack      ] * <- sp
+//    [monitors              ]   \
+//     ...                        | monitor block size
+//    [monitors              ]   /
+//    [monitor block size    ]
+//    [byte code pointer     ]                   = bcp()                bcp_offset
+//    [pointer to locals     ]                   = locals()             locals_offset
+//    [constant pool cache   ]                   = cache()              cache_offset
+//    [methodData            ]                   = mdp()                mdx_offset
+//    [klass of method       ]                   = mirror()             mirror_offset
+//    [Method*               ]                   = method()             method_offset
+//    [last sp               ]                   = last_sp()            last_sp_offset
+//    [old stack pointer     ]                     (sender_sp)          sender_sp_offset
+//    [old frame pointer     ]   <- fp           = link()
+//    [return pc             ]
+//    [oop temp              ]                     (only for native calls)
+//    [locals and parameters ]
+//                               <- sender sp
+```
+
+If you're new to this, you can ignore most of these fields: the ones that matter are the ones mapped below. Two words first: **sp** (stack pointer) is the address of the current top of the stack, and **fp** (frame pointer) is a fixed address inside the current frame from which the interpreter finds the frame's other fields. Of the fields not mapped below, `[methodData]` points at the method's *profiling data*, counts the interpreter collects for the JIT compiler (*"The MethodData object collects counts and other profile information during zeroth-tier (interpreter) and third-tier (C1 with full profiling) execution."*, [methodData.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/methodData.hpp#L40-L42)), and `[klass of method] = mirror()` holds the `java.lang.Class` object of the method's class: HotSpot calls that object the class's *mirror* (*"java/lang/Class instance mirroring this class"*, [klass.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/klass.hpp#L146-L147)).
+
+Map it to what you know (the stack grows toward lower addresses, so the top of the stack is drawn at the top here):
+
+- **`[expression stack]`** is the spec's **operand stack**. **`[locals and parameters]`** is the **local variable array**. The caller pushed the arguments, and they *become* the callee's first local slots: no copy needed.
+- **`[constant pool cache]`** is HotSpot's version of the frame's link to the **run-time constant pool**.
+- **`[byte code pointer]`** is the interpreter's **pc register** for this frame: where it is in the method's bytecode.
+- **`[Method*]`** says which method this frame belongs to. That's how `StackWalker` and stack traces know the method names.
+- **`[return pc]`** and **`[old frame pointer]`** are how a return finds the caller: where to continue, and where the caller's frame is. That's the mechanism behind §2.6.4's "restore the state of the invoker".
+- **`[monitors]`** hold the locks taken by `synchronized` blocks in this method (the Concurrency module explains monitors).
+
+This is real implementation detail for one CPU architecture of one JVM: other platforms and other JVMs lay frames out differently. It also shows why the frame size in bytes is more than `max_locals + max_stack`: every frame carries a fixed overhead of bookkeeping.
+
+### Bigger frames, shallower recursion
+
+So the depth you can reach depends on **stack size ÷ frame size**. This program runs two recursions, each in a fresh thread that asks for a 512 KB stack: one method with a single `int` parameter, and one with four `long` parameters and a `long` local.
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/FrameSize.java" output />
+
+One possible output; the counts vary, but the bigger frame always overflows sooner. `javap -v` shows why. Look at the `stack=` and `locals=` line of each method:
+
+<Bytecode src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/FrameSize.java" method="static void big(" highlight="5,22" />
+
+`small` needs `stack=2, locals=1` (you saw its bytecode in Layer 6). `big` needs `stack=8, locals=10`: four `long` parameters take two slots each (slots 0–7), `sum` takes slots 8–9, and pushing four `long` arguments for the self-call needs 8 units of operand stack. More slots per frame means more bytes per frame, so fewer frames fit in the same 512 KB.
+
+### Asking for a stack size: only a suggestion
+
+The `Thread` constructor `FrameSize` uses, and the newer builder method, both take a stack size. Their Javadoc is unusually honest about it:
+
+<SourceExcerpt id="thread-builder-stacksize" title="java.lang.Thread.Builder.OfPlatform.stackSize (actual source)" />
+
+"Highly platform dependent", "a suggestion": the Java API promises no exact depth for any stack size. Does HotSpot listen? Run the same small recursion in three threads: one passes `0` ("no request": the default size), the other two ask for 512 KB and 2048 KB:
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/StackSizeRequest.java" output />
+
+One possible output. The 512 KB thread gets only about a fifth of the depth of the 2048 KB thread, so HotSpot really did size the stacks as asked. And `0` gave exactly the same depth as 2048 KB because 2048 KB *is* the default `-Xss` on the macOS/AArch64 machine that produced this output; on Linux/x64 the default is 1024 KB. HotSpot honors the request on mainstream platforms, but the Javadoc's warning stands: your code must never depend on a particular depth.
+
+### How HotSpot notices the overflow: guard zones
+
+Checking "is there room for this frame?" on every single call would be slow. HotSpot uses a cheaper trick: it makes the last pages at the end of every thread stack **inaccessible**, so that touching them causes a hardware trap. Here is the explanation from HotSpot's source, trimmed (actual source, [stackOverflow.hpp, jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/stackOverflow.hpp#L87-L170)):
+
+```cpp
+  // The Java thread stack is structured as follows:
+  //
+  //  (low addresses)
+  //
+  //  --  <-- stack_end()                   ---
+  //  |                                      |
+  //  |  red zone                            |
+  //  |                                      |
+  //  --  <-- stack_red_zone_base()          |
+  //  |                                      |
+  //  |                                     guard
+  //  |  yellow zone                        zone
+  //  |                                      |
+  //  |                                      |
+  //  --  <-- stack_yellow_zone_base()       |
+  //  |                                      |
+  //  |                                      |
+  //  |  reserved zone                       |
+  //  |                                      |
+  //  --  <-- stack_reserved_zone_base()    ---   ---
+  // …
+  //  --
+  //  |
+  //  |  shadow zone
+  //  |
+  //  --
+  //  x    frame n
+  //  --
+  //  x    frame n-1
+  // …
+  //  x    frame 0
+  //  --  <-- stack_base()
+  //
+  //  (high addresses)
+  //
+  //
+  // The stack overflow mechanism detects overflows by touching ("banging") the stack
+  // ahead of current stack pointer (SP). The entirety of guard zone is memory protected,
+  // therefore such access would trap when touching the guard zone, and one of the following
+  // things would happen.
+  //
+  // Access in the red zone: unrecoverable stack overflow. Crash the VM, generate a report,
+  // crash dump, and other diagnostics.
+  //
+  // Access in the yellow zone: recoverable, reportable stack overflow. Create and throw
+  // a StackOverflowError, remove the protection of yellow zone temporarily to let exception
+  // handlers run. If exception handlers themselves run out of stack, they will crash VM due
+  // to access to red zone.
+  //
+  // Access in the reserved zone: recoverable, reportable, transparent for privileged methods
+  // stack overflow. Perform a stack walk to check if there's a method annotated with
+  // @ReservedStackAccess on the call stack. If such method is found, remove the protection of
+  // reserved zone temporarily, and let the method run. If not, handle the access like a yellow
+  // zone trap.
+  //
+  // The banging itself happens within the "shadow zone" that extends from the current SP.
+  //
+  // The goals for properly implemented shadow zone banging are:
+  //
+  //  a) Allow native/VM methods to run without stack overflow checks within some reasonable
+  //     headroom. Default shadow zone size should accommodate the largest normally expected
+  //     native/VM stack use.
+```
+
+The same thing as a simple picture, newest frame at the top as in the rest of this lesson:
+
+<Figure caption="The end of one HotSpot thread stack, as the stack grows toward it. Teaching model of stackOverflow.hpp's drawing (HotSpot, OpenJDK 21): sizes are the macOS/AArch64 defaults, where each zone is rounded up to the 16 KB page size; the shadow zone is not a fixed place but the headroom HotSpot checks ahead of the current frame.">
+
+```text
+   end of the stack (low addresses)
+  ┌──────────────────────────────┐
+  │ red zone       16 KB         │  protected: touching it crashes the JVM
+  ├──────────────────────────────┤
+  │ yellow zone    16 KB         │  protected: touching it throws StackOverflowError
+  ├──────────────────────────────┤
+  │ reserved zone  16 KB         │  protected: extra room for @ReservedStackAccess methods
+  ├──────────────────────────────┤
+  │ shadow zone    80 KB         │  headroom checked ("banged") ahead of the newest frame
+  ├──────────────────────────────┤
+  │ frame n   (newest)           │  ← the stack grows upward in this picture
+  │ frame n-1                    │
+  │ …                            │
+  │ frame 0   (oldest)           │
+  └──────────────────────────────┘
+   start of the stack (high addresses)
+```
+
+</Figure>
+
+Read it from the bottom of the drawing up. Frame 0 is the thread's first frame (at high addresses), and each new frame goes toward lower addresses, toward the guard zone. When a method is entered, HotSpot "bangs" (touches) the stack some distance *ahead* of where it will need, inside the so-called shadow zone. If that touch lands in a protected page:
+
+- **Reserved / yellow zone:** the normal case. The reserved zone is the one right next to the usable stack; if no `@ReservedStackAccess` method is on the stack, HotSpot handles a touch there like a yellow-zone trap. HotSpot throws `StackOverflowError` in that thread and temporarily unprotects the yellow pages, so the `catch` and `finally` blocks have some stack to run in. That's why `Overflow`'s `catch` could print.
+- **Red zone:** the last resort. If even the exception handling runs out of stack, the JVM can't recover and crashes with a fatal error report.
+- **Reserved zone:** added in JDK 9 by [JEP 270](https://openjdk.org/jeps/270), whose goal is to *"Reserve extra space on thread stacks for use by critical sections, so that they can complete even when stack overflows occur."* JDK-internal code such as `java.util.concurrent` locks marks critical methods with `@ReservedStackAccess`, so a lock's internal state isn't left half-updated by an overflow.
+
+The zone sizes are HotSpot options measured in 4 KB units, rounded up to the operating system's page size (16 KB on macOS/AArch64). [globals.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L1484-L1486) describes `StackRedPages` as the *"Number of red zone (unrecoverable overflows) pages of size 4KB. If pages are bigger red zone is aligned up."* On the JDK 21 build used for this course they default to `StackRedPages=1`, `StackYellowPages=2`, `StackReservedPages=1` and `StackShadowPages=20` (read with `java -XX:+PrintFlagsFinal -version`; they differ by platform). So on this machine the red, yellow and reserved zones are 16 KB each and the shadow zone is 80 KB: the ~128 KB Layer 7 used to explain `StackSize`'s shallow 256 KB run.
+
+### The error class itself
+
+`StackOverflowError` is an ordinary class in `java.lang`. Its documentation names the usual cause:
+
+<SourceExcerpt id="stackoverflowerror-class" title="java.lang.StackOverflowError (actual source)" />
+
+It extends `VirtualMachineError`, a subclass of `Error`, not `Exception`. `Error`s signal serious problems that a normal application shouldn't try to catch and handle as part of its logic.
+
+<Recap>
+
+- HotSpot's interpreter frame = the spec's locals and operand stack + bookkeeping: method, bytecode pointer, constant pool cache, saved caller frame pointer, return pc, monitors.
+- Frame size depends on `max_locals`, `max_stack` and that overhead; recursion depth ≈ stack size ÷ frame size.
+- HotSpot detects overflow with protected guard pages at the end of each stack: yellow → `StackOverflowError`, red → VM crash, reserved → room for critical sections (JEP 270).
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, limits and the mistakes they cause">
+
+### Deep data needs a loop, not a bigger stack
+
+When recursion depth follows the **data**, a large enough input will always overflow. The fix is to keep the "where was I?" information in a data structure **on the heap**, which can grow to gigabytes, instead of in frames on a stack of a megabyte or two:
+
+<CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/DeepCategories.java" output />
+
+- `depthRecursive` needs one frame per level: a million frames don't fit in the default stack, so it overflows.
+- `depthWithLoop` runs in **one** frame. Its to-do list is an `ArrayDeque` on the heap, and a million entries are no problem.
+- This is the general technique: any recursion can be rewritten as a loop with an explicit stack (an `ArrayDeque` used with `push`/`pop`).
+
+### Should Meera just raise `-Xss`?
+
+| Raise `-Xss` | Effect |
+|---|---|
+| Correct but deep recursion (parsers, tree walks with a known depth limit) | Can help, as `StackSize` showed. Better: raise it only for the one thread that needs it, with the `Thread` constructor's `stackSize`. |
+| Endless recursion (a cycle, a missing base case) | Never helps. It only takes longer to fail, and produces a longer stack trace to read. |
+| Cost | `-Xss` applies to **every** thread. A server with 500 threads and `-Xss16m` asks for 8 GB of stack address space. |
+
+<Mistake title="Catching StackOverflowError and carrying on">
+
+`Overflow` shows that you *can* catch it. But the error can strike in the middle of **any** method on the stack, including library code that was halfway through updating an object. After the catch, that object may be left in a broken state (JEP 270 exists because of exactly this risk for locks). Catching it to log and fail the operation is reasonable; catching it to retry or ignore it is not.
+
+</Mistake>
+
+<Mistake title="&quot;The stack overflowed, so the JVM is out of memory&quot;">
+
+A `StackOverflowError` usually happens with plenty of free heap. It's about **one thread's** stack. Look for the recursion in the stack trace, not at heap settings.
+
+</Mistake>
+
+<Mistake title="Relying on an exact recursion depth">
+
+In this lesson's outputs you've seen depths ranging from about a thousand to over thirty thousand for very similar code. The depth depends on the stack size, the frame size, interpreted versus compiled code and the platform. A test that "recursion to depth 10,000 works" can pass on one machine and fail on another.
+
+</Mistake>
+
+### Frames are cheap, usually
+
+Pushing a frame is little more than moving the stack pointer and filling in a few words of bookkeeping, and the JIT compiler removes many calls entirely by inlining. So don't avoid methods for "performance": small methods are what make inlining work well. The cost that matters is **depth**, not the number of calls.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Meera finds the cycle">
+
+Meera reads the trace again. All 1,024 frames are `importCategory` at line 31, so it's direct recursion; together with the publisher's file, that points to a cycle. She adds a `Set` of the category ids already visited and skips a category it has seen before. The bad file now imports with a warning, and the job no longer depends on any stack size. She also replaces the recursion with an `ArrayDeque` loop, because the next publisher may send a legitimately deep tree.
+
+</Scenario>
+
+How professionals use this every day:
+
+- **Reading a `StackOverflowError`:** find the **repeating group** of frames. One method repeating means direct recursion; two or three alternating (`Author.toString`, `Book.toString`) means mutual recursion, often an object cycle. If you need the frames that started it, rerun with `-XX:MaxJavaStackTraceDepth=0` (record all) or a larger value.
+- **Bidirectional relationships:** entity classes that point at each other (an `Author` with books, each `Book` with its author) overflow in generated `toString()`, `equals()`, `hashCode()`, and in JSON serializers that follow every reference. Exclude one side of the relationship from these methods. The Jackson JSON library, for example, catches the overflow and reports it as *"Infinite recursion (StackOverflowError)"* ([BeanSerializerBase.java, jackson-databind-2.17.2](https://github.com/FasterXML/jackson-databind/blob/jackson-databind-2.17.2/src/main/java/com/fasterxml/jackson/databind/ser/std/BeanSerializerBase.java#L779-L786)); the usual fix is `@JsonManagedReference` / `@JsonBackReference` on the two sides, or `@JsonIgnore` on one.
+- **Thread dumps** (`jstack <pid>`, `jcmd <pid> Thread.print`) print every thread's stack, top frame first, exactly like a stack trace. They're how you find out what a stuck server is doing: hundreds of threads all paused in the same frame is a clue.
+- **Debuggers:** IntelliJ IDEA's **Frames** tab and VS Code's **Call Stack** view show the current thread's JVM stack. Clicking a lower frame shows that frame's own local variables, the paused state you saw in Layer 5.
+- **Exceptions with no stack trace:** <Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> if a log shows a `NullPointerException` with no `at …` lines at all, HotSpot's C2 JIT compiler is the likely cause. When the same *implicit* exception (one the JVM throws itself, such as a null dereference or an array index out of bounds) is thrown again and again from compiled code, C2 can switch to throwing a preallocated exception object without a trace. The flag is `-XX:+OmitStackTraceInFastThrow`, on by default, described in [globals.hpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L663-L664) as *"Omit backtraces for some 'hot' exceptions in optimized code"*. Look further back in the log for the first occurrences, which do have traces, or run with `-XX:-OmitStackTraceInFastThrow`.
+- **Framework stacks are deep:** a Spring web request passes through a servlet container, a filter chain, the dispatcher and your controller before your code runs, so stack traces from frameworks are long. Reading from the top, find the first frame in your own package.
+
+<Preview to="jvm/runtime-data-areas/the-heap">
+
+Frames hold references, but the objects they refer to live somewhere else: the heap, shared by all threads. That's the next lesson.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="rda-stack-max-depth"
+  options={[
+    { text: "6 frames: one per countBooks call (5) plus main", why: "That counts every call ever made. Frames are popped when calls return, so finished calls don't count toward the maximum." },
+    { text: "4 frames: main plus the three categories on the longest path", correct: true, why: "The deepest moments are inside Sci-Fi's call (main → Books → Fiction → Sci-Fi) and, after Sci-Fi returns, inside Space Opera's call at the same depth. Siblings never stack on top of each other: one is popped before the next is pushed. The maximum is the tree's height (3 levels) plus main." },
+    { text: "2 frames: recursion reuses the same frame", why: "Every invocation gets a new frame (JVMS §2.6), even of the same method. That's what gives each call its own total." }
+  ]}
+>
+
+`countBooks` from this lesson runs on a tree: *Books* has children *Fiction* and *History*; *Fiction* has children *Sci-Fi* and *Space Opera*. There are no other categories. What is the **maximum** number of frames on the main thread's stack at any one moment (counting `main`)?
+
+</Quiz>
+
+<Quiz
+  id="rda-stack-finally-order"
+  options={[
+    { text: "checkout's finally, then reserve's", why: "The exception travels from the top of the stack downward: the most recent frame (reserve) is unwound first." },
+    { text: "reserve's finally, then checkout's", correct: true, why: "Unwinding pops frames from the top: reserve is above checkout, so its finally runs first, then its frame is discarded, then checkout's turn comes." },
+    { text: "Neither: finally blocks don't run when an exception passes through", why: "They do. That's what finally is for. Unwind's real output shows both lines." }
+  ]}
+>
+
+In `Unwind`, `findBook` throws and only `main` catches. In what order do the `finally` blocks run?
+
+</Quiz>
+
+<Quiz
+  id="rda-stack-production-soe"
+  options={[
+    { text: "Raise -Xmx: the JVM is out of memory", why: "StackOverflowError is about one thread's stack, not the heap. Heap settings have no effect on it." },
+    { text: "Raise -Xss to 64m for the whole JVM", why: "If the recursion is endless, no size is enough; and -Xss applies to every thread, multiplying the memory cost." },
+    { text: "Find the repeating frames in the trace: they show a cycle between Order.toString and Customer.toString", correct: true, why: "Two methods alternating is mutual recursion. With entities that point at each other, it's almost always an object cycle followed by generated toString/equals/hashCode. Break the cycle in those methods." },
+    { text: "Catch StackOverflowError in the controller and retry", why: "The retry hits the same cycle. Catching the error can be fine for logging, but it doesn't fix anything." }
+  ]}
+>
+
+A production log shows `StackOverflowError`. The trace alternates between `Order.toString` and `Customer.toString` for 1,024 lines. The heap is 30% used. What do you do first?
+
+</Quiz>
+
+<Quiz
+  id="rda-stack-trace-1024"
+  options={[
+    { text: "The thread had exactly 1,024 frames when it overflowed", why: "The thread had more. Overflow's real output records 1024 frames in the trace although main and many more countShelves frames were below them." },
+    { text: "HotSpot records at most MaxJavaStackTraceDepth frames (default 1024), keeping the newest", correct: true, why: "TraceDepth shows it: with -XX:MaxJavaStackTraceDepth=50 the trace has exactly 50 frames. The default is 1024." },
+    { text: "Stack traces are always truncated to 1 KB of text", why: "The limit is on the number of frames recorded, not on characters." }
+  ]}
+>
+
+Why did Meera's trace contain exactly 1,024 lines?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is a stack frame, and what happens to the stack when a method is called, returns, or throws?" level="Junior" followUp="Two threads call the same method at the same time. Do they share a frame?">
+
+A frame is the workspace of one method invocation: its local variables (parameters first), an operand stack for intermediate values, and a link to the class's run-time constant pool. A call pushes a new frame on the calling thread's JVM stack and makes it current. A normal return pops it, restores the caller, continues after the call instruction, and pushes the return value onto the caller's operand stack (JVMS §2.6.4). An uncaught exception discards the frame without a return value and continues unwinding down the stack until a handler is found, running `finally` blocks on the way (§2.6.5).
+
+For the follow-up: no. Each thread has its own stack, and each invocation gets its own frame, so they have separate copies of every local. They can share objects on the heap through references.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What causes StackOverflowError, and how do you fix it?" level="Mid" followUp="Why does a tail-recursive method still overflow in Java?">
+
+It's thrown when a thread needs a deeper JVM stack than permitted (JVMS §2.5.2), in practice by recursion that's endless (no base case, or a cycle in the data, often mutual recursion through `toString`/`equals`/`hashCode` on objects that refer to each other) or simply too deep for the input. Fix endless recursion by fixing the logic (base case, visited set, break the cycle). For deep but correct recursion, rewrite it as a loop with an explicit stack on the heap (`ArrayDeque`); as a stopgap, give only the thread that needs it a bigger stack (`Thread` stackSize or `-Xss`). In HotSpot, depth ≈ stack size ÷ frame size, so it's never a fixed number.
+
+For the follow-up: `javac` compiles a tail call as an ordinary invoke instruction, and HotSpot (as of JDK 21) doesn't eliminate tail calls, so every call still pushes a frame. You can see the `invokestatic` of the method itself in `javap`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How does HotSpot detect a stack overflow without checking on every call?" level="Senior" followUp="Why can a StackOverflowError leave a lock in a broken state, and what did JDK 9 do about it?">
+
+Each thread stack ends with guard pages that are memory-protected. On method entry HotSpot touches ("bangs") the stack a fixed distance ahead of the stack pointer, inside a shadow zone. If that touch hits the protected yellow zone, the hardware trap is turned into a `StackOverflowError`, and the yellow pages are temporarily unprotected so handlers can run. Hitting the red zone means handlers themselves ran out of stack, and the VM crashes with a fatal error.
+
+For the follow-up: the error can be thrown in the middle of any method, including in `java.util.concurrent` code that was halfway through updating a lock's state. JEP 270 (JDK 9) added a reserved zone: methods annotated `@ReservedStackAccess` (used inside the JDK) may use it, so such critical sections can finish before the error is delivered.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Rewrite countBooks without recursion">
+
+Rewrite `countBooks` from `CategoryTree` so it uses **one** frame, however deep the tree is. It must return the same total (4 for the lesson's tree). Then explain, in terms of stack and heap, why your version can't throw `StackOverflowError` on a deep tree.
+
+<Hint n={1}>`DeepCategories.depthWithLoop` does this for a chain. A tree only needs one change: push **all** children, not just one.</Hint>
+
+<Hint n={2}>Start with `toVisit.push(root)` and `total = 0`. Each time you `pop` a category, add 1 and push its children.</Hint>
+
+<Solution>
+
+```java
+static int countBooksIteratively(Category root) {
+    Deque<Category> toVisit = new ArrayDeque<>();
+    toVisit.push(root);
+    int total = 0;
+    while (!toVisit.isEmpty()) {
+        Category c = toVisit.pop();
+        total++;                                  // count this category's shelf
+        for (Category child : c.children()) toVisit.push(child);
+    }
+    return total;
+}
+```
+
+The recursive version keeps "which categories are left to visit" in **frames**: each paused frame remembers where its loop was. This version keeps that information in an `ArrayDeque` object **on the heap**, so only one frame is ever on the stack for it, whatever the tree's depth. The deque grows with the tree, and the heap can hold millions of entries. The order of visiting differs (a stack pops the last child first), but the total is the same.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`total += countBooks(child, indent + "  ");`}>
+
+1. **Developer view:** call `countBooks` for one child category and add its result to this call's `total`.
+2. **Before the call, in the current frame:** `total` is loaded onto the operand stack first (it's the left side of `+=`), then the arguments: the reference in `child`, and a new `String` built from `indent` (a new object on the heap).
+3. **The call:** an `invokestatic` creates a **new frame** on this thread's JVM stack. The arguments become its local slots 0 and 1 (`c`, `indent`). The new frame is now **current**; the caller's frame is paused just after the call instruction, with `total` still waiting on its operand stack. HotSpot "bangs" the stack ahead of the new frame; if it hits the guard zone, `StackOverflowError` is thrown here instead.
+4. **Inside the callee:** it runs with its own `frames` and `total`, and may push more frames for its own children.
+5. **The return:** `return total;` pops the callee's frame. Its value is pushed onto the caller's operand stack (JVMS §2.6.4), next to the waiting `total`.
+6. **Back in the caller:** `iadd` adds the two values and `istore` writes the sum into this frame's `total` slot. The callee's variables no longer exist; the `String` it received becomes unreachable unless something else refers to it.
+7. **If the callee throws:** no value comes back (§2.6.5). This frame has no handler, so it's discarded too, and the exception keeps unwinding toward `main`.
+
+</TraceThisLine>
+
+<Summary>
+
+- Each thread has a private **JVM stack**, created with the thread, that holds one **frame** per method call in progress (JVMS §2.5.2). Bytecode can only push and pop frames.
+- A call pushes a frame and makes it the **current frame**. A normal return pops it and pushes the return value onto the caller's operand stack; an exception pops frames one by one (running `finally` blocks) until a handler is found (§2.6.4, §2.6.5).
+- **Recursion** pushes a frame per call, each with its own locals; a tail call is still a call. Object cycles create accidental mutual recursion (`toString`, `equals`, `hashCode`).
+- A **stack trace** is a snapshot of the stack taken when the exception object is created, newest frame first. HotSpot keeps at most `MaxJavaStackTraceDepth` = 1024 frames by default.
+- Exceeding the stack's permitted size throws **`StackOverflowError`** in that thread only. In HotSpot, stacks have a fixed size (`-Xss`; 1024 KB on Linux/x64, 2048 KB on macOS/AArch64 by default), depth ≈ stack size ÷ frame size, and overflow is detected with protected guard pages.
+- For deep data, move the "to-do" information from frames to a heap data structure (`ArrayDeque`) instead of raising `-Xss`.
+
+</Summary>
+
+</Layer>

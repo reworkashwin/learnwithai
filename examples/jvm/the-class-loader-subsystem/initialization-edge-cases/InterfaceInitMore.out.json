@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/InterfaceInitMore.java",
+  "command": "java InterfaceInitMore.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:50.291Z",
+  "exitCode": 0,
+  "stdout": "1. new Audiobook()  (implements OnlyPrivate: a private instance method)\n    -> OnlyPrivate initialized\n    -> Audiobook initialized\n2. new Magazine()  (implements OnlyStatic: only a static method)\n    -> Magazine initialized\n3. OnlyStatic.util()  (calling the interface's static method)\n    -> OnlyStatic initialized\n",
+  "stderr": "",
+  "nondeterministic": false
+}

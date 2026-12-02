@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-heap/HalfRegion.java",
+  "command": "javac HalfRegion.java   (JDK 21.0.11)\n$ java -Xms64m -Xmx64m -Xlog:gc+heap=info:stdout:none -cp <classes> HalfRegion | grep -E '^(>>|.*Humongous regions)'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:14:47.555Z",
+  "exitCode": 0,
+  "stdout": ">> holding: object of exactly half a region (512 KB)\nGC(0) Humongous regions: 0->0\n>> holding: ... plus an object one byte of data bigger\nGC(1) Humongous regions: 1->1\n",
+  "stderr": "",
+  "nondeterministic": false
+}

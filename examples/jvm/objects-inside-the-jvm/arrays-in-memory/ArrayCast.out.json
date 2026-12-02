@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/ArrayCast.java",
+  "command": "java ArrayCast.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:25.753Z",
+  "exitCode": 0,
+  "stdout": "cast 1 ok, class [Ljava.lang.String;\nclass [Ljava.lang.Object; cannot be cast to class [Ljava.lang.String; ([Ljava.lang.Object; and [Ljava.lang.String; are in module java.base of loader 'bootstrap')\n",
+  "stderr": "",
+  "nondeterministic": false
+}

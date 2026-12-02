@@ -1,0 +1,898 @@
+<Layer n={1} title="An object that wasn't finished yet">
+
+<Scenario title="Meera's half-empty email">
+
+Bookshelf sends a notification when an order ships. Meera wrote a base class `Notification` whose constructor renders the message and logs it, so that no subclass can forget to. Her subclass `OrderShipped` stores the order id and the number of items. The class looks right, the test passes, and yet the log line written by the constructor says:
+
+`order null, 0 items, region null`
+
+The order id is passed to the constructor. The field `items` is declared `= 3`, and `region` is initialized to `"IN"` right in its declaration. All three are plainly in the code. Meera's question to the team: *"I wrote `new OrderShipped("BK-1042")`. How can any code ever see that object with `null` and `0` in it? Isn't `new` supposed to hand me a finished object?"*
+
+</Scenario>
+
+Most of us carry a simple picture of `new`: it "makes an object with the values from the constructor". That picture is good enough until the day it isn't, like Meera's. To explain her log line you need the real sequence of events behind one `new` expression: who allocates the memory, what's in it before any of your code runs, and in which order the constructors and field initializers of a class *and its superclasses* run.
+
+<ThinkFirst answer={<>
+<p>Creating an object is several separate steps, in a fixed order. First the JVM makes sure the class is initialized. Then it <strong>allocates</strong> memory for the whole object, superclass fields included, and sets every field to its <strong>default value</strong> (0, <code>false</code>, <code>null</code>). Only then do constructors run, and they run <strong>superclass first</strong>: <code>Notification</code>'s constructor finishes before a single line of <code>OrderShipped</code>'s field initializers or constructor body has run.</p>
+<p>Meera's base constructor calls <code>render()</code>. Java dispatches that call to <code>OrderShipped.render()</code>, which reads fields that are still at their defaults. By the end of this lesson you'll have watched every one of those steps in a real JVM and in its bytecode.</p>
+</>}>
+
+Before reading on, write down your own guess: in what order do these happen for `new OrderShipped("BK-1042")`? (a) `items = 3` is stored, (b) `this.orderId = orderId` is stored, (c) `Notification()` runs, (d) memory for the object is allocated. Which one could explain the `null` and the `0`?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: reserve, blank, stamp, then fill in from the top">
+
+<Analogy
+  title="Opening an account at a bank with several departments"
+  breaks={<>A bank form can be filled in any order and a clerk can refuse to look at a half-filled one. In the JVM the order is fixed by the specification, and nothing stops the head-office clerk from reading the branch's empty boxes: that's exactly Meera's bug. Also, the JVM doesn't print a form type on the object for you to see; the "stamp" (the object header) is an implementation detail that Java code never reads directly.</>}
+>
+
+You open an account at your local branch. Before anyone writes a word, the request travels **up**: the branch clerk can't start until the regional office has done its part, and the regional office first asks head office. Meanwhile the front desk takes one **blank form** from the stack, big enough for every department's section, and writes the **form type** in the corner. All boxes start empty. Then the filling-in travels back **down**, **head office first**: head office fills its section (its pre-printed standard entries, then whatever you told it), then the regional office fills its section, then your local branch. Each department may only start once the one above it is done.
+
+How the pieces map:
+
+- **Taking a blank form** = `new` allocating memory on the heap, with room for the fields of the class *and* all its superclasses.
+- **Empty boxes** = every field set to its default value: 0, `false`, `null`.
+- **The form type in the corner** = the object's header, which records its class.
+- **The departments** = the constructors of the class chain, from `Object` (head office) down to the class you named in `new`.
+- **Pre-printed standard entries** = field initializers such as `int items = 3;`.
+- **What you told the clerk** = constructor arguments, assigned in the constructor body.
+
+</Analogy>
+
+Now the precise words. A constructor, compiled, is a special method named `<init>`: an **<Term id="instance-initialization-method">instance initialization method</Term>**. Two more kinds of code initialize a new object outside the constructor body. An **<Term id="instance-initializer">instance initializer</Term>** is a `{ ... }` block written directly in a class body (JLS §8.6); a field's `= value`, as in `int items = 3;`, is an **instance variable initializer** (JLS §8.3.2). `javac` treats both the same way: it copies them, in source order, into the constructors (Layer 4 shows how). In this lesson "initializers" means both. The value a field has before any code assigns it is its **<Term id="default-value">default value</Term>**. And because every constructor begins by calling another constructor (`this(...)` or `super(...)`, written by you or inserted by `javac`), creating one object runs at least one constructor per class all the way up to `Object` (more than one when a class delegates with `this(...)`): that's **<Term id="constructor-chaining">constructor chaining</Term>**.
+
+So `new Book("Dune")` is really four jobs, done by three different parties:
+
+| # | Job | Done by | Runs your code? |
+|---|---|---|---|
+| 1 | Make sure `Book` (and its superclasses) are initialized | the `new` instruction | static initializers, once per class |
+| 2 | Allocate memory for all fields, set them to defaults | the `new` instruction | no |
+| 3 | Write the object's header (its class, lock bits…) | the JVM (HotSpot) | no |
+| 4 | Run the constructor chain: `Object` → … → `Book` | `invokespecial <init>` | yes: initializers and constructor bodies |
+
+<Recap>
+
+- `new` first gets the class ready, then allocates and **zeroes** the whole object, before any constructor runs.
+- Constructors run as a chain, **superclass first**, ending at `Object`.
+- Inside each class, field initializers and initializer blocks run after the superclass constructor and before the rest of the constructor body.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and what the JVM prints">
+
+Here's the smallest example worth studying. `Book` has a field with an initializer and a constructor that sets another field. `main` creates three books in three slightly different ways:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/NewBook.java" output />
+
+Read the output carefully:
+
+- **`evaluating the argument Ulysses`** is printed first, by `loudly(...)`, while `main` evaluates the argument of the third `new`. The program's own prints come only after all three objects exist.
+- **`Dune, 100 pages`**: `title` came from the constructor argument, `pages` from its field initializer `= 100`. You never wrote `pages = 100` in the constructor, and yet the constructor is where it happens (Layer 4 shows the bytecode).
+- **`new Book("Emma");`** creates an object nobody keeps. It's perfectly legal: the object is built and immediately unreachable.
+
+Now a second, richer example: a class `Book` that extends `Item`. Every initializer and constructor body prints the object's fields at the moment it runs, using `toString()`:
+
+<PredictOutput id="new-creation-order" src="jvm/objects-inside-the-jvm/what-new-really-does/CreationOrder.java">
+
+Predict the seven lines. For each line, what are `stock`, `title` and `pages` at that moment? Watch the very first line: `Item`'s initializer calls `note(...)`, which calls `toString()`. Which `toString()`?
+
+</PredictOutput>
+
+<ThinkFirst answer={<>
+<p>Line by line:</p>
+<ol>
+<li><code>Item: field initializer stock = 1 [stock=0 title=null pages=0]</code>: the very first code of the whole object to run is <code>Item</code>'s, and every field, including <code>Book</code>'s, is at its default. <code>toString()</code> is <code>Book</code>'s override, even though we're inside <code>Item</code>.</li>
+<li><code>Item(): constructor body [stock=1 …]</code>: <code>Item</code>'s initializer has stored 1, then its body runs.</li>
+<li><code>Book: instance initializer block [stock=1 title=untitled pages=0]</code>: <code>Item</code> is finished; now <code>Book</code>'s initializers run in source order: <code>title = "untitled"</code>, then the block…</li>
+<li>…then the initializer of <code>pages</code> (still 0 while it computes its value).</li>
+<li><code>Book(String): body starts [… pages=100]</code>: only after all of <code>Book</code>'s initializers does the constructor body run.</li>
+<li><code>body ends [… title=Dune …]</code>: the body overwrote <code>"untitled"</code> with the argument.</li>
+</ol>
+<p>So each field went through up to three values: <strong>default → initializer → constructor</strong>. That's the whole lesson in one output:</p>
+<table>
+<thead><tr><th>Field</th><th>Right after <code>new</code></th><th>After its initializer</th><th>After the constructor body</th></tr></thead>
+<tbody>
+<tr><td><code>stock</code> (Item)</td><td>0</td><td>1</td><td>1 (no constructor assigns it)</td></tr>
+<tr><td><code>title</code> (Book)</td><td>null</td><td>"untitled"</td><td>"Dune"</td></tr>
+<tr><td><code>pages</code> (Book)</td><td>0</td><td>100</td><td>100</td></tr>
+</tbody>
+</table>
+</>}>
+
+The source says `super();` is the **first** line of `Book(String)`, and the field initializers are written **above** the constructor. So which runs first: `Book`'s initializers or `Item`'s constructor? Look at the output for the answer, then try to state the rule.
+
+</ThinkFirst>
+
+<Recap>
+
+- Field initializers run *inside* the constructor, after the superclass constructor has returned and before the rest of the body.
+- Every field starts at its default value, even ones with initializers.
+- An overridden method called from a superclass constructor runs the subclass's version, and sees the subclass's fields at their defaults.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: the instructions behind one new">
+
+You met the `new` / `dup` / `invokespecial` pattern in <LessonLink to="jvm/runtime-data-areas/stack-vs-heap-with-real-code">Stack vs heap with real code</LessonLink> and <LessonLink to="jvm/bytecode-and-class-files/method-invocation-bytecodes">Method invocation bytecodes</LessonLink>. Now we take it apart. Here is `NewBook.main`, compiled by the real `javac`. The first creation (offsets 0–9) is highlighted, plus two instructions from the other two creations that the text below discusses: `pop` at offset 19 and `invokestatic loudly` at offset 26:
+
+<Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/NewBook.java" method="void main(" highlight="3-7,12,16" />
+
+Read the first five instructions as a story about `main`'s **operand stack** (the frame's scratch area for intermediate values):
+
+| Offset | Instruction | What it does | Operand stack after |
+|---|---|---|---|
+| 0 | `new #29` | allocate a `NewBook$Book`, fields at defaults; push a reference to it | `●→#1 (uninitialized)` |
+| 3 | `dup` | copy the top value | `●→#1` `●→#1` |
+| 4 | `ldc "Dune"` | push the constructor argument | `●→#1` `●→#1` `"Dune"` |
+| 6 | `invokespecial …"<init>":(Ljava/lang/String;)V` | pop the argument and one reference; run the constructor with `this` = #1 | `●→#1` |
+| 9 | `astore_1` | store the remaining reference into local variable `b` | empty |
+
+### Why `dup` is needed
+
+`invokespecial` consumes the object reference: it becomes `this` (slot 0) in the constructor's frame. And a constructor's descriptor ends in `V`: it returns **void**, nothing. If `new` pushed only one reference, then after the constructor call `main` would have nothing left to store in `b`. So `javac` duplicates the reference before pushing the arguments: one copy is used up by the constructor, the other survives.
+
+The second object shows the same reasoning from the other side. `new Book("Emma");` throws its result away, so `javac` still emits `new`, `dup`, `ldc`, `invokespecial`, and then **`pop`** (offset 19, highlighted) to discard the surviving copy.
+
+### The arguments come *after* `new`
+
+The third object is `new Book(loudly("Ulysses"))`. Look at the order: `new` at offset 20, `dup`, `ldc "Ulysses"`, **then** `invokestatic loudly` at offset 26, then `invokespecial`. The object already exists, zeroed, while its arguments are being computed. That's not a `javac` quirk; the Java Language Specification prescribes it.
+
+<Spec source={{ label: "JLS (Java SE 21) §15.9.4 Run-Time Evaluation of Class Instance Creation Expressions", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.9.4" }}>
+
+*"Next, space is allocated for the new class instance. If there is insufficient space to allocate the object, evaluation of the class instance creation expression completes abruptly by throwing an OutOfMemoryError."* … *"Next, the actual arguments to the constructor are evaluated, left-to-right."* … *"Next, the selected constructor of the specified class is invoked. This results in invoking at least one constructor for each superclass of the class."*
+
+</Spec>
+
+### Where the field initializer went
+
+Now the constructor. You wrote `int pages = 100;` as a field declaration and `this.title = title;` in the body. `javac` merged them into one `<init>` method:
+
+<Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/NewBook.java" cls="NewBook$Book" method="NewBook$Book(" highlight="4,6-7" />
+
+- **Offset 1, `invokespecial Object."<init>"`**: the superclass constructor, called first. We never wrote `super()`; `javac` inserted it.
+- **Offsets 4–7, `bipush 100`, `putfield pages`**: the field initializer, **copied into the constructor**, right after the superclass call. The `LineNumberTable` even says so: offset 4 belongs to source `line 5`, the field declaration.
+- **Offsets 10–12**: your constructor body, `this.title = title`.
+
+So "field initializers run before the constructor" is a misleading way to say it. They run **inside** the constructor, between the superclass call and your body. Here is the same for `CreationOrder.Book`, which has two field initializers and an initializer block between them:
+
+<Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/CreationOrder.java" cls="CreationOrder$Book" method="CreationOrder$Book(" highlight="4,7,11,18" />
+
+Offset 1 calls `Item."<init>"`. Then come, in source order: `title = "untitled"` (offset 7), the block's `note(...)` call (offset 14), `pages = note(…, 100)` (offset 27). Only at offset 30 does your body begin. Every line of `CreationOrder`'s output follows from this one listing.
+
+<Figure caption="How javac builds one <init> method from the pieces of a class. The superclass call always comes first; the field initializers and initializer blocks are copied in, in source order; your constructor body comes last. Teaching diagram of JLS §12.5 as compiled by javac 21 (verified against the javap listings above).">
+
+```text
+ source (class Book extends Item)            compiled  Book.<init>(String)
+ ────────────────────────────────            ──────────────────────────────────
+ Book(String title) { super(); ... }   ──►   1. invokespecial Item.<init>()      (super call)
+ String title = "untitled";            ──►   2. title = "untitled"               (initializers,
+ { note("...block"); }                 ──►   3. note("...block")                  in source
+ int pages = note("...pages", 100);    ──►   4. pages = note(..., 100)            order)
+ Book(String title) { ...rest... }     ──►   5. note / this.title = title / note (the body)
+```
+
+</Figure>
+
+<Recap>
+
+- `new` allocates and pushes an *uninitialized* reference; `dup` keeps a copy because the constructor consumes one and returns nothing.
+- Arguments are evaluated after `new`, before `invokespecial`.
+- `javac` compiles each constructor into `<init>`: superclass call, then the class's initializers in source order, then your body.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: one new Book(&quot;Dune&quot;), from bytecode to finished object">
+
+Let's slow down and run `CreationOrder`'s `new Book("Dune")` one event at a time. `#1` is our label for the new object.
+
+<Steps>
+<Step title="new: is Book ready?">
+
+**What:** the `new` instruction resolves its constant-pool entry to the class `CreationOrder$Book` and checks that it is initialized. **Why:** the JVM may not create an instance of a class whose static initialization hasn't run (JVMS §6.5 `new`; creating an instance is one of the triggers from <LessonLink to="jvm/the-class-loader-subsystem/initialization">Initialization</LessonLink>). **What changed:** on the first `new`, `Item` and then `Book` are initialized (superclass first). **Notice:** this happens once per class. The second `new Book` skips it.
+
+</Step>
+<Step title="new: allocate and zero">
+
+**What:** memory for one `Book` is taken from the heap, with room for `stock` (declared in `Item`) and `title`, `pages` (declared in `Book`), and every field is set to its default: `stock=0 title=null pages=0`. **Why:** the specification requires the instance variables to be *"initialized to their default initial values"* by `new` itself. **What changed:** `#1` exists on the heap; a reference to it is pushed. **Notice:** no Java code of `Item` or `Book` has run, yet the object already has well-defined values. Java never shows you garbage memory.
+
+</Step>
+<Step title="dup, ldc &quot;Dune&quot;, invokespecial Book.&lt;init&gt;(String)">
+
+**What:** the reference is duplicated, the argument is pushed, and `invokespecial` calls `Book`'s constructor. **Why:** `invokespecial` runs exactly the named constructor, never an override. **What changed:** a new frame for `Book.<init>(String)` with `this = #1` in slot 0 and `title = "Dune"` in slot 1. `main`'s stack holds one reference. **Notice:** to the bytecode verifier, `this` is still "uninitialized": the constructor isn't allowed to use it for anything except assigning its own class's fields until it has called a superclass constructor.
+
+</Step>
+<Step title="Book.&lt;init&gt; calls Item.&lt;init&gt;, which calls Object.&lt;init&gt;">
+
+**What:** offset 1 of `Book.<init>` is `invokespecial Item."<init>"`; the first thing in `Item.<init>` is `invokespecial Object."<init>"`. **Why:** every constructor starts by calling its superclass's constructor (JLS §12.5 step 3). **What changed:** three frames are stacked: `Book.<init>`, `Item.<init>`, `Object.<init>`. `Object`'s constructor does nothing and returns. **Notice:** we're at the top of the chain and *nothing* has been assigned yet. Every field is still a default.
+
+</Step>
+<Step title="Item's initializers, then Item's body">
+
+**What:** back in `Item.<init>`: its field initializer runs (it prints `[stock=0 title=null pages=0]`, then stores `stock = 1`), then `Item()`'s body prints `[stock=1 title=null pages=0]`. **Why:** JLS §12.5 step 4, then step 5, for class `Item`. **What changed:** `stock = 1`. `Item.<init>` returns. **Notice:** `toString()` here is `Book`'s override: the object *is* a `Book` from the moment `new` created it, even while `Item`'s code runs.
+
+</Step>
+<Step title="Book's initializers in source order">
+
+**What:** back in `Book.<init>`: `title = "untitled"`, then the initializer block prints, then the initializer of `pages` prints and stores 100. **Why:** step 4 for class `Book`: initializers in *"the left-to-right order in which they appear textually"*. **What changed:** `title = "untitled"`, `pages = 100`. **Notice:** the block printed `pages=0`: a field declared lower down hasn't been initialized yet.
+
+</Step>
+<Step title="Book's constructor body, then return to main">
+
+**What:** the body prints, assigns `this.title = "Dune"`, prints again, and returns. **Why:** step 5, the rest of the body. **What changed:** `title = "Dune"`. The frame is popped; `main`'s remaining reference is now an ordinary, fully typed `Book`, and `astore` puts it in `b`. **Notice:** `title` held three values in turn: `null` → `"untitled"` → `"Dune"`.
+
+</Step>
+</Steps>
+
+Now watch it happen. The simulation below runs the same kind of program (`Item` → `Book` → `Ebook`, see the code panel) and shows the class check, the allocation, the zeroing, the header, `main`'s operand stack, the stack of `<init>` frames and every field changing color as it goes **default → initializer → constructor**. Its printed output is checked line by line against a real JDK 21 run. Switch to **Advanced** to see the object header and the verifier's `uninitializedThis`:
+
+<Viz id="object-creation" preset="One Book: the whole chain" />
+
+What each part of the visualization shows:
+
+- **The class chips** at the top: whether `Item`, `Book`, `Ebook` are initialized yet. They turn green the first time `new` needs them, and never change back.
+- **Thread main's frames**: one block per constructor currently running, newest on top, with `this` and the parameters. `main`'s own block shows its operand stack: watch the `●→ #1 (uninitialized)` reference appear, double at `dup`, and lose its "uninitialized" label only at the end.
+- **The heap**: the new object's card, with each field's owner (`Item.stock`), value and origin: **raw memory** (just allocated), **default**, **initializer** or **constructor**.
+- **Printed output**: the lines the fixture program prints, identical to the real run for the fixture's operations (for your own operations the simulation applies the same rules).
+
+Try the preset **"Ebook: four constructors deep"** and count the frames when `Object.<init>` is reached (four: `Ebook`, `Book`, `Item`, `Object`; with **"this(...): initializers run once"** it's five, because `Ebook(String)` stays on the stack while it delegates). Then try **"Second object: class already initialized"**: the class check is now one step.
+
+<WhatIf q="a constructor delegates with this(...) instead of calling super(...)?">
+
+Then that constructor doesn't run the field initializers at all: the constructor it delegates to does. JLS §12.5 step 2 says a constructor that begins with `this(...)` processes that call and then *"continue[s] with step 5"*, skipping step 4. This program counts how often a field initializer runs:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/ThisDelegation.java" output />
+
+The initializer ran once, inside `Ebook(String,int)`, and `Ebook(String)`'s body ran last. The bytecode shows why. The delegating constructor goes straight to the other `<init>`, with no initializer code at all:
+
+<Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/ThisDelegation.java" cls="ThisDelegation$Ebook" method="ThisDelegation$Ebook(java.lang.String)" highlight="6" />
+
+The constructor that calls `super()` gets the copy of `sizeMb = countRun(1)`:
+
+<Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/ThisDelegation.java" cls="ThisDelegation$Ebook" method="ThisDelegation$Ebook(java.lang.String, int)" highlight="4,6-8" />
+
+That's how `javac` guarantees each initializer runs exactly once per object, however many constructors a class has. Try the visualization's preset **"this(...): initializers run once"**.
+
+</WhatIf>
+
+<Recap>
+
+- On the way **up** the chain nothing is assigned: each constructor's first act is to call the next one.
+- On the way **down**, each class in turn (`Object`, `Item`, `Book`) runs its initializers and then its constructor body.
+- A `this(...)` constructor leaves the initializers to the constructor it delegates to, so they run once.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Language rules at work: dispatch, defaults, final, reflection">
+
+### Meera's bug, explained
+
+Here is Meera's code, reduced to what matters:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/DefaultsTrap.java" output />
+
+Now every value in the first line has a reason:
+
+- **`render()` is `OrderShipped`'s version.** Java uses dynamic dispatch on the object's real class even during construction. The JLS says it outright: *"Unlike C++, the Java programming language does not specify altered rules for method dispatch during the creation of a new class instance. If methods are invoked that are overridden in subclasses in the object being initialized, then these overriding methods are used, even before the new object is completely initialized."* (JLS §12.5).
+- **`order null`**: `orderId` is `final`, and it still had two values: `null` while `Notification()` ran, then `"BK-1042"`. A `final` field is assigned exactly once, but it can be *read* before that assignment.
+- **`0 items`, `region null`**: their initializers live in `OrderShipped.<init>` after the `super()` call, which hasn't returned yet.
+- **`retries 5`**, not 0! `maxRetries` is a `final int` initialized with a constant, so it's a <Term id="constant-variable">constant variable</Term>. `javac` didn't even read the field in `render()`; it baked `5` into the string-concatenation recipe. Here is `render()` (this example was disassembled with `javap -v -p`, which adds each method's descriptor, flags and stack sizes):
+
+<Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/DefaultsTrap.java" cls="DefaultsTrap$OrderShipped" method="java.lang.String render(" highlight="12" />
+
+`render()` loads `orderId`, `items` and `region` with `getfield`, but there's no `getfield maxRetries`. The `invokedynamic` at offset 12 builds the string from a *recipe* stored in the class's `BootstrapMethods` attribute (you met these in <LessonLink to="jvm/bytecode-and-class-files/invokedynamic">invokedynamic</LessonLink>). Each `\u0001` marks a slot for one of the three values on the stack; the `5` is already written into the text:
+
+<Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/DefaultsTrap.java" cls="DefaultsTrap$OrderShipped" section="bootstrap-methods" highlight="4" /> `region` is also `final`, but `String.valueOf("IN")` isn't a constant expression, so it behaves like any other field.
+
+<Mistake title="&quot;Making the field final protects me from seeing it unset&quot;">
+
+It doesn't. `final` means "assigned once", checked by the compiler; it says nothing about reads that happen earlier through a method called from a superclass constructor. Only constant variables escape the trap, and only because `javac` copies their value into the code that uses them.
+
+</Mistake>
+
+Meera's fix is the standard one: **don't call overridable methods from a constructor.** She moved the logging into a `send()` method called after construction. (If the base constructor must call a method, make that method `private`, `static` or `final`, so no subclass can override it and see its own unfinished fields.)
+
+### Defaults for every type
+
+A second example, to see all the defaults in one place. `Base()` calls an overridden `show()` before `Shelf`'s initializers have run:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/AllDefaults.java" output />
+
+These are exactly the defaults of JLS §4.12.5: *"For type byte, the default value is zero"*, … *"For type char, the default value is the null character, that is, '\u0000'. For type boolean, the default value is false. For all reference types (§4.3), the default value is null."* The `char` is printed as its number, 0, because `'\u0000'` is invisible. And the `int[]` field is `null`: the array `{7}` is created by the initializer, which hasn't run.
+
+<WhatIf q="a field initializer throws an exception?">
+
+Then the remaining initializers and the constructor body never run, and the `new` expression completes with that exception: JLS §12.5 step 4 says *"If execution of any of these initializers results in an exception, then no further initializers are processed and this procedure completes abruptly with that same exception."* No reference to the half-built object was returned, so usually nothing can reach it, and the garbage collector reclaims it. "Usually" is the important word: if the constructor stored `this` somewhere before the exception, the object stays reachable. Layer 9 shows that case.
+
+</WhatIf>
+
+### The same chain, through reflection
+
+Frameworks often create objects without a `new` in your source: they look up a constructor at run time and call it. That's **reflection**: code that inspects and uses classes, methods and constructors as objects, via `java.lang.reflect` (it gets a full chapter in the <LessonLink to="language/annotations-reflection-and-dynamic-proxies/reflection">Language module</LessonLink>). Does that skip any of the steps?
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/Reflective.java" output />
+
+No. `Constructor.newInstance("Dune")` ran `Book(String)`, which delegated with `this()` to `Book()`, which saw `title=untitled` from the field initializer: the same chain, same order. And asking for an instance of an **abstract** class fails with `InstantiationException`. (With bytecode, `new` on an abstract class or an interface is refused with `InstantiationError`, JVMS §6.5; `javac` never compiles such a `new`, so you only meet that error with hand-made or stale class files.)
+
+<Recap>
+
+- A superclass constructor that calls an overridable method runs the subclass's override on an object whose subclass fields are still defaults (or, for constant variables, already inlined).
+- `final` fields can be read before their one assignment.
+- Reflection's `Constructor.newInstance` runs the normal constructor chain.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What the JVM guarantees, and how HotSpot keeps it">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §6.5 new · §4.10.2.4 · JLS §12.5", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.new" }}>
+
+The `new` instruction, word for word: *"The named class or interface type is resolved (§5.4.3.1) and should result in a class type. Memory for a new instance of that class is allocated from the garbage-collected heap, and the instance variables of the new object are initialized to their default initial values (§2.3, §2.4). The objectref, a reference to the instance, is pushed onto the operand stack."* And: *"On successful resolution of the class, it is initialized if it has not already been initialized (§5.5)."* Its note: *"The new instruction does not completely create a new instance; instance creation is not completed until an instance initialization method (§2.9.1) has been invoked on the uninitialized instance."*
+
+The constructor procedure, JLS §12.5, in five steps: *"1. Assign the arguments for the constructor to newly created parameter variables for this constructor invocation."* 2: if it begins with `this(...)`, process that recursively, *"continue with step 5"*. 3: otherwise, for a class other than `Object`, *"this constructor will begin with an explicit or implicit invocation of a superclass constructor (using super). Evaluate the arguments and process that superclass constructor invocation recursively using these same five steps."* *"4. Execute the instance initializers and instance variable initializers for this class, assigning the values of instance variable initializers to the corresponding instance variables, in the left-to-right order in which they appear textually in the source code for the class."* *"5. Execute the rest of the body of this constructor."*
+
+And the verifier enforces it. JVMS §4.10.2.4 describes the rule in the section on the older type-inference verifier (for class files of version 49 and below); the type checker for modern class files, JVMS §4.10.1.9, enforces the same rule in Prolog form (its `rewrittenUninitializedType` clause). In §4.10.2.4's words: *"a special type is created and pushed on the verifier's model of the operand stack as the result of the Java Virtual Machine instruction new. The special type indicates the instruction by which the class instance was created and the type of the uninitialized class instance created."* … *"The verifier rejects code that uses the new object before it has been initialized or that initializes the object more than once. In addition, it ensures that every normal return of the method has invoked an instance initialization method either in the class of this method or in the direct superclass."*
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "HotSpot (jdk-21.0.11-ga): templateTable_aarch64.cpp TemplateTable::_new", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/templateTable_aarch64.cpp#L3535-L3632" }}>
+
+The specification says *what* must be true; HotSpot decides *how*. In OpenJDK 21:
+
+- **Where the memory comes from:** each thread normally allocates from its own small private chunk of the heap's young generation (eden, from <LessonLink to="jvm/runtime-data-areas/the-heap">The heap</LessonLink>), by moving a pointer forward (very large objects take other paths). Fast allocation gets its own lesson (see the preview below).
+- **Zeroing:** HotSpot writes zeros over the field area itself, right after allocating (the flag `ZeroTLAB`, which would pre-zero the whole chunk instead, is off by default; Layer 8 shows the real flag values).
+- **The header:** every object starts with a small header that the JVM writes before the reference is handed out: a *mark word* (lock state, identity hash code, GC age) and a *class pointer* to the class's metadata in Metaspace. The specification doesn't mention headers at all; they're entirely HotSpot's. Their layout is the next lesson.
+
+</Impl>
+</SpecVsImpl>
+
+### Watch the verifier enforce "no use before `<init>`"
+
+<ThinkFirst answer={<>The verifier rejects all four forged methods below; only the first, which follows javac's pattern, runs. Each rejection names the rule it enforces: no method call on an uninitialized object, no returning it, no constructor without a <code>super()</code>/<code>this()</code> call, and no running another class's constructor on an object that <code>new</code> created.</>}>
+
+Before the run: which of these would the verifier accept? (1) `new`, `dup`, `invokespecial <init>`, return; (2) `new`, `dup`, then call `toString()` on it; (3) `new`, then return it straight away; (4) a constructor that returns without calling any other constructor; (5) `new Exception`, then call `Throwable`'s constructor on it.
+
+</ThinkFirst>
+
+`javac` never breaks these rules, so to see the verifier step in we write class files by hand with the copy of the ASM bytecode library that ships inside JDK 21, as in <LessonLink to="jvm/the-class-loader-subsystem/linking-verification">Linking: verification</LessonLink>:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/UninitializedObject.java" output />
+
+- **`Proper`**: `new`, `dup`, `invokespecial <init>`, `areturn`. Accepted.
+- **`UseBeforeInit`**: calls `toString()` on the result of `new` before any constructor ran. Rejected with `Type uninitialized 0 … is not assignable to 'java/lang/StringBuilder'`. The `0` is the offset of the `new` instruction: exactly the *"special type"* that *"indicates the instruction by which the class instance was created"*.
+- **`NeverInitialized`**: returns the uninitialized reference. Rejected: an uninitialized object may not even leave the method.
+- **`LazyConstructor`**: a constructor that returns without calling `super()`. Rejected with HotSpot's message *"Constructor must call super() or this() before return"*. The chain to `Object.<init>` is not optional.
+- **`WrongInit`**: `new java/lang/Exception`, then `invokespecial Throwable.<init>`, so it allocates an `Exception` but runs only its superclass's constructor. Rejected with `Call to wrong <init> method`: the `<init>` called on an object from `new` must be declared in the class that `new` named (JVMS §4.10.1.9: the uninitialized type is rewritten only if the `new` at that offset names the method's class). Remember this one for Layer 10.
+
+So "you can't use an object that `new` created until an `<init>` has been called on it, and no constructor can skip its `super()`/`this()` call" isn't a coding convention: the JVM checks it before the code may run. (It doesn't stop a constructor from leaking `this` halfway through, see Layer 9, and code the JDK generates for itself can bypass it, see Layer 10.)
+
+<Preview to="jvm/objects-inside-the-jvm/object-memory-layout">
+
+What exactly is in the mark word and the class pointer, how big they are, and how fields are packed and padded after them, is the next lesson, *Object memory layout*.
+
+</Preview>
+
+<Preview to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer">
+
+The private chunk each thread allocates from is a **TLAB** (thread-local allocation buffer). How it makes `new` cost only a few instructions, and what happens when it's full, is lesson 4 of this chapter.
+
+</Preview>
+
+<Recap>
+
+- **Spec:** `new` = resolve, initialize the class if needed, allocate on the heap, set fields to defaults, push an "uninitialized" reference; constructors then run in the JLS §12.5 order.
+- **Spec:** the verifier tracks "uninitialized" types and rejects any use of an object before its `<init>`, and any constructor that skips `super()`/`this()`.
+- **HotSpot 21:** allocation from a per-thread buffer, explicit zeroing, then a header (mark word + class pointer).
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: HotSpot's new, from template to allocator">
+
+<ThinkFirst answer={<>Allocation itself can be a handful of instructions: move a pointer in the thread's buffer, write zeros, write the header. Two things can force a call into C++: a class that isn't initialized yet (running <code>&lt;clinit&gt;</code> is Java code, and loading may be needed), and a buffer with no room left (getting more memory may need a GC). The code below has exactly those two exits to its "slow case", plus one for unusual classes.</>}>
+
+Before reading HotSpot's code: which of the four jobs from Layer 2 could the interpreter do in a handful of instructions, and which might force it to call into C++?
+
+</ThinkFirst>
+
+When HotSpot runs bytecode in its interpreter, each bytecode has a small piece of machine code generated at startup, a *template*. A few HotSpot words you'll see in the code: an **oop** ("ordinary object pointer") is HotSpot's C++ name for a reference to a Java object, and `oopDesc` is the C++ struct describing an object's header, so `sizeof(oopDesc)` is the header's size. **Klass** is HotSpot's C++ class for a Java class's metadata (`InstanceKlass` for ordinary classes), spelled with a *k* because `class` is a reserved word in C++. The template for `new` is `TemplateTable::_new`. This is the AArch64 version (the Mac this course was verified on is Apple silicon). Actual source, [templateTable_aarch64.cpp lines 3535–3632, tag jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/templateTable_aarch64.cpp#L3535-L3632), trimmed with `// …`:
+
+```cpp
+void TemplateTable::_new() {
+  // …
+  // Make sure the class we're about to instantiate has been resolved.
+  // …
+  __ cmp(rscratch1, (u1)JVM_CONSTANT_Class);
+  __ br(Assembler::NE, slow_case);
+
+  // get InstanceKlass
+  __ load_resolved_klass_at_offset(r4, r3, r4, rscratch1);
+
+  // make sure klass is initialized & doesn't have finalizer
+  // make sure klass is fully initialized
+  __ ldrb(rscratch1, Address(r4, InstanceKlass::init_state_offset()));
+  __ cmp(rscratch1, (u1)InstanceKlass::fully_initialized);
+  __ br(Assembler::NE, slow_case);
+
+  // get instance_size in InstanceKlass (scaled to a count of bytes)
+  __ ldrw(r3,
+          Address(r4,
+                  Klass::layout_helper_offset()));
+  // test to see if it has a finalizer or is malformed in some way
+  __ tbnz(r3, exact_log2(Klass::_lh_instance_slow_path_bit), slow_case);
+  // …
+  if (UseTLAB) {
+    __ tlab_allocate(r0, r3, 0, noreg, r1, slow_case);
+
+    if (ZeroTLAB) {
+      // the fields have been already cleared
+      __ b(initialize_header);
+    }
+
+    // The object is initialized before the header.  If the object size is
+    // zero, go directly to the header initialization.
+    __ sub(r3, r3, sizeof(oopDesc));
+    __ cbz(r3, initialize_header);
+
+    // Initialize object fields
+    {
+      __ add(r2, r0, sizeof(oopDesc));
+      Label loop;
+      __ bind(loop);
+      __ str(zr, Address(__ post(r2, BytesPerLong)));
+      __ sub(r3, r3, BytesPerLong);
+      __ cbnz(r3, loop);
+    }
+
+    // initialize object header only.
+    __ bind(initialize_header);
+    __ mov(rscratch1, (intptr_t)markWord::prototype().value());
+    __ str(rscratch1, Address(r0, oopDesc::mark_offset_in_bytes()));
+    __ store_klass_gap(r0, zr);  // zero klass gap for compressed oops
+    __ store_klass(r0, r4);      // store klass last
+    // …
+    __ b(done);
+  }
+
+  // slow case
+  __ bind(slow_case);
+  __ get_constant_pool(c_rarg1);
+  __ get_unsigned_2_byte_index_at_bcp(c_rarg2, 1);
+  call_VM(r0, CAST_FROM_FN_PTR(address, InterpreterRuntime::_new), c_rarg1, c_rarg2);
+  // …
+  // continue
+  __ bind(done);
+  // Must prevent reordering of stores for object initialization with stores that publish the new object.
+  __ membar(Assembler::StoreStore);
+}
+```
+
+If you've never read assembly, here is what the instructions in it mean (AArch64; `r0`…`r4` and `rscratch1` are CPU registers, `zr` is the register that always reads as zero):
+
+| Instruction | Plain meaning |
+|---|---|
+| `ldrb` / `ldrw rX, Address(…)` | load a byte / a 32-bit word from memory into register `rX` |
+| `cmp a, b` then `br(NE, label)` | compare, and jump to `label` if they're not equal |
+| `tbnz r3, bit, label` | jump to `label` if that bit of `r3` is 1 |
+| `sub` / `add` | subtract / add |
+| `cbz r3, label` / `cbnz r3, label` | jump if `r3` is zero / not zero |
+| `str zr, Address(post(r2, 8))` | store 8 zero bytes at the address in `r2`, then add 8 to `r2` |
+| `mov` + `str` | put a constant in a register, then store it to memory |
+| `call_VM(…)` | call a C++ function of the JVM |
+| `membar(StoreStore)` | a memory barrier: earlier stores must become visible before later ones |
+
+Now read it as the four jobs from Layer 2, in machine code:
+
+1. **Class ready?** Two checks send the template to the *slow case*: the constant-pool entry isn't resolved to a class yet, or the class isn't `fully_initialized`. A third check, `_lh_instance_slow_path_bit`, sends unusual classes (abstract classes, interfaces, `java.lang.Class`, huge instances) to the slow path (details in the box below).
+2. **Allocate:** `tlab_allocate` takes the object's size out of the thread's buffer; if it doesn't fit, slow case.
+3. **Zero:** unless `ZeroTLAB` is set, a loop stores the zero register (`zr`) over every 8 bytes after the header, `sizeof(oopDesc)`. That's the specification's "default initial values", done with plain zeros: 0, `false`, `'\u0000'`, `+0.0` (`float` and `double`) and `null` are all bit patterns of zeros in HotSpot. For `null` that's HotSpot's choice: JVMS §2.4 says *"This specification does not mandate a concrete value encoding null."*
+4. **Header:** the mark word gets its initial "prototype" value, then the class pointer is stored, *"store klass last"*. With compressed class pointers (the default on 64-bit HotSpot 21) the header proper is 12 bytes, an 8-byte mark word and a 4-byte class pointer, while `sizeof(oopDesc)` is 16. The 4 bytes in between, the *klass gap*, may later hold a field, so `store_klass_gap(r0, zr)` zeroes them too.
+
+<DeepDive title="The slow-path bit and finalizers">
+
+The bit lives in the class's "layout helper", a word that also encodes the instance size. HotSpot sets it while parsing the class file, for abstract classes and interfaces, for `java.lang.Class` loaded by the boot loader, and for instances of `FastAllocateSizeLimit` or more: 128 K words (1 MB on 64-bit), a development-only flag defined in [globals.hpp line 1107](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/globals.hpp#L1107). Source: [classFileParser.cpp lines 4131–4141](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/classFileParser.cpp#L4131-L4141).
+
+A *finalizer* is an override of the deprecated method `Object.finalize()`, which the JVM calls before reclaiming an object; finalization is deprecated for removal since JDK 18 ([JEP 421](https://openjdk.org/jeps/421)). The template's comment says *"doesn't have finalizer"*, but a finalizer sets the bit only with `-XX:-RegisterFinalizersAtInit`. By default the flag is `true` (see the run below), and a finalizable object is registered when `Object.<init>` returns instead: [rewriter.cpp line 507](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/rewriter.cpp#L507) rewrites `Object.<init>`'s `return` into the special bytecode `_return_register_finalizer` when the flag is on.
+
+</DeepDive>
+
+*Publishing* an object means storing its reference somewhere another thread could read it, such as a field of a shared object. The `StoreStore` barrier at the end exists because AArch64 CPUs may make stores visible to other cores in a different order than the program wrote them. Without the barrier, another thread could see the published reference before the zeros and the header. The x86-64 template ([templateTable_x86.cpp lines 3982–4101](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/templateTable_x86.cpp#L3982-L4101)) performs the same checks and stores without that barrier: x86's memory model (TSO, "total store order") never makes a store visible before an earlier store of the same core, so the order is already guaranteed.
+
+<Preview to="concurrency/the-shared-state-problem/the-java-memory-model-and-happens-before">
+
+Reordering, visibility and what Java promises about them across threads are the subject of the Java Memory Model, in the Concurrency module.
+
+</Preview>
+
+The allocation flags of this JVM: `UseTLAB` and `ZeroTLAB` are read by the template above; `RegisterFinalizersAtInit` decides whether finalizable objects are registered at `Object.<init>` (the default) or at allocation:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/AllocationFlags.java" output />
+
+### The slow path, in C++
+
+When the fast path can't be used (first `new` of a class, a full buffer…), the template calls `InterpreterRuntime::_new`. (`JRT_ENTRY` declares a C++ function that interpreted or compiled Java code calls into; the macro switches the thread's state from "running Java" to "running in the VM", which is what allows the function to take locks, trigger a GC or throw, [interfaceSupport.inline.hpp lines 274–289](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/interfaceSupport.inline.hpp#L274-L289): *"ENTRY routines may lock, GC and throw exceptions"*. `CHECK` is a macro that returns at once if the call before it left a pending Java exception.) Actual source, [interpreterRuntime.cpp lines 219–245](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/interpreterRuntime.cpp#L219-L245), trimmed:
+
+```cpp
+JRT_ENTRY(void, InterpreterRuntime::_new(JavaThread* current, ConstantPool* pool, int index))
+  Klass* k = pool->klass_at(index, CHECK);
+  InstanceKlass* klass = InstanceKlass::cast(k);
+
+  // Make sure we are not instantiating an abstract klass
+  klass->check_valid_for_instantiation(true, CHECK);
+
+  // Make sure klass is initialized
+  klass->initialize(CHECK);
+  // …
+  oop obj = klass->allocate_instance(CHECK);
+  current->set_vm_result(obj);
+JRT_END
+```
+
+That's JVMS §6.5 almost line for line: resolve the class (`klass_at`, which may load it), refuse abstract classes and interfaces (`InstantiationError`), initialize, allocate. `allocate_instance` ([instanceKlass.cpp lines 1479–1490](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/instanceKlass.cpp#L1479-L1490)) asks the heap: `Universe::heap()->obj_allocate(this, size, CHECK_NULL)`, which builds an `ObjAllocator` ([collectedHeap.inline.hpp line 34](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/collectedHeap.inline.hpp#L34-L37)). The allocator does the same three jobs as the template, in portable C++. Actual source, [memAllocator.cpp lines 360–398](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/memAllocator.cpp#L360-L398), trimmed:
+
+```cpp
+oop MemAllocator::allocate() const {
+  oop obj = nullptr;
+  {
+    Allocation allocation(*this, &obj);
+    HeapWord* mem = mem_allocate(allocation);
+    if (mem != nullptr) {
+      obj = initialize(mem);
+    } else {
+      // …
+      obj = nullptr;
+    }
+  }
+  return obj;
+}
+
+void MemAllocator::mem_clear(HeapWord* mem) const {
+  // …
+  const size_t hs = oopDesc::header_size();
+  // …
+  oopDesc::set_klass_gap(mem, 0);
+  Copy::fill_to_aligned_words(mem + hs, _word_size - hs);
+}
+
+oop MemAllocator::finish(HeapWord* mem) const {
+  // …
+  oopDesc::set_mark(mem, markWord::prototype());
+  // Need a release store to ensure array/class length, mark word, and
+  // object zeroing are visible before setting the klass non-null, for
+  // concurrent collectors.
+  oopDesc::release_set_klass(mem, _klass);
+  return cast_to_oop(mem);
+}
+
+oop ObjAllocator::initialize(HeapWord* mem) const {
+  mem_clear(mem);
+  return finish(mem);
+}
+```
+
+- `mem_allocate` tries the thread's buffer first, then the slower paths; if the heap can't supply the memory, `obj` stays `nullptr` and the `Allocation` helper throws `OutOfMemoryError` (that part, `check_out_of_memory`, was the `"Java heap space"` source in <LessonLink to="jvm/runtime-data-areas/the-heap">The heap</LessonLink>).
+- `mem_clear` zeroes everything after the header.
+- `finish` writes the mark word, then the class pointer with a *release store*: a store that becomes visible only after all of this thread's earlier stores. That matters for *concurrent collectors*: garbage-collector threads that run at the same time as your program's threads and may walk heap memory object by object. They treat an object whose class pointer is still null as "not finished yet" and skip it (in G1 21, for example, the card-scanning code in [heapRegion.inline.hpp lines 358–366](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/heapRegion.inline.hpp#L358-L366) does exactly that), so they must never see the class pointer before the zeroed body.
+
+From the bytecode `new` to here: `new` → `TemplateTable::_new` (fast path) or `InterpreterRuntime::_new` → `InstanceKlass::allocate_instance` → `CollectedHeap::obj_allocate` → `MemAllocator::allocate` → `mem_clear` + `finish`. None of it runs a line of your Java code: that starts only with `invokespecial <init>`.
+
+<DeepDive title="What the JIT compilers do instead">
+
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "HotSpot (jdk-21.0.11-ga): opto/macro.cpp PhaseMacroExpand::expand_allocate_common", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L1188" }}>
+
+Hot methods are compiled to machine code by HotSpot's JIT (just-in-time) compilers, C1 and C2, which generate their own inline version of the same allocation sequence instead of using the interpreter's template: C1 in [`LIRGenerator::new_instance` (c1_LIRGenerator.cpp lines 652–673)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/c1/c1_LIRGenerator.cpp#L652-L673), which also checks the layout helper's slow-path bit, and C2 in [`PhaseMacroExpand::expand_allocate_common` (macro.cpp line 1188)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L1188). C2 can go further: if it proves an object never escapes the compiled method, it may not allocate it at all and keep its fields in registers ("escape analysis" and "scalar replacement", [`PhaseMacroExpand::scalar_replacement`, macro.cpp line 680](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L680)). Your program can't observe the difference; the order of initializers and constructors is the same. The details are in <LessonLink to="jvm/the-execution-engine/what-the-jit-optimizes">What the JIT optimizes</LessonLink>.
+
+</Impl>
+
+</DeepDive>
+
+<Note title="Version note">
+
+Everything in this layer is HotSpot in OpenJDK 21 and can change. One change is already on its way: **compact object headers** shrink the header to 8 bytes (experimental in JDK 24, [JEP 450](https://openjdk.org/jeps/450); a product feature in JDK 25, [JEP 519](https://openjdk.org/jeps/519), but still opt-in with `-XX:+UseCompactObjectHeaders`; on by default from JDK 27, [JEP 534](https://openjdk.org/jeps/534)), so the header-writing part of this code differs in newer JDKs. The <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout">Object memory layout</LessonLink> lesson has the details. The Java-level order (zero, then the constructor chain) is specified and doesn't change.
+
+</Note>
+
+<Recap>
+
+- HotSpot's interpreter has a fast path for `new`: class resolved and initialized → bump-allocate in the thread's buffer → zero the fields → mark word → class pointer (last).
+- Anything unusual goes to `InterpreterRuntime::_new` → `allocate_instance` → `MemAllocator`, which does the same in C++ and throws `OutOfMemoryError` if the heap is full.
+- Your constructor code starts only after all of that, with `invokespecial`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, traps and failure modes">
+
+### What a `new` costs
+
+- **Allocation is cheap in HotSpot**: on the fast path, a pointer bump plus zeroing proportional to the object's size (HotSpot implementation; lesson 4 measures it). The expensive part of `new` is usually **your constructor chain**: every initializer and constructor body of every superclass runs for every object.
+- **The first `new` of a class** can be expensive: it may load, link and initialize the class and its superclasses (the class loader chapter).
+- **Every object will later cost the garbage collector some work**: unreachable objects are cheap to drop, but they still filled the young generation. That's chapter 6.
+
+### Trap 1: overridable calls in constructors
+
+Meera's bug. A superclass constructor runs before the subclass's fields are initialized, and dynamic dispatch still applies. Don't call non-`private`, non-`final`, non-`static` methods from a constructor.
+
+### Trap 2: letting `this` escape
+
+<Scenario title="Ashwin's ghost subscriber">
+
+Ashwin's newsletter feature keeps every `Subscriber` in a global registry, and the base constructor adds `this` to it, so no subclass can forget. The `EmailSubscriber` constructor validates the address and throws for a bad one. A few days later, the mailer crashes on a subscriber whose email is `null`, even though `email` is a `final` field that's always set in the constructor.
+
+</Scenario>
+
+<ThinkFirst answer={<>Two entries, and the second one's email is <code>null</code>. The constructor for <code>"rahul"</code> threw, but only after <code>Subscriber()</code> had already added <code>this</code> to the registry. The real run below shows it.</>}>
+
+In the program below, after `new EmailSubscriber("rahul")` throws, how many entries does the registry hold, and what is their email?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/ThisEscape.java" output />
+
+The constructor for `"rahul"` threw, so `new` never returned a reference. But `Subscriber()` had already stored `this` in the registry, before `EmailSubscriber`'s part ran. The registry now holds an object that will never be finished: its `final` `email` is `null` forever. This is called a **<Term id="this-escape">this-escape</Term>**: a reference to the object leaves the constructor before construction is complete.
+
+`javac` in JDK 21 can warn about it with the lint option `-Xlint:this-escape`. This program runs the real `javac` on a similar public class:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/ThisEscapeLint.java" output />
+
+The lint has a deliberately narrow scope: it checks only constructors that a subclass in *another* package could call, meaning `public` or `protected` constructors of `public`, non-`final` classes, because that's where a stranger's subclass could be hurt. Run on Ashwin's `ThisEscape.java` itself, whose classes are package-private nested classes, the same `javac -Xlint:this-escape` prints no warning at all. So a silent lint doesn't prove a class is safe.
+
+The fix: register the object **after** it's constructed, from the code that called `new` (or from a static factory method that constructs, then registers).
+
+<Preview to="concurrency/the-shared-state-problem/the-java-memory-model-and-happens-before">
+
+With threads, this-escape is worse. The Java Memory Model promises other threads the correct values of an object's `final` fields only if they get the reference after the constructor finished: *"A thread that can only see a reference to an object after that object has been completely initialized is guaranteed to see the correctly initialized values for that object's final fields."* (JLS §17.5). Leak `this` from the constructor and that promise is gone. The Concurrency module explains why.
+
+</Preview>
+
+### Failure modes at `new`
+
+| What you see | Thrown by | Why | Where it's explained |
+|---|---|---|---|
+| `OutOfMemoryError: Java heap space` | `new` (allocation) | no room on the heap, even after GC; thrown before the arguments are evaluated (JLS §15.9.4) | <LessonLink to="jvm/runtime-data-areas/the-heap">The heap</LessonLink> |
+| `ExceptionInInitializerError`, then `NoClassDefFoundError: Could not initialize class` | `new` (class initialization) | the class's static initializer threw on the first `new` | <LessonLink to="jvm/the-class-loader-subsystem/initialization-edge-cases">Initialization edge cases</LessonLink> |
+| `NoClassDefFoundError` | `new` (resolution) | the class was present when compiling but is missing at run time | <LessonLink to="jvm/the-class-loader-subsystem/linking-preparation-and-resolution">Linking: preparation and resolution</LessonLink> |
+| `InstantiationError` / `InstantiationException` | `new` on an abstract class (stale class file) / reflection | abstract classes and interfaces can't be instantiated | Layer 6 |
+| Any exception from your constructor or an initializer | `invokespecial <init>` | the chain stops; `new` never returns the reference | Layer 6 and Trap 2 |
+
+<Recap>
+
+- The real cost of `new` is mostly your constructors, plus GC later; HotSpot's allocation itself is cheap.
+- Never call overridable methods or publish `this` from a constructor; register objects after `new` returns.
+- `new` can fail at class initialization, at allocation, or inside a constructor, and each failure has its own exception.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll meet this">
+
+### Objects created without their constructors: deserialization
+
+<Scenario title="Rahul's lost view counter">
+
+Rahul caches `Book` objects by serializing them with Java serialization and storing the bytes in a cache server (Redis, which you'll meet much later in the course; any byte store would do). After a cache round trip, every book's `views` counter is 0, even though the field is declared `transient int views = 7;` and "the initializer always runs". And the `sku` set by the catalog importer comes back as `"SKU-unset"`.
+
+</Scenario>
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/Deserialize.java" output />
+
+During `readObject()` the line `Book(String) runs` is **missing**, while `Item() runs` is printed. The serialization specification describes exactly this:
+
+<Spec source={{ label: "Java Object Serialization Specification (Java SE 21) §3.1 The ObjectInputStream Class", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/input.html#the-objectinputstream-class" }}>
+
+*"For serializable objects, the no-arg constructor for the first non-serializable supertype is run. For serializable classes, the fields are initialized to the default value appropriate for its type. Then the fields of each class are restored by calling class-specific readObject methods, or if these are not defined, by calling the defaultReadObject method. Note that field initializers and constructors are not executed for serializable classes during deserialization."*
+
+</Spec>
+
+Every value in the `copy` line follows:
+
+- **`title=Dune pages=412`**: restored from the stream.
+- **`views=0`**: `transient`, so not in the stream; `Book` is serializable, so its initializer `= 7` doesn't run. It keeps the **default** value.
+- **`sku=SKU-unset`**: `Item` isn't serializable, so its state wasn't written. Its no-arg constructor ran, and so did its field initializer.
+
+How does the JDK run *only* `Item()` on a `Book`? It walks up to the first non-serializable superclass and finds its no-arg constructor. Actual source, OpenJDK 21:
+
+<SourceExcerpt id="reflectionfactory-serialization-ctor" title="jdk.internal.reflect.ReflectionFactory.newConstructorForSerialization (actual source)" />
+
+This is the forged `WrongInit` case from Layer 7, done on purpose. `generateConstructor(cl, constructorToCall)` has `MethodAccessorGenerator` write a small accessor class at run time. Its bytecode is `new Book`, `dup`, `invokespecial Item."<init>"`: allocate a `Book` (`cl`), run only `Item`'s constructor (`constructorToCall`). No Java source can express that, and in an ordinary class file the verifier would reject it, because the `<init>` invoked on a `new` object must be declared in that object's own class (JVMS §4.10.1.9). HotSpot 21 doesn't verify these generated reflection classes at all: [verifier.cpp lines 275–305](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/verifier.cpp#L275-L305) excludes every subclass of `MagicAccessorImpl`, *"the dynamically-generated bytecodes associated with the 1.4 reflection implementation"*. This is a classic source of bugs, and of security problems, because class invariants checked in constructors are never checked for deserialized objects. The <LessonLink to="language/java-io-and-serialization/serialization">Serialization lesson</LessonLink> covers `readObject` validation and the safer alternatives (JSON, records).
+
+### Frameworks call your constructors for you
+
+A look ahead: Spring and Jackson (a JSON library), which you'll meet in later modules, and many other frameworks create your objects with reflection. Here is a Spring *bean* (an object Spring creates and manages for you; the Spring module explains them), whose constructor prints who called it. Verified with Spring Framework 7.1.0:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/SpringCreates.java" output />
+
+Spring's `BeanUtils.instantiateClass` called `Constructor.newInstance`, which ran the normal chain: `source=postgres` shows the field initializer had run. So everything in this lesson applies to beans too: initializer order, defaults seen through overridable calls, and this-escape (a bean that registers `this` in its constructor is just as dangerous). You'll meet the container that does this in the <LessonLink to="spring/the-container/beandefinition">Spring module</LessonLink>.
+
+### Check your understanding
+
+<Quiz
+  id="new-dup"
+  options={[
+    { text: "Because invokespecial needs the reference twice: once for the class check and once for this", why: "The class check is done by new itself. invokespecial uses the reference once, as this." },
+    { text: "Because the constructor consumes one reference as this and returns void, so a second copy is needed to store or use the object", correct: true, why: "Exactly: after invokespecial, only the dup'd copy is left on main's operand stack, and astore (or pop, if the result is unused) takes it." },
+    { text: "Because new pushes an uninitialized reference that must be copied into an initialized one", why: "There is no copying of the object. dup copies the reference; the verifier changes its type in place once <init> has run." }
+  ]}
+>
+
+`Book b = new Book("Dune");` compiles to `new`, `dup`, `ldc`, `invokespecial`, `astore_1`. Why the `dup`?
+
+</Quiz>
+
+<Quiz
+  id="new-order"
+  options={[
+    { text: "The subclass's field initializers", why: "They run after the superclass constructor has returned (JLS §12.5 step 4 comes after step 3)." },
+    { text: "The superclass constructor chain, up to Object.<init>", why: "Close, but something happens even before that." },
+    { text: "Allocation of the whole object with every field set to its default value", correct: true, why: "new allocates and zeroes before any constructor or initializer runs. That's why the overridden method saw 0 and null." }
+  ]}
+>
+
+`OrderShipped`'s class is already initialized. For `new OrderShipped("BK-1042")`, which of these happens **before any constructor or initializer code** of `Notification` or `OrderShipped` runs?
+
+</Quiz>
+
+<Quiz
+  id="new-final-constant"
+  options={[
+    { text: "0, because the field initializer hasn't run yet", why: "That's true for items, but maxRetries is a constant variable: javac inlined 5 into render(), as the javap listing shows." },
+    { text: "5, because javac replaced the read of the constant variable with its value", correct: true, why: "The real run printed 'retries 5' from inside Notification(). There's no getfield maxRetries in render()." },
+    { text: "It throws, because a final field can't be read before it's assigned", why: "Java never checks that at run time. The real run printed 'order null' for the final field orderId." }
+  ]}
+>
+
+In `DefaultsTrap`, `private final int maxRetries = 5;` is printed from the superclass constructor through the overridden `render()`. What does it show?
+
+</Quiz>
+
+<Quiz
+  id="new-deserialize"
+  options={[
+    { text: "Book(String) and Item() both run, then the fields are overwritten from the stream", why: "The real run printed only 'Item() runs' during readObject()." },
+    { text: "Only Item(), the no-arg constructor of the first non-serializable superclass; Book's initializers don't run", correct: true, why: "That's the serialization specification's rule, and why views came back 0 and sku came back SKU-unset." },
+    { text: "No constructor at all runs", why: "Item() did run: the first non-serializable superclass must have an accessible no-arg constructor, and it is called." }
+  ]}
+>
+
+`Book implements Serializable` extends `Item`, which isn't serializable. Which constructor code runs during `readObject()`?
+
+</Quiz>
+
+<Quiz
+  id="new-spot-the-bug"
+  kind="Spot the bug"
+  options={[
+    { text: "Nothing: the registry gets only fully built objects, because new returns only after the constructor finishes", why: "new does return only after the constructor, but the constructor itself handed this to the registry earlier. The real ThisEscape run left an object with email=null in the registry." },
+    { text: "Subscriber() stores this before EmailSubscriber's part has run, so a failing or slow subclass constructor leaves a half-built object in the registry", correct: true, why: "That's a this-escape. Register from the caller after new returns, or from a static factory method." },
+    { text: "REGISTRY.add(this) doesn't compile in a constructor, because this isn't initialized yet", why: "It compiles and runs: after super() has returned, this may be used freely. The verifier only forbids using it before the superclass constructor call." }
+  ]}
+>
+
+```java
+static final List<Subscriber> REGISTRY = new ArrayList<>();
+static class Subscriber {
+    Subscriber() { REGISTRY.add(this); }
+}
+static class EmailSubscriber extends Subscriber {
+    private final String email;
+    EmailSubscriber(String email) {
+        if (!email.contains("@")) throw new IllegalArgumentException(email);
+        this.email = email;
+    }
+}
+```
+
+What's wrong with this design?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Walk me through what happens when Java executes new Book(&quot;Dune&quot;)." level="Senior" followUp="Where can this fail, and with which exception?">
+
+At the bytecode level it's `new`, `dup`, the arguments, `invokespecial Book.<init>`. `new` resolves the class, initializes it if this is its first active use (superclasses first, running their static initializers), allocates memory on the heap for all instance fields including inherited ones, sets them to default values, and pushes a reference that the verifier types as "uninitialized". In HotSpot that's usually a bump allocation in the thread's TLAB, explicit zeroing, then the header: mark word and class pointer. `dup` keeps a second reference because the constructor consumes one and returns void. Then `invokespecial` runs the constructor chain per JLS §12.5: each constructor first calls `this(...)` or `super(...)` up to `Object.<init>`; then, on the way back down, each class runs its field initializers and instance initializer blocks in source order, then the rest of its constructor body. Only after the outermost `<init>` returns may the reference be used.
+
+For the follow-up: class resolution or initialization errors (`NoClassDefFoundError`, `ExceptionInInitializerError`), `OutOfMemoryError` at allocation (before the arguments are evaluated), and any exception thrown by an initializer or constructor, in which case `new` never yields a reference.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why is calling an overridable method from a constructor considered a bug?" level="Mid" followUp="Why did a final int field show its real value in that situation while a final String from a method call showed null?">
+
+Because the superclass constructor runs before the subclass's field initializers and constructor body, but Java still dispatches to the subclass's override (JLS §12.5 says so explicitly, unlike C++). The override then sees the subclass's fields at their default values (0, false, null), even `final` ones. The fix is to call only `private`, `static` or `final` methods from constructors, or to move the work into a method called after construction.
+
+For the follow-up: `final int maxRetries = 5` is a constant variable, so `javac` replaces every read of it with the value 5; the field is never read at run time. `final String region = String.valueOf("IN")` isn't a constant expression, so it's an ordinary field read, still `null` at that point.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the constructor chain">
+
+Without running it, write down the three lines this program prints:
+
+```java
+static class Shelf {
+    int capacity = 10;
+    Shelf() { System.out.println("Shelf(): " + label()); }
+    String label() { return "shelf of " + capacity; }
+}
+static class SciFiShelf extends Shelf {
+    String genre = "sci-fi";
+    SciFiShelf() { this(25); System.out.println("SciFiShelf(): " + label()); }
+    SciFiShelf(int capacity) { System.out.println("SciFiShelf(int): " + label()); this.capacity = capacity; }
+    @Override String label() { return genre + " shelf of " + capacity; }
+}
+// main: new SciFiShelf();
+```
+
+<Hint n={1}>`SciFiShelf()` delegates with `this(25)`. Which constructor calls `super()`, and therefore runs `genre = "sci-fi"`?</Hint>
+
+<Hint n={2}>When `Shelf()` calls `label()`, which class's `label()` runs, and which of `capacity` and `genre` has been initialized by then?</Hint>
+
+<Solution>
+
+The real run:
+
+<CodeExample src="jvm/objects-inside-the-jvm/what-new-really-does/ExerciseOrder.java" output />
+
+1. `new SciFiShelf()` → `SciFiShelf()` → `this(25)` → `SciFiShelf(int)` → implicit `super()` → `Shelf()` → `Object()`.
+2. `Shelf`'s initializer sets `capacity = 10`; `Shelf()`'s body calls the **overridden** `label()`: `genre` is still `null` → `null shelf of 10`.
+3. Back in `SciFiShelf(int)`: it called `super()`, so it runs `genre = "sci-fi"`, then its body prints `sci-fi shelf of 10` and sets `capacity = 25`.
+4. Back in `SciFiShelf()`: its rest of body prints `sci-fi shelf of 25`. It ran no initializers itself.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`class Item  { int stock = 1;  Item() { … } }
+class Book extends Item {
+    String title = "untitled";  { … }  int pages = 100;
+    Book(String title) { super(); …; this.title = title; … }
+}
+class Ebook extends Book {
+    int sizeMb = 1;
+    Ebook(String title) { this(title, 2); … }
+    Ebook(String title, int sizeMb) { super(title); …; this.sizeMb = sizeMb; … }
+}
+
+Ebook e = new Ebook("Emma");`}>
+
+1. **javac:** `new Ebook`, `dup`, `ldc "Emma"`, `invokespecial Ebook."<init>":(Ljava/lang/String;)V`, `astore`.
+2. **`new`, class check (spec, JVMS §6.5 / §5.5):** resolve `Ebook`; if not initialized, initialize `Item`, then `Book`, then `Ebook` (their `<clinit>`s, once).
+3. **`new`, allocation (spec; HotSpot 21 detail):** room for `stock`, `title`, `pages`, `sizeMb`, from the heap (HotSpot: the thread's TLAB). All fields zeroed: `0, null, 0, 0`. HotSpot writes the mark word and class pointer. An "uninitialized Ebook" reference is pushed.
+4. **`dup`, `ldc`, `invokespecial`:** frame `Ebook.<init>(String)`, `this` = the new object.
+5. **Chain up (JLS §12.5 steps 2–3):** `this(title, 2)` → `Ebook.<init>(String,int)` → `super(title)` → `Book.<init>(String)` → `super()` → `Item.<init>()` → `Object.<init>()`, which returns at once.
+6. **Down again (steps 4–5):** `Item`: initializer `stock = 1`, body. `Book`: `title = "untitled"`, the block, `pages = 100`, body sets `title = "Emma"`. `Ebook(String,int)`: `sizeMb = 1`, body sets `sizeMb = 2`. `Ebook(String)`: its rest of body only, no initializers.
+7. **Back in main:** the verifier now types the reference as `Ebook`; `astore` stores it in `e`. Every field went default → initializer → constructor.
+
+Check yourself with the visualization's preset **"this(...): initializers run once"**.
+
+</TraceThisLine>
+
+<Summary>
+
+- `new C(...)` is `new` + `dup` + arguments + `invokespecial C.<init>`. `new` initializes the class if needed, **allocates the whole object and sets every field to its default value**, and pushes an "uninitialized" reference; `dup` keeps a copy because the constructor consumes one and returns void.
+- Constructors (`<init>`) run as a **chain**: each starts with `this(...)` or `super(...)`, up to `Object`. Then each class, from the top down, runs its **field initializers and initializer blocks in source order**, then the rest of its constructor body (JLS §12.5). A `this(...)` constructor runs no initializers itself.
+- An overridable method called from a superclass constructor sees subclass fields at their **defaults**, even `final` ones (constant variables excepted: `javac` inlines them).
+- The **verifier** refuses any use of an object before its `<init>`, and any constructor that skips `super()`/`this()`.
+- **HotSpot 21:** fast path in the interpreter: class initialized? → TLAB bump → zero fields → mark word → class pointer last; slow path `InterpreterRuntime::_new` → `allocate_instance` → `MemAllocator`.
+- Don't let `this` escape a constructor. Reflection runs the normal chain; **deserialization skips** the constructors and initializers of serializable classes.
+
+</Summary>
+
+</Layer>

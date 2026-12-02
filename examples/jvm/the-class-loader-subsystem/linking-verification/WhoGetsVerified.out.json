@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/linking-verification/WhoGetsVerified.java",
+  "command": "java -XX:+UnlockDiagnosticVMOptions -XX:+PrintFlagsFinal WhoGetsVerified.java | grep -E 'BytecodeVerification'",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:06:58.892Z",
+  "exitCode": 0,
+  "stdout": "     bool BytecodeVerificationLocal                = false                                  {diagnostic} {default}\n     bool BytecodeVerificationRemote               = true                                   {diagnostic} {default}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

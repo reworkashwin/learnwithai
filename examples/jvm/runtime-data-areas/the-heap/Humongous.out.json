@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/the-heap/Humongous.java",
+  "command": "javac Humongous.java   (JDK 21.0.11)\n$ java -Xmx64m -cp <classes> Humongous   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:48:00.923Z",
+  "exitCode": 0,
+  "stdout": "1 MB arrays:   31 fit, about 31 MB of data\n256 KB arrays: 190 fit, about 47 MB of data\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "exact counts depend on the JVM build and GC ergonomics; on HotSpot 21 with G1 the 1 MB run consistently fits about half as much data"
+}

@@ -1,0 +1,521 @@
+<Layer n={1} title="&quot;I installed Java, so why doesn't javac work?&quot;">
+
+<Scenario title="Rahul's first day">
+
+On his first day at Bookshelf, Rahul searches "download Java", installs the first thing he finds, and types:
+
+```bash
+java -version     # works
+javac Hello.java  # zsh: command not found: javac
+```
+
+Java is installed… but the compiler isn't there. Meanwhile, in the operations channel, someone asks: *"Our production Docker image includes the full JDK: 300+ MB. Do the servers really need a compiler?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Because "Java" isn't one thing. Some downloads contain only what's needed to <strong>run</strong> Java programs; others also contain the tools to <strong>develop</strong> them. Rahul installed a runtime: it has the <code>java</code> launcher and the JVM, but not the compiler.
+<br /><br />
+And the operations question is a real engineering trade-off: production servers only <em>run</em> code, so they don't need a compiler… but some JDK tools are very useful for diagnosing problems in production. We'll come back to that in Layer 9.
+</>}>
+
+How can `java` work but `javac` be missing? And what do you think production servers actually need: to compile code, to run it, or both?
+
+</ThinkFirst>
+
+You'll hear three acronyms for this: **JVM**, **JRE** and **JDK**. They sound similar, they're nested inside each other, and people mix them up constantly. Let's untangle them for good.
+
+</Layer>
+
+<Layer n={2} title="The idea: three boxes, one inside the other">
+
+<Analogy
+  title="A restaurant kitchen"
+  breaks={<>The boxes aren't fixed sizes: since Java 9 you can build a runtime containing only the parts of the library your program uses (Layer 5 does exactly that). And modern JDKs don't ship a separate "JRE" download any more; the runtime is something you assemble or get from a vendor's build.</>}
+>
+
+- The **cook** reads recipes and cooks. Without ingredients, the cook can't make much.
+- The **cook plus a fully stocked pantry** (flour, spices, sauces…) can cook any recipe that's handed in.
+- A **full professional kitchen** has the cook, the pantry, **and** a workshop for *writing and testing new recipes*:
+  - a **recipe writer** who turns your draft into the cook's exact format: `javac`, turning `.java` into `.class`;
+  - a **tasting spoon** to try one step at a time before writing a whole recipe: `jshell`;
+  - a **packing station** that boxes finished recipes for delivery: `jar`;
+  - an **inspector** who can walk into a busy kitchen and report what every cook is doing right now: `jcmd` and `jstack` on a running JVM.
+
+</Analogy>
+
+| Box | What's inside | Analogy | Who needs it |
+|---|---|---|---|
+| **JVM** | The virtual machine: loads, verifies and executes bytecode, manages memory | The cook | Nobody uses it alone |
+| **<Term id="jre">JRE</Term>** | JVM **+** the Java class library (`String`, `ArrayList`, `HttpClient`, …) | Cook + pantry | Anyone who **runs** Java programs |
+| **<Term id="jdk">JDK</Term>** | JRE **+** development tools: <Term id="javac">javac</Term>, `jar`, `javap`, `jshell`, <Term id="jlink">jlink</Term>, `jcmd`, … | The whole professional kitchen | Anyone who **builds** Java programs |
+
+Each box contains the previous one:
+
+<Figure caption="Three nested boxes. Read from the inside out: the JVM alone runs bytecode; add the class library and you have a runtime (JRE) that can run programs; add the development tools and you have a JDK that can also build them. Each outer box contains everything inside it.">
+<div role="img" aria-label="Nested boxes: the JDK box contains development tools and the JRE box; the JRE box contains the Java class library and the JVM box; the JVM box contains class loading, verification, the interpreter and JIT, and the garbage collector." style={{ border: "2px solid var(--accent)", borderRadius: 14, padding: 14 }}>
+  <strong>JDK</strong>: development tools (javac, jar, javap, jlink, jshell, jcmd…)
+  <div style={{ border: "2px solid var(--tip)", borderRadius: 12, padding: 12, marginTop: 10 }}>
+    <strong>JRE</strong>: Java class library (java.lang, java.util, java.net, java.sql…)
+    <div style={{ border: "2px solid var(--c-stack)", borderRadius: 10, padding: 10, marginTop: 10 }}>
+      <strong>JVM</strong>: class loading, verification, interpreter + JIT, garbage collector
+    </div>
+  </div>
+</div>
+</Figure>
+
+So Rahul installed a JRE-style runtime: the cook and the pantry, but not the workshop with `javac`.
+
+<Recap>
+
+- **JVM** = runs bytecode. **JRE** = JVM + class library = can run programs. **JDK** = JRE + tools = can build programs.
+- Developers install a **JDK**. Servers only need a **runtime**.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Which commands come from where">
+
+When you install a JDK, its `bin` directory contains dozens of tools. You'll use some of them daily:
+
+| Command | What it does | Part of |
+|---|---|---|
+| `java` | Starts a JVM and runs a program | runtime (and JDK) |
+| `javac` | Compiles `.java` → `.class` | JDK only |
+| `jar` | Packages class files into a `.jar` archive | JDK only |
+| `javap` | Disassembles class files (you used its output in earlier lessons) | JDK only |
+| `jshell` | Interactive Java console: try a line of code instantly | JDK only |
+| `jlink` | Builds a custom, smaller runtime | JDK only |
+| `jcmd`, `jstack`, `jmap`, `jfr` | Inspect and diagnose a running JVM | JDK only |
+
+Here's a program that inspects the Java installation it's running on. It's compiled with `javac` and run from the class path with `java -cp`, like a normal application.
+
+<ThinkFirst answer={<>
+Most people guess "yes, a JDK contains all its modules, so all of them are loaded". The output shows two different numbers: the JDK <em>contains</em> 69 modules, but only 62 were <em>resolved</em> (set up for use) in this run. A module being on disk and a module being part of the running program are different things, which is exactly what makes custom runtimes possible.
+</>}>
+
+A JDK contains dozens of modules. When you start a small program from the class path, do you think the JVM sets up every one of them, or only some?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/the-big-picture/jdk-vs-jre-vs-jvm/WhatIsInstalled.java" output />
+
+Reading the output:
+
+- **`java.home`** is the folder of the running Java installation.
+- **The `release` file** at the top of every JDK records its exact version and who built it (here: Homebrew's build of 21.0.11).
+- **Modules:** since Java 9, the class library is split into **modules** such as `java.base` (the core: `java.lang`, `java.util`…), `java.sql` and `java.net.http`. Two different counts appear:
+  - **69 modules in the image**: everything this JDK contains (the same list `java --list-modules` prints).
+  - **62 resolved at startup**: *resolved* means the module system found the module, checked what it depends on, and made it part of this run. The other 7 are on disk but unused.
+
+<DeepDive title="Why 62 and not 69: the default root modules">
+
+<Fidelity level="impl" label="OpenJDK 21" /> When the main class comes from the class path, the `java.lang.module` Javadoc says the default set of *root modules* (the modules resolution starts from) *"is implementation specific"*. For the JDK it describes that set as every system module *"that exports at least one package without qualification"*: a module **exports** a package when it makes that package's public classes usable by other modules, and an **unqualified** export is one open to every module, not only to a named list of friends. The JDK then adds every module those roots require.
+
+The 7 left out here are:
+
+- modules that export no public API, such as `jdk.jcmd` (it only contains the `jcmd` tool) and some JVM-internal modules;
+- `java.se`, an **aggregator** module: it contains no packages of its own and only exists to require the whole Java SE platform in one line;
+- the incubator module `jdk.incubator.vector`, which is never resolved unless you ask for it (you'll meet incubator modules in the version-history lesson).
+
+</DeepDive>
+- **`jdk.compiler`** is the module that contains `javac`. Its presence is what makes this a *development* kit. (As the next lesson shows, it is even loaded by a different class loader than core modules like `java.logging` and `java.xml`: the application class loader rather than the JVM's built-in bootstrap loader.)
+
+<WhatIf q="you have several JDKs installed?">
+
+That's very common: different projects need different versions. The machine used to build this course has several, from JDK 11 to JDK 27. Which `java` runs depends on your `PATH` and `JAVA_HOME` settings. On macOS, `/usr/libexec/java_home -V` lists every installed JDK, and `java -version` tells you which one your terminal is using right now. A surprising number of "it doesn't work" problems are really "a different JDK than you thought".
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={4} title="Inside a JDK directory">
+
+Let's open the JDK folder itself (on this machine, `…/openjdk@21/21.0.11/…/Home`):
+
+| Path | What's there |
+|---|---|
+| `bin/` | The command-line tools: `java`, `javac`, `jar`, `jshell`, `jlink`, `jcmd`, ~30 in total |
+| `lib/modules` | **The entire Java class library** in one compact file (a "jimage"), about 140 MB here |
+| `lib/server/libjvm.dylib` | **The JVM itself**: HotSpot, as a native library (`libjvm.so` on Linux, `jvm.dll` on Windows) |
+| `lib/server/classes.jsa` | HotSpot's **class data sharing (CDS) archive**: core classes already parsed and laid out the way the JVM needs them, about 14 MB here. At startup HotSpot maps this file into memory instead of parsing those classes from `lib/modules` |
+| `jmods/` | The modules again, in a format `jlink` uses to build custom runtimes (69 files here) |
+| `conf/` | Configuration: security settings, logging, network defaults |
+| `release` | The version information we read above |
+| `legal/` | Licenses of the components |
+
+Two things surprise most people:
+
+1. **The JVM is just a library file.** When you run `java`, the small launcher program loads `libjvm` and starts it inside the same process. (That's an implementation detail of HotSpot-based JDKs, which is almost every JDK you'll install; the specification doesn't say how a JVM is packaged.)
+2. **The class library is one file.** Before Java 9, it was a famous JAR called `rt.jar`. Java 9 replaced it with the modular `lib/modules` image (JEP 220).
+
+<Recap>
+
+- `bin/` has the tools, `lib/modules` holds the class library, `lib/server/libjvm` is the JVM, and (in HotSpot) `lib/server/classes.jsa` holds pre-parsed core classes for fast startup.
+- Since Java 9 the class library is organized into **modules**, which is what makes custom runtimes possible.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Build your own runtime, step by step">
+
+Since Java 9, you don't have to ship the whole JDK, or even a whole JRE. `jlink` assembles a runtime containing **only the modules you need**. This program does the whole process using the JDK's own tools, called from Java code.
+
+<ThinkFirst answer={<>
+Most people guess somewhere around half the JDK, or "a few MB". The real answer on this machine is about <strong>40 MB</strong>, against about <strong>331 MB</strong> for the full JDK: roughly an eighth. Most of a JDK is things a runtime for one program doesn't need: the other 68 modules, the development tools, header files, man pages and debug information. What remains is mostly the JVM itself (<code>libjvm</code>) and <code>java.base</code>.
+</>}>
+
+The full JDK on this machine is about 331 MB. A runtime that contains only the JVM and the `java.base` module: how big do you think it will be?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/the-big-picture/jdk-vs-jre-vs-jvm/TinyRuntime.java" output />
+
+The program is longer than most in this course, but only a few lines matter: the two `ToolProvider.findFirst(...)` calls (steps 2 and 3 below), the `ProcessBuilder` that starts the new runtime's `bin/java` (step 4), and the `println` lines that report what's in the runtime. The rest is file handling and cleanup.
+
+<Steps>
+<Step title="Write a tiny program">
+
+**What happens:** The program writes `Hello.java` into a temporary folder.
+
+**Why:** We need something to run on the new runtime, and it should only use `System.out.println`, which lives in the core module `java.base`.
+
+**What changed:** One source file exists on disk. Nothing is compiled yet.
+
+**Notice:** Because `Hello` needs nothing outside `java.base`, a runtime with only `java.base` will be enough.
+
+</Step>
+<Step title="Compile it with javac">
+
+**What happens:** `ToolProvider.findFirst("javac")` finds the compiler inside this JDK, and running it produces `Hello.class`.
+
+**Why:** A runtime can't compile, so we compile with the full JDK first, exactly as a CI server would.
+
+**What changed:** `Hello.class` now exists next to `Hello.java`.
+
+**Notice:** This is what the `javac` command does too: the command is a thin wrapper around this same tool.
+
+</Step>
+<Step title="Link a runtime with jlink">
+
+**What happens:** `jlink --add-modules java.base` builds a new folder, `runtime/`. `--strip-debug`, `--no-header-files` and `--no-man-pages` drop things a production runtime doesn't need. Exit code 0 means success.
+
+**Why:** jlink only copies the modules you name (plus anything they require; `java.base` requires nothing), together with the JVM and the native libraries those modules need.
+
+**What changed:** `runtime/` has its own `bin/java`, a `lib/server` folder with the JVM itself (`libjvm.dylib` on this Mac), and a `lib/modules` image that holds only `java.base`: about 23 MB, against about 134 MB for the full JDK's `lib/modules`.
+
+**Notice:** It's the same HotSpot JVM; what shrank is mostly the class library. Notice also what's *missing* from `lib/server`: there's no `classes.jsa`. jlink doesn't create a CDS archive unless you ask with `--generate-cds-archive`, so this runtime parses its startup classes instead of mapping them.
+
+</Step>
+<Step title="Run the program on the new runtime">
+
+**What happens:** The new runtime's own `bin/java` runs `Hello`, which prints its message. Asked with `--list-modules`, the runtime reports exactly one module, `java.base@21.0.11`.
+
+**Why:** `bin/java` in the new folder starts a JVM that can only see the modules in *its own* `lib/modules`.
+
+**What changed:** Nothing on disk. We've proved the runtime works on its own.
+
+**Notice:** Its `bin` folder has only `java` and `keytool`. There's no `javac` in sight: it's a runtime, not a development kit.
+
+</Step>
+<Step title="Compare the sizes">
+
+**What happens:** The program adds up the size of every file in each folder.
+
+**Why:** Size is the reason to build a custom runtime in the first place: smaller container images, faster downloads.
+
+**What changed:** Nothing; we're only measuring.
+
+**Notice:** About **40 MB** instead of about **331 MB** for the full JDK on this machine. Your exact numbers will differ by platform and build.
+
+</Step>
+</Steps>
+
+If a program also used, say, `java.sql`, you'd add that module too: `--add-modules java.base,java.sql`. The `jdeps` tool can list the modules a JAR needs.
+
+<WhatIf q="a program needs a module the runtime doesn't have, or crashes inside the JDK?">
+
+This program builds the same `java.base`-only runtime with `--strip-debug`, then runs two small programs on it. `Report` uses `java.sql.Connection`; `Parse` calls `Integer.parseInt("twelve")`, which throws inside the JDK. The lines that matter are the two text blocks (the programs being tested) and the three `run(...)` calls at the end; the rest is the same setup as before.
+
+<ThinkFirst answer={<>
+It starts, and fails later. The JVM doesn't check at startup that every class your code mentions exists: it loads classes lazily, the first time they're needed. So <code>Report</code> prints its first line and only fails when it reaches <code>java.sql.Connection</code>. The tempting guess is "the JVM will refuse to start", because that's what a missing module would do in a fully modular application, but a class-path application has no list of the modules it needs.
+</>}>
+
+`Report` is run on a runtime that has no `java.sql` module. Will it fail at startup, before printing anything, or later?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/the-big-picture/jdk-vs-jre-vs-jvm/TinyRuntimeLimits.java" output />
+
+Two lessons in one output:
+
+- **A missing module fails late.** `Report` *starts* fine and prints its first line. Only when it reaches the line that needs `java.sql.Connection` does the JVM look for the class, fail, and throw `NoClassDefFoundError`, caused by a `ClassNotFoundException`. A runtime that's too small doesn't fail at startup; it fails the first time the missing code path runs, which might be days later in production.
+- **`--strip-debug` hides JDK line numbers.** On the full JDK the stack trace says `Integer.java:662`; on the stripped runtime the same JDK frames say `(Unknown Source)`, because jlink removed the debug information from the JDK's classes. Your own class keeps its line numbers (`Parse.java:3`), because jlink only rewrote the runtime's modules, not your class path.
+
+</WhatIf>
+
+<Recap>
+
+- `jlink` copies the JVM plus only the modules you name into a new runtime folder with its own `bin/java`.
+- A `java.base`-only runtime is about an eighth of the JDK here, and has no `javac`.
+- Forget a module and the program fails with `NoClassDefFoundError` when it first needs that module, not at startup. `--strip-debug` saves space but costs line numbers in JDK stack frames.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The tools are Java programs too">
+
+<Fidelity level="impl" label="OpenJDK 21" /> `ToolProvider` (`java.util.spi.ToolProvider`) in the example isn't a trick: in OpenJDK, most JDK tools are written in **Java**. `javac` is a Java program in the module `jdk.compiler`; `jlink`, `jar` and `javap` are Java programs too. The `javac` command you type is a small launcher that starts a JVM and runs the compiler's `main` method.
+
+This explains a few things you'll notice:
+
+- Compiling is affected by JVM settings, like any other Java program (for example, a big project may need more memory for `javac`).
+- Build tools such as Maven and Gradle (in the build-tools module) usually don't start a `javac` process either. They call the compiler as a Java library, through a related API, `javax.tools.ToolProvider.getSystemJavaCompiler()`, inside a JVM they control (Gradle often in a separate long-lived "compiler daemon" JVM).
+- `java Hello.java` (running a source file directly, which this course's examples use) works because the `java` launcher can call the compiler in memory first. That's why it needs a JDK, not just a runtime.
+
+### What's in java.base
+
+The one module every runtime must have, `java.base`, contains the packages almost every program uses: `java.lang` (`String`, `Object`, `System`, `Thread`), `java.util` (collections), `java.io`/`java.nio` (files), `java.net` (sockets), `java.time`, and more. Things like `java.sql`, `java.net.http` and `java.desktop` are separate modules you add when needed.
+
+<Preview to="language/java-platform-module-system/why-modules">
+
+Modules aren't only for the JDK; your own applications can be modules too. Why modules exist, and how `module-info.java` declares what a module needs and exports, is covered in the Java language module.
+
+</Preview>
+
+Which module a class lives in is something your code can ask. Predict before you reveal:
+
+<PredictOutput
+  id="jdk-jre-which-module"
+  src="jvm/the-big-picture/jdk-vs-jre-vs-jvm/WhichModule.java"
+  options={[
+    { text: "java.base, java.sql, java.net.http, null", correct: true, why: "String is core (java.base); Connection and HttpClient live in their own platform modules, which is why a java.base-only runtime lacks them. WhichModule itself comes from the class path, so it's in the unnamed module, whose name is null." },
+    { text: "java.base, java.base, java.base, null", why: "Only the core packages (java.lang, java.util, java.io…) are in java.base. java.sql and java.net.http are separate modules you add with --add-modules." },
+    { text: "java.base, java.sql, java.net.http, WhichModule", why: "A class on the class path isn't in a named module. It belongs to the unnamed module, and Module.getName() returns null for it." }
+  ]}
+>
+
+What does this program print?
+
+</PredictOutput>
+
+<Recap>
+
+- `javac`, `jlink`, `jar` and `javap` are Java programs; the commands are small launchers that start a JVM to run them.
+- Build tools call the compiler as a library inside a JVM they control.
+- `java.base` holds the core packages; `java.sql`, `java.net.http` and others are separate modules.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Where the JVM lives while your program runs">
+
+When you start `java -cp app.jar com.bookshelf.Main`, here is what is in memory:
+
+- **One operating-system process**, started from the `java` launcher executable.
+- **The JVM library (`libjvm`) loaded into that process**, running its own native code: the interpreter, the JIT compilers, the garbage collectors.
+- **The class library**, loaded class by class as classes are needed, only the classes actually used, not all of them. In HotSpot with its default settings, most classes needed at startup are mapped from the CDS archive `lib/server/classes.jsa`; the rest are read from `lib/modules`. (In the next lesson's measurement, 441 of the 445 classes a Hello program loads come from the CDS archive.)
+- **Your classes**, loaded from the class path or the JAR.
+
+<Impl version="HotSpot (OpenJDK 21)">
+
+The `java` launcher locates `lib/server/libjvm`, loads it, and creates the JVM inside its own process through the JNI "invocation API". So the JVM isn't a separate background service that programs connect to: every `java` command creates its own fresh JVM, and it disappears when the program ends.
+
+</Impl>
+
+That's also why two Java programs never share memory or objects directly: they're two processes, each with its own JVM, its own heap and its own threads.
+
+<Recap>
+
+- One `java` command = one OS process = one JVM, loaded from `libjvm` and gone when the program ends.
+- Classes are loaded on demand; in HotSpot most startup classes come from the CDS archive.
+- Two Java programs never share a heap.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="How we got here: rt.jar, modules, and the end of the JRE download">
+
+<History title="From one big JRE to custom runtimes">
+
+- **Java 1.0 to Java 8:** Oracle (and Sun before it) offered two downloads: a **JRE** for end users (needed for Java applets and desktop apps in the browser era) and a **JDK** for developers. The class library was one huge file, `rt.jar`, and the tools lived in `tools.jar`.
+- **Java 9 (2017):** the platform was split into modules (JEP 261), and the runtime image was restructured: `rt.jar` and `tools.jar` were removed in favor of `lib/modules` (JEP 220). `jlink` arrived (JEP 282), so applications could carry exactly the runtime they need.
+- **Java 11 (2018):** Oracle's release notes state: *"In this release, the JRE or Server JRE is no longer offered. Only the JDK is offered. Users can use jlink to create smaller custom runtimes."*
+
+</History>
+
+<Recap>
+
+- Java 8 and earlier: separate JRE and JDK downloads, with the class library in `rt.jar`.
+- Java 9: modules, `lib/modules` and `jlink`. Java 11: Oracle stopped offering a JRE download.
+- "JRE" today means a runtime image (vendor-built or jlink-built), not a product you download from Oracle.
+
+</Recap>
+
+So when people say "JRE" today, they usually mean one of two things: a **vendor-built runtime image** (some distributions, such as Eclipse Temurin, still publish JRE builds for convenience), or **a runtime made with jlink** for one application. The *concept*, a JVM plus the class library without development tools, is as useful as ever.
+
+<DeepDive title="A few useful jlink options">
+
+- `--add-modules a,b,c`: the modules to include. Their dependencies are added automatically.
+- `--strip-debug`: removes debug information from classes, which makes them smaller.
+- `--no-header-files`, `--no-man-pages`: skip C headers and manual pages.
+- `--compress`: compresses resources inside the image.
+- `--launcher name=module/mainclass`: creates a ready-to-run start script for a modular application.
+
+</DeepDive>
+
+</Layer>
+
+<Layer n={9} title="Choosing what to install where: the trade-offs">
+
+| Where | What to install | Why |
+|---|---|---|
+| Your laptop | A full **JDK** | You compile, test, debug and inspect code |
+| Build/CI server | A full **JDK** | It compiles and packages the application |
+| Production server or container | A **runtime** (vendor JRE image or jlink-built) | It only runs the JAR. Smaller images download faster, and fewer tools mean less to patch and less an attacker could use |
+
+But there's a real trade-off in production. The diagnostic tools `jcmd`, `jstack` and `jmap` are **JDK** tools. When a production service hangs at 3 a.m. and you want a thread dump, a minimal runtime doesn't have them. Teams handle this in different ways: include `jdk.jcmd` in their jlink runtime, use a slightly larger image, or attach diagnostic tools from outside. You'll weigh this properly in the production-engineering module.
+
+<Mistake title="Installing a runtime on a developer machine">
+
+Exactly Rahul's problem: `javac`, `jshell` and IDE builds need a **JDK**. When you download Java for development, choose a JDK (for example Eclipse Temurin JDK, Amazon Corretto, Oracle JDK, or your package manager's `openjdk`).
+
+</Mistake>
+
+<Mistake title="JAVA_HOME pointing to a different version than java -version">
+
+Build tools often use `JAVA_HOME`, while your terminal uses whichever `java` is first on `PATH`. If they point to different JDKs, you can compile with one version and run with another, and get errors like `UnsupportedClassVersionError` from the previous lesson. Check both when something behaves strangely.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="In real projects">
+
+<Scenario title="Shrinking Bookshelf's container image">
+
+The operations team's question from Layer 1 has a standard answer. Bookshelf's Docker build uses **two stages**: the first starts from a JDK image, compiles and packages the JAR; the second starts from a small runtime image (or a jlink-built runtime) and copies in only the JAR. The Java part of the image shrinks from a full JDK (about 331 MB on the machine used for this course) to a runtime of a few tens of MB (40 MB for `java.base` alone, about 42 MB with `java.net.http` added, as in the exercise below), so the image downloads faster on every deployment and has fewer components to keep patched. The exact image size also depends on the base operating-system layer and the application JAR. You'll build exactly this in the Docker lesson.
+
+</Scenario>
+
+- **Spring Boot applications** run on a runtime; they're compiled and packaged with a JDK in CI.
+- **IDE settings** ("Project SDK" in IntelliJ) point to a JDK installation; that's how your IDE gets `javac` and the class library sources.
+- **Version files** such as `.java-version` or the Maven/Gradle toolchain settings pin which JDK a project builds with, so every developer and the CI server use the same one.
+
+<Preview to="production/containers/dockerfiles-for-java">
+
+Multi-stage Dockerfiles, layered JARs and jlink runtimes for real Spring Boot services are built step by step in the containers chapter.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="jdk-jre-which"
+  options={[
+    { text: "A JVM", why: "A JVM alone has no class library. Even System.out.println needs java.base." },
+    { text: "A runtime (JRE-style) with the modules the app uses", correct: true, why: "Production only runs the application, so a runtime is enough. It's smaller, and has fewer tools to patch or misuse." },
+    { text: "A full JDK, always", why: "It works, but it carries a compiler and many tools that production doesn't need. Teams sometimes keep diagnostic tools on purpose, but that's a deliberate trade-off." }
+  ]}
+>
+
+What does a production server need in order to run Bookshelf's already-compiled JAR?
+
+</Quiz>
+
+<Quiz
+  id="jdk-jre-javac"
+  options={[
+    { text: "jdk.compiler", correct: true, why: "javac lives in the jdk.compiler module. A runtime without it can't compile, which is why Rahul's install had java but not javac." },
+    { text: "java.base", why: "java.base is the core library every runtime has: java.lang, java.util and so on. It doesn't contain the compiler." },
+    { text: "lib/server/libjvm", why: "That's the JVM itself, which runs bytecode. It doesn't compile source code." }
+  ]}
+>
+
+Which part of a JDK makes it possible to compile `.java` files?
+
+</Quiz>
+
+<Quiz
+  id="jdk-jre-missing-module"
+  options={[
+    { text: "The runtime doesn't contain the java.sql module, so java.sql.Connection can't be found", correct: true, why: "jlink copied only java.base. The JVM looks for java.sql.Connection the first time the code needs it, can't find it, and throws NoClassDefFoundError (caused by ClassNotFoundException). Fix: --add-modules java.base,java.sql (jdeps --print-module-deps tells you the list)." },
+    { text: "The JAR was compiled for a newer Java version", why: "That would fail before main runs, with UnsupportedClassVersionError, not with NoClassDefFoundError on one particular class." },
+    { text: "The database driver JAR is missing from the class path", why: "java.sql.Connection is an interface in the JDK's java.sql module, not in a driver JAR. A missing driver shows up differently (for example \"No suitable driver\"), after Connection itself has loaded." },
+    { text: "--strip-debug removed the class", why: "--strip-debug removes only debug information such as line numbers; it never removes classes. That's why stripped runtimes show (Unknown Source) in stack traces but still run." }
+  ]}
+>
+
+Bookshelf's ops team builds a production runtime with `jlink --add-modules java.base --strip-debug …`. The service starts and logs "Bookshelf report starting", then the first report request fails with `java.lang.NoClassDefFoundError: java/sql/Connection`. What's the cause?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is the difference between the JDK, the JRE and the JVM?" level="Junior" followUp="Does Java 21 still ship a JRE?">
+
+The JVM executes bytecode: it handles class loading, verification, execution and memory management. The JRE is a JVM plus the Java class library, everything needed to run programs. The JDK is a JRE plus development tools such as `javac`, `jar`, `javap`, `jshell`, `jlink` and `jcmd`. Developers need a JDK; production only needs a runtime. For the follow-up: since JDK 11 Oracle doesn't ship a separate JRE. You use `jlink` to build a custom runtime, or a vendor's runtime image.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is jlink and why would you use it?" level="Mid" followUp="Your jlink runtime works in testing, but one rarely used feature fails in production with NoClassDefFoundError. What happened, and how do you prevent it? (Model answer: a module was left out; classes load lazily, so the failure only appears when that code path runs. Derive the module list with jdeps --print-module-deps on the real JARs, and exercise all features against the jlink-built runtime in CI.)">
+
+`jlink` (Java 9+) assembles a custom runtime image containing only the modules an application needs, plus the JVM. It produces a much smaller runtime than a full JDK, about 40 MB for `java.base` only versus about 330 MB for the full JDK on the machine used for this course, which means smaller container images, faster deployments and a smaller attack surface. You find the needed modules with `jdeps`, then run `jlink --add-modules ...`.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Build a runtime for a program that uses HttpClient">
+
+Write a program that uses `java.net.http.HttpClient`. Then:
+
+1. Find which modules it needs with `jdeps --print-module-deps YourProgram.class`.
+2. Build a runtime with `jlink` containing exactly those modules.
+3. Run your program with the new runtime's `bin/java`, and compare its size with the `java.base`-only runtime.
+
+<Hint n={1}>`HttpClient` lives in the module `java.net.http`, not in `java.base`.</Hint>
+
+<Hint n={2}>Pass every module `jdeps` prints, comma-separated, to `jlink --add-modules`, and give the new runtime its own `--output` folder. Then run your class with that folder's `bin/java -cp .`.</Hint>
+
+<Solution>
+
+`jdeps --print-module-deps` prints `java.base,java.net.http`. Build with:
+
+```bash
+jlink --add-modules java.base,java.net.http --strip-debug --no-header-files --no-man-pages --output http-runtime
+http-runtime/bin/java -cp . YourProgram
+```
+
+On the machine used to build this course, that runtime is about 42 MB, a little more than the stripped `java.base`-only runtime and far smaller than the full JDK. Running the same program on a runtime *without* `java.net.http` fails as soon as `main` reaches the `HttpClient` line, with `java.lang.NoClassDefFoundError: java/net/http/HttpClient`, caused by `ClassNotFoundException`: the class simply isn't in that runtime.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`javac Hello.java`}>
+
+1. **Which program:** your shell finds `javac` in the JDK's `bin/` folder (only a JDK has it).
+2. **A JVM starts:** `javac` is a launcher that starts a JVM. The compiler is a Java program in the `jdk.compiler` module.
+3. **Compiling:** the compiler reads `Hello.java`, checks it against the Java language rules using the class library in `lib/modules` (to know what `String` and `System` are), and writes `Hello.class` with bytecode.
+4. **Done:** the JVM running the compiler exits. To run `Hello.class` you need only a runtime: a JVM plus `java.base`.
+
+</TraceThisLine>
+
+<Summary>
+
+- **JVM** = runs bytecode. **JRE** = JVM + Java class library. **JDK** = JRE + development tools (`javac`, `jar`, `javap`, `jshell`, `jlink`, `jcmd`…).
+- Developers and build servers need a **JDK**; production needs only a **runtime**.
+- Inside a JDK: tools in `bin/`, the class library in `lib/modules`, and the JVM itself in `lib/server/libjvm`.
+- Since Java 9 the platform is **modular**; since Java 11 there's no separate Oracle JRE download. **`jlink`** builds a runtime with just the modules you need (≈40 MB vs ≈331 MB here).
+- Most JDK tools are Java programs; every `java` command creates its own JVM inside its own process.
+- Minimal production runtimes trade away diagnostic tools like `jcmd`, so decide deliberately.
+
+</Summary>
+
+</Layer>

@@ -1,0 +1,24 @@
+{
+  "id": "hashmap-newnode",
+  "file": "java/util/HashMap.java",
+  "from": 1908,
+  "to": 1910,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java#L1908-L1910",
+  "rows": [
+    {
+      "line": 1908,
+      "text": "Node<K,V> newNode(int hash, K key, V value, Node<K,V> next) {"
+    },
+    {
+      "line": 1909,
+      "text": "    return new Node<>(hash, key, value, next);"
+    },
+    {
+      "line": 1910,
+      "text": "}"
+    }
+  ]
+}

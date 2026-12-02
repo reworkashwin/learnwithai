@@ -1,0 +1,730 @@
+<Layer n={1} title="200 threads, one heap, and no waiting">
+
+<Scenario title="Meera's suspiciously cheap search">
+
+Meera owns **Bookshelf**'s search endpoint. Every request builds a few thousand small objects: a `Query`, a list of `Book` matches, a `SearchResult` for each one, strings for the snippets. At peak, 200 request threads do this at the same time, and together they create millions of objects per second.
+
+Meera expected `new` to be expensive. In the heap lesson she learned that the heap is **one** area, **shared by every thread**. Surely 200 threads asking one shared area for memory must take turns, like 200 people sharing one pen? But her profiler says the opposite: creating a small object costs a few nanoseconds, about the same as adding two numbers a few times. *"How can 200 threads take memory from the same heap at the same time without queueing up?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+They don't share it object by object. HotSpot hands each thread its own private chunk of the heap, a <strong>thread-local allocation buffer (TLAB)</strong>. Inside its own chunk, a thread creates an object by moving one pointer forward by the object's size: no lock, no other thread involved. Threads touch shared state only when their chunk runs out and they need a new one, which happens about once every 10,000–20,000 small objects (one 471 KB TLAB holds about 20,000 objects of 24 bytes). The heap is shared; the act of carving memory out of it is, almost always, private.
+</>}>
+
+Before reading on, make a guess. If 200 threads all allocate from one shared heap, what would you design so that they almost never have to wait for each other?
+
+</ThinkFirst>
+
+### The questions this lesson answers
+
+Earlier lessons told you *where* objects live (the heap) and *when* they may be reclaimed (when unreachable). The lesson <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does" /> follows one `new` from the bytecode to the constructor. This lesson zooms in on one step of it, **getting the memory**, and answers:
+
+- Why must allocation be fast at all, and what's the fastest possible way to hand out memory?
+- What goes wrong when many threads use that fastest way on one shared area?
+- What is a TLAB, how big is it, and what happens when it runs out or an object doesn't fit?
+- How can you *see* all this in a real JVM (flags, logs, JFR events)?
+- And the last trick: when does the JVM skip the allocation completely?
+
+Everything below Layer 3 is about **HotSpot**, the JVM in OpenJDK, version 21. The Java specification doesn't say how memory is handed out; Layer 4 shows exactly what it leaves open.
+
+</Layer>
+
+<Layer n={2} title="The idea: every cashier gets their own roll of receipt paper">
+
+Start with the simplest possible way to hand out memory. Imagine the free part of the heap as one long, empty strip of memory. Keep a single marker, called **top**, at the boundary between "used" and "free":
+
+<Figure caption="Teaching model: one contiguous free block; allocation moves top.">
+
+```text
+  used                    top                              end
+  ├────────────────────────┼────────────────────────────────┤
+  │ Book │ String │ Book   │            free                 │
+  └────────────────────────┴────────────────────────────────┘
+
+  allocate 24 bytes:  object goes at top, then top = top + 24
+```
+
+</Figure>
+
+To allocate an object of 24 bytes: check that `top + 24` doesn't pass `end`; the new object starts at the old `top`; move `top` forward by 24. That's all. No searching for a gap, no list of free blocks. This technique is called <Term id="bump-the-pointer">bump-the-pointer allocation</Term>, because all it does is bump one pointer forward.
+
+It only works because the free space is **one contiguous block**. A memory manager with holes everywhere (like C's `malloc`) has to search for a hole that's big enough. A garbage collector that moves surviving objects together (you'll meet these in the GC chapter) leaves behind exactly such a contiguous empty block, which is one reason Java can allocate this cheaply.
+
+Now the problem. Bump-the-pointer is three tiny steps: read `top`, add the size, write `top` back. If two threads do this at the same moment, both may read the **same** `top`, both compute the same address, and both get **the same memory**. Here is one unlucky interleaving, with `top` starting at address 1000 and two 24-byte objects:
+
+| Step | Thread A | Thread B | `top` afterwards |
+|---|---|---|---|
+| 1 | reads `top` = 1000 | | 1000 |
+| 2 | | reads `top` = 1000 | 1000 |
+| 3 | writes `top` = 1024, puts its object at 1000 | | 1024 |
+| 4 | | writes `top` = 1024, puts its object at 1000 | 1024 |
+
+Both objects are at address 1000, on top of each other: a disaster. The fix for a *shared* `top` is an atomic "compare-and-swap" (Layer 4): in step 4, B's write would be refused because `top` is no longer the 1000 it read, so B re-reads 1024 and places its object at 1024. Correct, but every allocation now pays for an atomic instruction and may have to retry.
+
+<Analogy
+  title="One giant roll of receipt paper"
+  breaks={<>Memory isn't torn off or carried anywhere: a TLAB is only two addresses (where its free part starts and where it ends) stored in the thread, and the heap memory stays where it is. A cashier can't give their roll away, but any thread can <em>use</em> an object another thread allocated, as soon as it has a reference to it: the TLAB is private only for <em>allocating</em>, never for reading or writing objects. And the leftover paper isn't thrown in a bin: the JVM fills it with a dummy object so the heap stays walkable, and the garbage collector reclaims it with everything else.</>}
+>
+
+Bookshelf opens a shop with eight cashiers. Every sale needs a receipt, printed on paper from **one giant roll** at the back. To print a receipt, a cashier walks to the roll, marks where the used part ends, prints, and moves the mark.
+
+- If two cashiers mark the roll at the same moment, they print **over each other's receipt**. So they must take turns: a queue forms at the roll, and on a busy day the cashiers spend more time queueing than selling.
+- The manager's fix: give each cashier **a short roll of their own**, cut from the giant roll. Printing a receipt now happens right at the till, with nobody else involved.
+- Only when a cashier's short roll **runs out** do they walk to the back for a new one. That's the only moment they might meet another cashier.
+- When a cashier swaps rolls, the last few centimetres of the old one may be too short for the next receipt. That bit is **wasted**.
+- A **huge banner** that wouldn't fit on any short roll is printed straight from the giant roll, taking turns like before.
+
+</Analogy>
+
+| In the shop | In HotSpot |
+|---|---|
+| The giant roll | Free space in the heap where new objects go (in G1, the **eden** regions you met in the heap lesson) |
+| The mark on a roll | A `top` pointer |
+| Taking turns at the giant roll | An **atomic** update of the shared `top` (explained in Layer 4) |
+| A cashier's short roll | A <Term id="tlab">TLAB</Term> (thread-local allocation buffer) |
+| Printing a receipt at the till | Bump-the-pointer inside the TLAB: no lock, no other thread |
+| Fetching a new short roll | A **TLAB refill**, the slow path |
+| The unusable end of a roll | TLAB **waste** |
+| The banner | A large object allocated **outside** any TLAB |
+
+<Recap>
+
+- **Bump-the-pointer:** allocation in a contiguous free block is "object goes at `top`; `top += size`". It's as cheap as allocation can get.
+- With many threads, a single shared `top` needs coordination, and coordination costs time.
+- HotSpot gives each thread its own chunk, a **TLAB**, and bumps a private pointer inside it. Threads meet only when a TLAB is refilled, or when an object is too big for a TLAB.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and what you can observe">
+
+Here's the good news for a developer: **you write nothing**. Every `new`, every array creation, every autoboxed `Integer` or string concatenation that builds a new `String` goes through this machinery automatically. TLABs are on by default, sized automatically, and almost nobody ever tunes them.
+
+What you *can* do is look. HotSpot exposes its TLAB settings as `-XX` flags, and `-XX:+PrintFlagsFinal` prints every flag's final value when the JVM starts. This program does nothing itself; its output is the JVM's own flag table, filtered to TLAB flags plus four C2 prefetch flags that Layer 7 uses to size the reserve at the end of each TLAB:
+
+<CodeExample src="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/TlabFlags.java" output />
+
+These are the real JDK 21 defaults. The ones that matter in this lesson:
+
+| Flag | JDK 21 default | Meaning |
+|---|---|---|
+| `UseTLAB` | `true` | Use thread-local allocation buffers at all. |
+| `ResizeTLAB` | `true` | Let HotSpot pick and re-pick each thread's TLAB size, based on how much that thread allocates. |
+| `TLABSize` | `0` | A starting TLAB size in bytes; `0` means "choose ergonomically" (automatically). |
+| `MinTLABSize` | `2048` | No TLAB is smaller than 2 KB. |
+| `TLABWasteTargetPercent` | `1` | Aim to waste at most about 1% of eden in half-used TLABs when a GC happens (Layer 8 shows how this sets the size). |
+| `TLABRefillWasteFraction` | `64` | When a TLAB is nearly full, how much leftover space is acceptable to throw away (1/64 of the TLAB size). |
+| `ZeroTLAB` | `false` | Don't clear a whole TLAB to zeros when it's handed out; each object's fields are zeroed when the object is allocated instead (see <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does" />). |
+
+### Seeing the slow paths with JFR
+
+JDK Flight Recorder (**JFR**) is a recorder built into the JDK that collects events from the running JVM. Two of its events are about exactly this lesson:
+
+- `jdk.ObjectAllocationInNewTLAB`: a thread's TLAB ran out, it got a **new** one, and this object was the first one placed in it.
+- `jdk.ObjectAllocationOutsideTLAB`: this object was allocated **outside** any TLAB, directly in the shared heap.
+
+Notice what's missing: there's **no event for an ordinary allocation** inside an existing TLAB. That path is far too fast and too frequent to record.
+
+The next program turns on both events, creates 100,000 small `Book` records (24 bytes each), then one 100 KB array and one 600 KB array. It runs twice in fresh JVMs with a 64 MB heap (so G1 uses 1 MB regions, as in the heap lesson): once normally, once with `-XX:-UseTLAB`.
+
+<ThinkFirst answer={<>
+With TLABs, only a handful of the 100,000 Books produce an event at all: one per TLAB refill. Both arrays land outside any TLAB. Without TLABs, <em>every</em> allocation is an outside-TLAB allocation: 100,002 events. Now compare with the real run below.
+</>}>
+
+With TLABs on, roughly how many of the 100,000 `Book` allocations will produce an event? What about the two arrays? And with `-XX:-UseTLAB`?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/TlabEvents.java" output />
+
+One possible output (the TLAB sizes can differ between runs). Read it line by line:
+
+- **Seven events for 100,000 Books.** The other 99,993 allocations took the fast path: they bumped the thread's private `top` and left no trace. On average one Book in about 14,000 needed anything more.
+- **The TLAB sizes repeat: 81, 471, 471, 81, 471, 471, 81 KB.** 471 + 471 + 81 is about 1,023 KB: one 1 MB eden region carved into two full-size TLABs, plus a smaller last one made of what was left in the region. (Layer 8 shows the line of source code that does this.)
+- **Both arrays were allocated outside any TLAB.** The 600 KB array is more than half a region, a *humongous* object (heap lesson), which never goes into a TLAB. The 100 KB array is ordinary, but it didn't fit in what was left of the current TLAB, and that leftover was too big to throw away. Layer 5 walks through that decision.
+- **With `-XX:-UseTLAB`, all 100,002 allocations were "outside TLAB".** Every single one went through the shared path. That's the world TLABs save us from.
+
+<Recap>
+
+- TLABs are automatic: you write `new`, HotSpot does the rest. `-XX:+PrintFlagsFinal` shows the JDK 21 defaults (`UseTLAB=true`, `ResizeTLAB=true`, `TLABSize=0`, …).
+- The fast path leaves no trace. JFR records only the **slow paths**: "first object in a new TLAB" and "allocated outside any TLAB".
+- In a real run, 100,000 small objects caused 7 TLAB refills; two large arrays bypassed TLABs.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: what the spec leaves open, and what HotSpot builds">
+
+### The specification says nothing about how
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap and Chapter 2 introduction", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+The heap is *"the run-time data area from which memory for all class instances and arrays is allocated"*, and it is *"shared among all Java Virtual Machine threads"*. It even adds: *"The memory for the heap does not need to be contiguous."*
+
+How memory is handed out is deliberately left open. The chapter's introduction says *"the memory layout of run-time data areas, the garbage-collection algorithm used, and any internal optimization of the Java Virtual Machine instructions … are left to the discretion of the implementor."* The only promises are about the result: `new` gives you a new object with default field values, or throws `OutOfMemoryError`.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "threadLocalAllocBuffer.hpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.hpp#L46-L60" }}>
+
+Every Java thread in HotSpot has one `ThreadLocalAllocBuffer` object, embedded in the thread itself. Its main fields, from the real header:
+
+```cpp
+  HeapWord* _start;                              // address of TLAB
+  HeapWord* _top;                                // address after last allocation
+  HeapWord* _pf_top;                             // allocation prefetch watermark
+  HeapWord* _end;                                // allocation end (can be the sampling end point or _allocation_end)
+  HeapWord* _allocation_end;                     // end for allocations (actual TLAB end, excluding alignment_reserve)
+
+  size_t    _desired_size;                       // desired size   (including alignment_reserve)
+  size_t    _refill_waste_limit;                 // hold onto tlab if free() is larger than this
+```
+
+The TLAB itself is not separate memory: it's a stretch of the normal heap (for G1, inside an eden region) that, for now, only this thread allocates into.
+
+</Impl>
+</SpecVsImpl>
+
+Some vocabulary from that header, in plain words:
+
+- A **`HeapWord*`** is an address in the heap. HotSpot measures heap sizes in **words** of 8 bytes on a 64-bit JVM, so "3 words" = 24 bytes, the size of the `Book` record above.
+- **`_start` / `_top` / `_end`** are the receipt roll: where this TLAB starts, where its free part starts, and where it ends.
+- **`_desired_size`** is the size this thread will ask for at its next refill.
+- **`_refill_waste_limit`** decides, when an object doesn't fit, whether to throw away the rest of the TLAB (Layer 5).
+
+### Two levels of bump-the-pointer
+
+Here's the structure that makes it all work. There are **two** `top` pointers, at two levels:
+
+<Figure caption="Teaching model of a G1 eden region in HotSpot 21. The region has its own shared top, which every thread may move, so it's moved with an atomic compare-and-swap. Each TLAB carved from it has a private top that only its owner thread moves, with a plain store. The sizes are the ones JFR reported in Layer 3 (two 471 KB TLABs and an 81 KB remainder in a 1 MB region); a real region is often shared by TLABs of several threads.">
+
+```text
+ One 1 MB eden region (shared by all threads)
+ ┌──────────────────────────────┬──────────────────────────────┬────────┬───────┐
+ │ TLAB of thread "main" 471 KB │ TLAB of thread "main" 471 KB │ TLAB 81 KB    │
+ │ ┌────────────┬─────────────┐ │ ┌──────────┬───────────────┐ │ (rest of the  │
+ │ │ Book Book… │ free        │ │ │ Book…    │ free          │ │  region)      │
+ │ └────────────┴─────────────┘ │ └──────────┴───────────────┘ │               │
+ │       private top ▲          │      private top ▲           │               │
+ └──────────────────────────────┴──────────────────────────────┴───────────────┘
+                                                        471 + 471 + 81 = 1,023 KB ▲ region top
+   private top: moved by one thread only, plain store, no lock      (shared, CAS)
+   region top:  moved by any thread that needs a new TLAB or a big object
+```
+
+</Figure>
+
+- **The region's `top`** is shared. Any thread that needs a new TLAB, or wants to place a big object directly, moves it. Moving a shared pointer safely needs an atomic instruction.
+- **Each TLAB's `top`** is private. Only its owner thread moves it, so a plain read, add and store is enough.
+
+The atomic instruction is <Term id="compare-and-swap">compare-and-swap (CAS)</Term>: "set `top` to `newTop`, **but only if** it still equals the `oldTop` I read; tell me whether it worked". The CPU guarantees that this check-and-write is indivisible, so if two threads race, exactly one succeeds and the other sees that `top` moved and tries again from the new value. No thread waits on a lock for this, but under heavy contention threads keep failing and retrying, and the CPU cores fight over the **cache line** that holds `top` (a cache line is the small block of memory, 64 bytes on most CPUs, that cores move between their caches as a unit; only one core can write it at a time). (G1 does take a real lock, its `Heap_lock`, when the current eden region is full and a fresh one must be set up, in `attempt_allocation_slow`, [g1CollectedHeap.cpp, line 430](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L430): about once per region, not per TLAB.) That's why HotSpot wants to touch the shared `top` as rarely as possible: once per TLAB, not once per object.
+
+<Preview to="concurrency/lock-free-programming/compare-and-swap">
+
+CAS is one of the foundations of Java's concurrency tools (`AtomicInteger`, `ConcurrentHashMap` and the lock-free queues are built on it). The Concurrency module explains it properly, together with the memory model rules that make it safe. Here you only need the idea: an indivisible "update if unchanged".
+
+</Preview>
+
+<Recap>
+
+- The spec leaves allocation completely to the implementation; HotSpot's answer is TLABs.
+- Each thread has a `ThreadLocalAllocBuffer` with `_start`, `_top`, `_end`: a private stretch of an eden region.
+- Two levels: a **private** `top` per TLAB (plain store) and a **shared** `top` per region (atomic CAS). Threads touch the shared one only per TLAB, not per object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: four allocations, four paths">
+
+Follow thread `main` through the four kinds of allocation you saw in the JFR output. Everything here is HotSpot 21 with G1; the function names are the real ones (Layer 8 shows their source).
+
+<Steps>
+<Step title="1. new Book(…) with room left: the fast path">
+
+**What:** the TLAB's `top` is, say, 1,000 bytes before `end`. The `Book` needs 24 bytes. HotSpot checks `end − top ≥ 24`: yes. The object goes at the old `top`, and `top` moves forward by 24. **Why:** this is bump-the-pointer on private memory, so no other thread can interfere and no atomic instruction is needed. **What changed:** one field of `main`'s own `ThreadLocalAllocBuffer` (`_top`), nothing shared. **Notice:** this is the path 99,993 of the 100,000 Books took. In interpreted code and in JIT-compiled code, HotSpot emits these few instructions inline, without even calling into the JVM's C++ code.
+
+</Step>
+<Step title="2. new Book(…) when the TLAB is full: refill">
+
+**What:** now only 16 bytes are left, and the `Book` needs 24. The fast path fails, so HotSpot enters `mem_allocate_inside_tlab_slow`. It compares the leftover (16 bytes) with the thread's **refill waste limit** (7,536 bytes for a 471 KB TLAB, as the log in Layer 8 shows, where you'll also see where the number comes from). 16 bytes is less, so it's fine to give up on this TLAB. **Why:** throwing away 16 bytes costs almost nothing, and a fresh TLAB makes the next thousands of allocations fast again. **What changed:** the old TLAB is **retired**: its last 16 bytes are filled with a dummy "filler" object, so that anyone walking the heap object by object (the garbage collector does exactly that) never meets unformatted memory. Then HotSpot computes a new size and asks G1 for a new TLAB (`allocate_new_tlab`), which moves the **region's shared `top`** with a CAS. The `Book` becomes the first object in the new TLAB. **Notice:** this is the moment JFR records `ObjectAllocationInNewTLAB`, and the only moment in thousands of allocations when `main` touches shared state.
+
+</Step>
+<Step title="3. new byte[100 KB]: doesn't fit, but the leftover is too big to waste">
+
+**What:** the TLAB has, say, 40 KB free. The array needs 100 KB, so the fast path fails again. This time the leftover (40 KB) is **more** than the refill waste limit (7.5 KB). **Why:** throwing away 40 KB of perfectly good TLAB to fit one big array would waste far more memory than it saves time. So HotSpot keeps the TLAB, records a "slow allocation", and allocates the array **outside** the TLAB (`mem_allocate_outside_tlab`), directly in the current eden region, again moving the region's shared `top` with a CAS. **What changed:** the region's `top` moved by 100 KB; `main`'s TLAB is untouched, ready for the next small object. **Notice:** JFR records `ObjectAllocationOutsideTLAB`. HotSpot also raises this thread's refill waste limit a little each time this happens, so a thread that keeps allocating such objects eventually prefers to refill instead (the source comment says it avoids a thread getting *"stuck on this slow path"*).
+
+</Step>
+<Step title="4. new byte[600 KB]: humongous, straight to its own regions">
+
+**What:** 600 KB is more than half of a 1 MB region. G1 calls it **humongous** (the heap lesson's `is_humongous`) and never places it in a TLAB: G1 caps every TLAB at that same half-region size. `G1CollectedHeap::mem_allocate` sends it to `attempt_allocation_humongous`, which finds whole free regions for it. **Why:** a humongous object gets regions of its own, so it can't be part of an eden region at all. **What changed:** one whole region became a humongous region; ~424 KB of it is wasted (as measured in the heap lesson). **Notice:** this is the second outside-TLAB event in the JFR output. Humongous allocation takes the global `Heap_lock` in `attempt_allocation_humongous`, and it's also where G1 checks whether to start a concurrent marking cycle (the heap lesson), so it's the slowest path of all.
+
+</Step>
+</Steps>
+
+<WhatIf q="the thread allocates nothing for a while, and then a GC happens?">
+
+At the start of every garbage collection, HotSpot **retires every thread's TLAB**: fills the unused rest of each one with a filler object, and adds the leftover to that thread's "GC waste" statistics. After the GC, each thread starts with no TLAB and gets a fresh one at its next allocation. So a thread that grabbed a 471 KB TLAB and then allocated one tiny object wastes almost all of it, until the next GC reclaims the eden region anyway. The real log in Layer 8 shows exactly this: several JVM threads with `waste 100.0%`.
+
+</WhatIf>
+
+<WhatIf q="two threads need a new TLAB at the very same moment?">
+
+Both read the region's `top`, both compute `top + size`, both try a CAS. The CPU lets exactly one CAS succeed. The loser sees a different `top` than it expected, re-reads it and tries again, now placing its TLAB right after the winner's. Nobody blocks on a lock, and the two TLABs never overlap. If the region doesn't have room for the loser any more, G1 gives it a smaller TLAB (any size between a minimum and the desired one is accepted) or moves on to a new eden region. Getting a fresh eden region is the one step that does take G1's `Heap_lock` (`attempt_allocation_slow`), about once per region.
+
+</WhatIf>
+
+<Recap>
+
+- **Fast path:** fits in the TLAB → bump the private `top`. No lock, no shared write.
+- **Refill:** doesn't fit, leftover is small → retire the TLAB (filler), CAS a new one out of the eden region.
+- **Outside TLAB:** doesn't fit, leftover is big → keep the TLAB, CAS the object directly into the region.
+- **Humongous** (> half a G1 region) → never in a TLAB; whole regions, slowest path.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What Java code relies on, and what it must not assume">
+
+TLABs are invisible to the Java language, and that's the point: they're a pure speed-up. But they explain some behavior you'll see, and there are two misconceptions worth naming.
+
+**Misconception 1: "an object in my thread's TLAB belongs to my thread."** It's tempting, given the name. It's wrong. A TLAB is private **only for allocating**. The moment your code stores a reference to the new object in a shared place (a field, a queue, a `ConcurrentHashMap`), any other thread can read and write that object. Memory visibility between threads is governed by the Java Memory Model (`synchronized`, `volatile`, `final` fields), not by where the object was allocated. A `Book` allocated in thread A's TLAB and handed to thread B through a `BlockingQueue` is as shared as any other object.
+
+**Misconception 2: "TLABs mean fresh memory is already zeroed."** The Java language guarantees that a new object's fields start at their default values (JLS §4.12.5): `0`, `false`, `null`. In HotSpot 21, `ZeroTLAB` is `false`, so a new TLAB is **not** cleared in bulk; instead, each object's field area is zeroed when that object is allocated (in the C++ path `MemAllocator::mem_clear`; the interpreter's and the JIT's inline code does the same), before its header is written. The `ZeroTLAB` branch in the slow path source of Layer 8 is the alternative HotSpot doesn't use by default. The guarantee holds either way; the TLAB is just the address range. <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does" /> follows those steps for one object.
+
+**Where allocation happens, from the language's point of view:** every expression that creates an object goes through the same allocator: `new`, array creation, autoboxing (`Integer.valueOf` outside the small cached range), string concatenation, lambdas that capture variables, varargs arrays, iterators in for-each loops over collections. Each one is a candidate for the fast path, and, in hot code, for escape analysis (Layer 9), which may remove it entirely.
+
+<Recap>
+
+- A TLAB is private for **allocation only**. Objects in it are ordinary heap objects that any thread can use once it has a reference.
+- Default field values are a language guarantee; HotSpot meets it by zeroing each object, not each TLAB (`ZeroTLAB=false`).
+- Every object-creating expression, visible or hidden (boxing, concatenation, capturing lambdas), uses this allocator.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="TLABs inside G1's heap">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) Chapter 2 introduction", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html" }}>
+
+Nothing. The specification doesn't require TLABs, eden, regions, or even a contiguous heap. Another JVM could allocate with a global lock, or with per-thread pages, and still be a correct Java Virtual Machine.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21) with G1" source={{ label: "g1CollectedHeap.cpp (jdk-21.0.11-ga): tlab_capacity, max_tlab_size", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L2135-L2147" }}>
+
+- **TLABs live in eden regions.** G1 serves TLABs from its current "mutator allocation region" (an eden region, where application threads allocate). When it's full, G1 takes another free region and makes it eden.
+- **How much eden there is for TLABs:** `tlab_capacity` is *(young target length − survivor regions) × region size*: the eden G1 is aiming for before the next young GC.
+- **The largest TLAB is half a region.** `max_tlab_size()` returns the humongous threshold, with the source comment *"For G1 TLABs should not contain humongous objects, so the maximum TLAB size must be equal to the humongous object limit."* That's the other half of the heap lesson's `is_humongous` comment.
+- **At every GC**, all TLABs are retired and made parsable with filler objects; survivors are copied out of eden, and eden regions become free again. New TLABs come from fresh eden regions after the GC.
+- `UseTLAB` and the other TLAB flags are defined in HotSpot's shared GC code (`gc/shared/tlab_globals.hpp`), not in G1's. The other HotSpot collectors also hand out TLABs, each from its own kind of space: each overrides `allocate_new_tlab` ([Serial, genCollectedHeap.cpp L921](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/genCollectedHeap.cpp#L921); [Parallel, parallelScavengeHeap.cpp L517](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/parallelScavengeHeap.cpp#L517); [ZGC, zCollectedHeap.cpp L144](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zCollectedHeap.cpp#L144); [Shenandoah, shenandoahHeap.cpp L803](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shenandoah/shenandoahHeap.cpp#L803)).
+
+</Impl>
+</SpecVsImpl>
+
+### Why the filler objects matter
+
+A garbage collector, and tools like heap dumps, sometimes walk a region **object by object**: read the header at the start, learn the object's size, jump to the next object, and so on. That only works if every byte between the region's bottom and its `top` belongs to some object. A half-used TLAB breaks that: after the TLAB's private `top`, there's memory that no object claims. So every time a TLAB is retired, HotSpot writes a **filler** object (a dummy `int[]` or plain `Object` sized to the gap, `insert_filler` → `fill_with_dummy_object`) into the rest. The gap becomes "an object nobody references", which the GC reclaims with the other garbage. That's also why a TLAB always keeps a small reserve at its end (`alignment_reserve`, from `end_reserve()`): room for the filler's header and, when C2 is enabled, for the cache lines C2's allocation code prefetches past `top`. With JDK 21's defaults on this machine (`AllocatePrefetchDistance` 384, `AllocatePrefetchStepSize` 128, `AllocatePrefetchLines` 3, all shown by `TlabFlags` in Layer 3), that's (384 + 128 × (max(3, 1) + 2)) / 8 = 128 words = **1 KB**, where 1 is `AllocateInstancePrefetchLines` ([threadLocalAllocBuffer.cpp, lines 237–260](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.cpp#L237-L260)). That reserve is counted as refill waste, which is why `slow:` grows by about 1,024 bytes per refill in the log of Layer 8.
+
+<Preview to="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split">
+
+Why does eden get emptied so cheaply that bump-the-pointer is possible again after every young GC? Because most objects die young: a young collection copies the few survivors out of eden and then treats the whole eden as free. The GC chapter explains the generational hypothesis, eden and survivor spaces, and why copying collectors leave contiguous free space behind.
+
+</Preview>
+
+<Recap>
+
+- In G1, TLABs are carved out of eden regions; the largest possible TLAB is half a region, the same limit as for humongous objects.
+- At every GC, all TLABs are retired; the unused rest of each becomes a filler object so the heap stays walkable.
+- None of this is specified: it's HotSpot 21's design.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the real source, the sizing rule and the real log">
+
+All source below is **actual source** from OpenJDK at tag `jdk-21.0.11-ga`, copied unchanged unless marked trimmed.
+
+### The fast path, in C++
+
+[threadLocalAllocBuffer.inline.hpp, lines 38–52](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.inline.hpp#L38-L52):
+
+```cpp
+inline HeapWord* ThreadLocalAllocBuffer::allocate(size_t size) {
+  invariants();
+  HeapWord* obj = top();
+  if (pointer_delta(end(), obj) >= size) {
+    // Successful thread-local allocation.
+
+    // This addition is safe because we know that top is
+    // at least size below end, so the add can't wrap.
+    set_top(obj + size);
+
+    invariants();
+    return obj;
+  }
+  return nullptr;
+}
+```
+
+That is bump-the-pointer, exactly as in Layer 2: `pointer_delta(end, top)` is the free space in words; if it's enough, `set_top(obj + size)` and return the old `top`. A plain store, no atomics: only this thread ever calls it on this TLAB.
+
+### The fast path, in machine code
+
+Usually this C++ function isn't even called. When the interpreter executes the `new` bytecode, it runs code that HotSpot generated at startup. Here is the generator for 64-bit ARM (AArch64), [barrierSetAssembler_aarch64.cpp, lines 248–259](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/gc/shared/barrierSetAssembler_aarch64.cpp#L248-L259), trimmed:
+
+```cpp
+  __ ldr(obj, Address(rthread, JavaThread::tlab_top_offset()));
+  if (var_size_in_bytes == noreg) {
+    __ lea(end, Address(obj, con_size_in_bytes));
+  } else {
+    __ lea(end, Address(obj, var_size_in_bytes));
+  }
+  __ ldr(rscratch1, Address(rthread, JavaThread::tlab_end_offset()));
+  __ cmp(end, rscratch1);
+  __ br(Assembler::HI, slow_case);
+
+  // update the tlab top pointer
+  __ str(end, Address(rthread, JavaThread::tlab_top_offset()));
+```
+
+Each `__ x(...)` line emits one machine instruction. Read them as: **load** the thread's TLAB `top` (`rthread` is a register that always holds the current thread); **add** the object size; **load** the TLAB `end`; **compare**; if past the end, **branch** to the slow path; otherwise **store** the new `top`. Five or six instructions, all on the thread's own data. The interpreter's `TemplateTable::_new` ([templateTable_aarch64.cpp, lines 3570–3580](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/templateTable_aarch64.cpp#L3570-L3580)) calls this with the comment *"If TLAB is enabled: Try to allocate in the TLAB. If fails, go to the slow path."* Only `new` gets this inline path in the interpreter: `newarray` and `anewarray` call into the runtime (`call_VM(… InterpreterRuntime::newarray …)` a few lines further down, at line 3638). The JIT compilers emit the same kind of inline code in compiled methods, for objects and arrays: C1 through `C1_MacroAssembler::try_allocate`, which calls this `tlab_allocate` ([c1_MacroAssembler_aarch64.cpp, lines 173–175](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/c1_MacroAssembler_aarch64.cpp#L173-L175)), and C2 when it expands its allocation nodes in `PhaseMacroExpand::expand_allocate_common` ([macro.cpp, line 1188](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L1188)). Code that the interpreter or a compiler generates directly into the method, instead of calling a function, is called **inlined**.
+
+### The slow path: retain or refill
+
+[memAllocator.cpp, lines 268–330](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/memAllocator.cpp#L268-L330), trimmed: removed are the JVMTI sampling part (JVMTI is the JVM's tool interface, used by profilers and debuggers), the assertions, and the debug-only `ZapTLAB` branch; everything else is shown:
+
+```cpp
+HeapWord* MemAllocator::mem_allocate_inside_tlab_slow(Allocation& allocation) const {
+  HeapWord* mem = nullptr;
+  ThreadLocalAllocBuffer& tlab = _thread->tlab();
+  // …
+  // Retain tlab and allocate object in shared space if
+  // the amount free in the tlab is too large to discard.
+  if (tlab.free() > tlab.refill_waste_limit()) {
+    tlab.record_slow_allocation(_word_size);
+    return nullptr;
+  }
+
+  // Discard tlab and allocate a new one.
+  // To minimize fragmentation, the last TLAB may be smaller than the rest.
+  size_t new_tlab_size = tlab.compute_size(_word_size);
+
+  tlab.retire_before_allocation();
+
+  if (new_tlab_size == 0) {
+    return nullptr;
+  }
+
+  // Allocate a new TLAB requesting new_tlab_size. Any size
+  // between minimal and new_tlab_size is accepted.
+  size_t min_tlab_size = ThreadLocalAllocBuffer::compute_min_size(_word_size);
+  mem = Universe::heap()->allocate_new_tlab(min_tlab_size, new_tlab_size, &allocation._allocated_tlab_size);
+  if (mem == nullptr) {
+    // …
+    return nullptr;
+  }
+  // …
+  // ...and clear or zap just allocated TLAB, if needed.
+  if (ZeroTLAB) {
+    Copy::zero_to_words(mem, allocation._allocated_tlab_size);
+  } // …
+
+  tlab.fill(mem, mem + _word_size, allocation._allocated_tlab_size);
+  return mem;
+}
+```
+
+Its caller, `mem_allocate_slow` (lines 333–346), tries this first and, if it returns `nullptr`, falls back to `mem_allocate_outside_tlab` (lines 238–249), which calls the heap's `mem_allocate`. Steps 2 and 3 of Layer 5 are the two branches of the `if`. And "the last TLAB may be smaller than the rest" is the 81 KB TLAB in the JFR output: `compute_size` takes the minimum of the desired size and what's left in the current region ([threadLocalAllocBuffer.inline.hpp, lines 54–71](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.inline.hpp#L54-L71)).
+
+### The shared path: a CAS loop on the region's top
+
+Both a new TLAB and an outside-TLAB object end up in G1's `HeapRegion::par_allocate_impl`, [heapRegion.inline.hpp, lines 62–84](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/heapRegion.inline.hpp#L62-L84):
+
+```cpp
+inline HeapWord* HeapRegion::par_allocate_impl(size_t min_word_size,
+                                               size_t desired_word_size,
+                                               size_t* actual_size) {
+  do {
+    HeapWord* obj = top();
+    size_t available = pointer_delta(end(), obj);
+    size_t want_to_allocate = MIN2(available, desired_word_size);
+    if (want_to_allocate >= min_word_size) {
+      HeapWord* new_top = obj + want_to_allocate;
+      HeapWord* result = Atomic::cmpxchg(&_top, obj, new_top);
+      // result can be one of two:
+      //  the old top value: the exchange succeeded
+      //  otherwise: the new value of the top is returned.
+      if (result == obj) {
+        assert(is_object_aligned(obj) && is_object_aligned(new_top), "checking alignment");
+        *actual_size = want_to_allocate;
+        return obj;
+      }
+    } else {
+      return nullptr;
+    }
+  } while (true);
+}
+```
+
+The same bump-the-pointer, made safe for many threads: `Atomic::cmpxchg` is the CAS. If another thread moved `_top` first, the loop re-reads it and tries again. `MIN2(available, desired_word_size)` is the "any size between minimal and desired is accepted" rule. The whole call chain, from the real G1 source: `allocate_new_tlab` / `mem_allocate` ([g1CollectedHeap.cpp, lines 383–406](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L383-L406); `mem_allocate` sends humongous sizes to `attempt_allocation_humongous` first) → `G1Allocator::attempt_allocation` → `G1AllocRegion::par_allocate` → `HeapRegion::par_allocate_impl`.
+
+### How big is a TLAB? The sizing rule
+
+The size isn't arbitrary. It comes from `TLABWasteTargetPercent`, [threadLocalAllocBuffer.cpp, lines 230–235](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.cpp#L230-L235):
+
+```cpp
+  // Assuming each thread's active tlab is, on average,
+  // 1/2 full at a GC
+  _target_refills = 100 / (2 * TLABWasteTargetPercent);
+  // We need to set initial target refills to 2 to avoid a GC which causes VM
+  // abort during VM initialization.
+  _target_refills = MAX2(_target_refills, 2U);
+```
+
+The reasoning, step by step:
+
+1. At a GC, each thread's current TLAB is on average **half used**, so half a TLAB per thread is wasted.
+2. To keep that waste at 1% of eden, half a TLAB must be 1% of what the thread allocates between GCs, so a TLAB should be about 2% of it: the thread should **refill about 100 / (2 × 1) = 50 times** per GC cycle.
+3. The starting size ([lines 270–289](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.cpp#L270-L289)) is therefore *eden capacity ÷ (average number of allocating threads × 50)*, clamped between `MinTLABSize` and the maximum (half a region in G1). With `-XX:TLABSize` set, that value is used instead.
+4. With `ResizeTLAB` on, after every GC each thread's size is recomputed from the fraction of eden **that thread** actually allocated (a weighted average, `TLABAllocationWeight` = 35), divided by the 50 target refills ([`resize()`, lines 155–173](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.cpp#L155-L173)). Busy threads get bigger TLABs; idle threads get small ones.
+
+And the refill waste limit is *desired size ÷ `TLABRefillWasteFraction`* (64): [line 64](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.cpp#L64). Each slow outside-TLAB allocation raises it by `TLABWasteIncrement` (4 words = 32 bytes).
+
+Check it against the real numbers: a desired size of 471 KB × 50 refills ≈ 23 MB, the eden size G1 was aiming for in a 64 MB heap; and 471 KB ÷ 64 ≈ 7.5 KB, the refill waste limit (exactly 7,536 bytes in the log below).
+
+### The real log: -Xlog:gc+tlab=trace
+
+HotSpot can log every TLAB fill and the TLAB statistics at each GC, with the unified logging tag set `gc+tlab` at level `trace`. This program allocates 100,000 Books, then calls `System.gc()`. The output is filtered to the fill lines, the per-thread lines at the GC, the totals and, from `-Xlog:os+thread=info`, the lines where an OS thread attaches to or detaches from the JVM (the `compute_size` debug lines are left out):
+
+<CodeExample src="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/TlabLog.java" output />
+
+One possible output: thread ids and the number of internal threads differ between runs. The log line is produced by `print_stats` ([threadLocalAllocBuffer.cpp, lines 291–314](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/threadLocalAllocBuffer.cpp#L291-L314)), and reading that source settles what each field means:
+
+| Field in the log | What it really prints |
+|---|---|
+| `fill` / `gc` | Why the line was printed: a TLAB refill, or the statistics at a GC. |
+| `thread: 0x… [id: N]` | The address of the JVM's thread object, and the OS thread id (a different number on every run). The id that the first `Thread attached` line names is the OS thread that ran `main`. Look at the address too: the same OS thread can later host another JVM thread. |
+| `desired_size: 471KB` | The size this thread asks for at its next refill. |
+| `refill waste: 7536B` | Careful: despite its label, this is the **refill waste *limit*** (`_refill_waste_limit`), the 7.5 KB computed above, not waste that happened. |
+| `refills: 6` | TLABs this thread has filled since the last GC. |
+| `gc: 5744B` | Space left unused in this thread's TLAB when the GC retired it. |
+| `slow: 5136B` | Despite its label, this is the **actual refill waste** (`_refill_waste`): leftovers thrown away at refills. |
+| `waste 0.4%` | (gc + refill waste) as a percentage of all TLAB space this thread received. |
+
+Now read the run:
+
+- **The first line**, from `-Xlog:os+thread`, is the launcher attaching its OS thread to the JVM as the `main` thread.
+- **Before `>> allocating`**: several threads fill their first TLAB. Startup work happens on `main` and on a few Java threads that the JVM starts itself; the log only shows OS ids, so it doesn't say which.
+- **During the loop**, `main` refills five more times (`refills: 2` … `6`). Each refill adds about 1 KB to `slow:` (the actual refill waste): mostly the 1 KB prefetch reserve at the end of every TLAB (Layer 7), plus whatever small leftover didn't fit the next `Book`. It stays below the 7.5 KB limit, so the old TLAB was discarded, exactly the branch in the slow path above.
+- **At `GC(0)`**, every thread's TLAB is retired. `main` had used almost all of its TLAB (`gc: 5744B` left). The other threads each took a 471 KB (or 81 KB) TLAB for a handful of startup objects, so their `waste` is about 100%.
+- **`TLAB totals`** sums it up: 5 threads allocated, 10 refills, `waste: 31.5%`. That sounds terrible, but it's a toy: a few idle threads holding nearly empty TLABs in a program that allocated only 2.4 MB. In a real application, threads refill dozens of times per GC cycle, and the sizing rule above keeps waste around the 1% target.
+- **The last three lines** come after `main` returned. `JavaThread detaching (tid: N)` and `Thread attached (tid: N, …)` with the same `N` as `main`'s: the `java` launcher detaches its thread from the JVM and calls `DestroyJavaVM`, which attaches the same OS thread again as a new JVM thread named `DestroyJavaVM` (the launcher's `LEAVE()` macro, [java.c, lines 356–366](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/native/libjli/java.c#L356-L366); the name at [jni.cpp, line 3713](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/prims/jni.cpp#L3713)). So the last fill has the same id as `main` but a **new thread address**. Its first TLAB is only 20 KB because a new thread's starting size is computed from the statistics the GC just updated: a smaller eden after the full GC, divided by a higher average number of allocating threads (`initial_desired_size`). `main`'s own TLAB is resized after every GC by `resize()`, but this filtered log doesn't show that.
+
+<Recap>
+
+- The C++ fast path is ~10 lines; the machine-code fast path is ~6 instructions on the thread's own data.
+- The slow path chooses: leftover ≤ refill waste limit → retire and refill; leftover bigger → keep the TLAB, allocate outside it.
+- All shared allocation in G1 ends in one CAS loop on a region's `top`.
+- Size ≈ eden ÷ (allocating threads × 50), because `TLABWasteTargetPercent=1` targets 50 refills per GC cycle. Refill waste limit = size ÷ 64.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, trade-offs, and allocation that never happens">
+
+### What TLABs cost
+
+TLABs trade a little memory for a lot of speed:
+
+- **Memory waste.** Leftovers at refills and half-used TLABs at each GC. The sizing rule aims for about 1% of eden. Threads that allocate rarely waste more (the 100% lines in the log), but their TLABs shrink after each GC.
+- **Many threads, smaller TLABs.** The starting size divides eden by the number of allocating threads. With thousands of allocating threads, each TLAB is small and refills are more frequent. That's a reason, among others, not to run far more busy threads than you need.
+- **Large objects skip the fast path.** Objects bigger than what's left in the TLAB (and above the waste limit) go to the shared path; humongous objects take the slowest path. Code that creates many large, short-lived arrays (big buffers per request) pays for it. Reusing buffers or keeping them below half a region helps.
+
+### How much do TLABs actually buy? A rough measurement
+
+This program does the same 10 million `Book` allocations, first on 1 thread, then split over 4 threads, each with and without TLABs, each in a fresh JVM, and prints the best of three rounds. It isn't a proper benchmark (no JMH, no repeated forks; the JMH lesson explains why that matters), and the numbers will be different on your machine. Read only the size of the gap.
+
+<ThinkFirst answer={<>
+Without TLABs, every allocation leaves the inline fast path, calls into the JVM, and does a CAS on a region's shared <code>top</code>. On one thread that's already much slower. With four threads it gets <em>slower still</em>, although the work is split: the threads fight over the same <code>top</code>. With TLABs, four threads finish faster than one, because they share nothing.
+</>}>
+
+Predict two things: how much slower is allocation without TLABs on one thread? And with four threads splitting the work, does each configuration get faster or slower than with one thread?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/TlabRace.java" output />
+
+One possible output, from one machine (an Apple Silicon laptop, JDK 21.0.11). What it shows, approximately:
+
+- **One thread:** without TLABs, allocation took **more than an order of magnitude** longer. Even with no other thread around, every allocation went from a few inline instructions to a call into the JVM's shared allocator with an atomic CAS.
+- **Four threads:** with TLABs, the same total work finished *faster* than on one thread: the threads ran in parallel and never touched shared state. Without TLABs it got *slower* than on one thread: all four threads update one shared `top`, so the cache line holding it bounces between cores and CAS attempts fail and retry. That's contention, the problem from Layer 2, measured.
+- `-XX:-UseTLAB` exists for diagnosing the JVM itself, not for production.
+
+### Even faster: no allocation at all
+
+The fastest allocation is the one that doesn't happen. HotSpot's optimizing JIT compiler (C2) performs <Term id="escape-analysis">escape analysis</Term>: when it compiles a method, it checks whether a new object can ever be seen outside it (stored in a field or array, returned, passed to a method it can't see into, used by another thread). If the object never escapes, C2 can **scalar-replace** it: keep its fields in registers or stack slots as separate local values, and delete the allocation.
+
+<Impl version="HotSpot (OpenJDK 21), C2 compiler" source={{ label: "Java SE 21 HotSpot VM guide: Escape Analysis", url: "https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html" }}>
+
+The guide describes three escape states (`GlobalEscape`, `ArgEscape`, `NoEscape`) and says: *"After escape analysis, the server compiler eliminates the scalar replaceable object allocations and the associated locks from generated code."* Note the next sentence, which corrects a very common belief: *"It does not replace a heap allocation with a stack allocation for objects that do not globally escape."* HotSpot doesn't move objects to the stack; it takes them apart. On JDK 21 the switches are `-XX:+DoEscapeAnalysis` and `-XX:+EliminateAllocations`, both `true` by default and both C2 flags.
+
+</Impl>
+
+The program below calls a method that creates a `Book`, reads one field and returns it, so the `Book` never escapes. After a warm-up that lets C2 compile the method, it measures how many bytes the thread allocated during one million calls, using `ThreadMXBean.getCurrentThreadAllocatedBytes()` (from the JDK-specific API `com.sun.management.ThreadMXBean`; the count includes TLAB allocations). It runs once normally and once with `-XX:-DoEscapeAnalysis`:
+
+<CodeExample src="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/NoAllocation.java" output />
+
+- **With escape analysis: 0 bytes** for one million `new Book(...)` in the source code. The compiled code never allocated a single one.
+- **Without it: exactly 24,000,000 bytes**, one 24-byte `Book` per call, each through the TLAB fast path.
+- The printed `sum` is identical: the optimization never changes what the program computes.
+
+This is the "one possible output" kind of result, for a reason: it depends on C2 having compiled the method before the measured loop. In the interpreter, or in code compiled only by the faster C1 compiler, every `new` allocates. Escape analysis is also easily defeated: store the object in a field once, pass it to a method that isn't inlined, or let the method grow too big to inline, and the allocation comes back. Never design code around it; the "What the JIT optimizes" lesson in the execution engine chapter shows how to see what it did.
+
+### Common mistakes
+
+- **Object pools "to avoid the cost of `new`".** For small objects, allocation is a pointer bump, and short-lived garbage in eden is cheap to collect. A pool keeps objects alive for a long time, and long-lived objects are the expensive kind for a generational collector (the GC chapter explains why), so a pool can easily cost more than it saves. Pools still make sense for objects that are expensive to *initialize* (connections, threads), not to *allocate*.
+- **Tuning `TLABSize` without evidence.** The ergonomic sizing adapts per thread after every GC. Change TLAB flags only when JFR shows a real problem (for example, lots of `ObjectAllocationOutsideTLAB` events in a hot path), and measure before and after.
+- **Reading a microbenchmark of `new` as truth.** As `NoAllocation` shows, a simple benchmark may measure an allocation that the JIT removed.
+
+<Recap>
+
+- TLABs cost ~1% of eden in waste and make small-object allocation a private pointer bump.
+- Without them (`-XX:-UseTLAB`), one thread is much slower, and more threads make it worse, not better: contention, measured.
+- C2's escape analysis can remove allocations of non-escaping objects entirely (scalar replacement, not stack allocation): 0 vs 24,000,000 bytes in a real run.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Meera's real hotspot">
+
+With the cheap allocation explained, Meera looks for what actually slows search down. She records a JFR file in production with the default settings (`java -XX:StartFlightRecording …`). The default profile doesn't enable the two TLAB events (they're too frequent for always-on use); it enables `jdk.ObjectAllocationSample` instead, a throttled sample (at most 150 events per second in JDK 21's `default.jfc`) weighted by how much was allocated. In JDK Mission Control's allocation view she finds one method responsible for most allocated bytes: it builds a 2 MB `byte[]` for every result snippet. Bookshelf's heap uses 4 MB G1 regions, and a 2 MB array plus its header is just over half a region, so every one of those arrays is **humongous**: it never touches a TLAB and takes the slowest allocation path of all, as in step 4 of Layer 5. She replaces the per-request buffer with a small reusable one, and the outside-TLAB events disappear from her next short recording.
+
+</Scenario>
+
+- **Profiling allocations:** JFR's `jdk.ObjectAllocationSample` (on by default) is the production tool. Turn on `jdk.ObjectAllocationInNewTLAB` / `jdk.ObjectAllocationOutsideTLAB` (they have stack traces) for short, targeted recordings, as in this lesson's `TlabEvents`.
+- **Reading GC logs:** `-Xlog:gc+tlab=debug` prints the `TLAB totals` line at every GC; `trace` adds per-thread lines. Remember the two misleading labels.
+- **Connections:** the GC chapter explains why eden is emptied in bulk (making bump-the-pointer possible); the JMH lesson explains why allocation microbenchmarks are easy to get wrong; and in the Concurrency module, CAS shows up again as the basis of `java.util.concurrent.atomic`.
+
+### Check your understanding
+
+<Quiz
+  id="tlab-what-is-private"
+  options={[
+    { text: "The objects in it: other threads can't access them until they're promoted", why: "Any thread can use an object as soon as it has a reference to it. TLABs say nothing about who may read or write objects." },
+    { text: "The right to allocate in it: only the owner thread moves its top", correct: true, why: "That's the whole point: the owner bumps its private top with a plain store, so no lock or CAS is needed. Objects in it are ordinary shared heap objects." },
+    { text: "Its memory: it's allocated outside the heap, per thread", why: "A TLAB is a stretch of the normal heap (in G1, inside an eden region). It's only two pointers in the thread." },
+    { text: "Nothing: TLABs are locked like the rest of the heap", why: "Then they'd be pointless. The fast path takes no lock and does no atomic operation." }
+  ]}
+>
+
+What exactly is "thread-local" about a thread-local allocation buffer?
+
+</Quiz>
+
+<Quiz
+  id="tlab-retain-or-refill"
+  options={[
+    { text: "Retire the TLAB, take a new one, put the array in it", why: "40 KB is more than the 7.5 KB refill waste limit, so discarding the TLAB would waste too much." },
+    { text: "Keep the TLAB and allocate the array outside it, in the shared eden region", correct: true, why: "free() > refill_waste_limit(), so mem_allocate_inside_tlab_slow returns null and the array is allocated outside the TLAB: JFR records ObjectAllocationOutsideTLAB." },
+    { text: "Allocate it as a humongous object", why: "64 KB is far below half of a 1 MB region; it's an ordinary object." },
+    { text: "Trigger a garbage collection first", why: "There's plenty of free space in eden; no GC is needed." }
+  ]}
+>
+
+A thread's TLAB has 40 KB free; its refill waste limit is 7.5 KB; G1 regions are 1 MB. The thread allocates a 64 KB array. What does HotSpot 21 do?
+
+</Quiz>
+
+<Quiz
+  id="tlab-scenario-contention"
+  options={[
+    { text: "TLABs are disabled, so every allocation does a CAS on a shared top", correct: true, why: "That's the measured pattern: slower on one thread, and slower again as threads are added, because CAS retries on one shared pointer grow with contention." },
+    { text: "The heap is too small", why: "A small heap means more frequent GCs, but wouldn't make each allocation dramatically slower as threads are added." },
+    { text: "Escape analysis is disabled", why: "That would make allocation-heavy code allocate more, but adding threads would still scale, because each would bump its own TLAB." },
+    { text: "The objects are humongous", why: "The objects in the measurement are 24 bytes each." }
+  ]}
+>
+
+A load test shows that a service allocating small objects gets **slower** in total when you go from 1 to 4 worker threads, and `jcmd <pid> VM.flags` shows a flag someone added years ago. Which explanation fits best?
+
+</Quiz>
+
+<Quiz
+  id="tlab-escape-analysis"
+  options={[
+    { text: "On the thread's stack, instead of the heap", why: "HotSpot's own guide says C2 \"does not replace a heap allocation with a stack allocation\". It takes the object apart instead." },
+    { text: "Nowhere: C2 scalar-replaces it, keeping its fields as separate local values, and no object is allocated", correct: true, why: "That's scalar replacement, and NoAllocation measured it: 0 bytes allocated for a million new Book(...) with escape analysis on." },
+    { text: "In the thread's TLAB, like any other object, but faster", why: "That's what happens with -XX:-DoEscapeAnalysis (24,000,000 bytes in the real run), or when the object escapes." },
+    { text: "Directly in the old generation, so the young GC doesn't have to copy it", why: "Escape analysis doesn't choose a generation. A non-escaping object isn't allocated at all." }
+  ]}
+>
+
+A C2-compiled method creates a `Book`, reads one of its fields and never stores, returns or passes on the `Book`. With `-XX:+DoEscapeAnalysis` (the JDK 21 default), where is that `Book` allocated?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Why is object allocation in Java so cheap, given that the heap is shared by all threads?" level="Mid" followUp="When does an allocation not take this fast path?">
+
+Because in HotSpot each thread allocates from its own thread-local allocation buffer (TLAB), a chunk of eden it owns for allocation. Allocating in it is bump-the-pointer: check that `top + size ≤ end`, return `top`, advance `top`. It's a few machine instructions on the thread's own data, inlined by the interpreter and the JIT, with no lock and no atomic operation. Threads touch shared state only when a TLAB runs out and they get a new one, which is done with a CAS on the region's top, about once every 10,000–20,000 small objects (a 471 KB TLAB holds about 20,000 objects of 24 bytes). The specification doesn't require any of this (JVMS leaves memory layout to the implementor); it's HotSpot's design. For the follow-up: when the object doesn't fit in the TLAB and the leftover is larger than the refill waste limit (TLAB size / 64), it's allocated outside the TLAB in the shared space; humongous objects in G1 (more than half a region) never go into a TLAB; and with `-XX:-UseTLAB` every allocation takes the shared path. And objects that C2's escape analysis proves don't escape may not be allocated at all.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How does HotSpot decide how big a TLAB is?" level="Senior" followUp="Why does a TLAB need a filler object when it's retired?">
+
+From a waste target. `TLABWasteTargetPercent` (default 1) is the share of eden HotSpot accepts to lose in half-used TLABs when a GC happens. Assuming each thread's TLAB is half full at a GC, that means about 100 / (2 × 1) = 50 refills per thread per GC cycle. The initial size is eden capacity divided by (average allocating threads × 50), between `MinTLABSize` (2 KB) and the maximum (in G1, half a region, the humongous threshold). With `ResizeTLAB` (default on) it's recomputed after every GC from the fraction of eden each thread actually allocated, so busy threads get bigger TLABs. `-XX:TLABSize` overrides the starting size. The refill waste limit is size / `TLABRefillWasteFraction` (64), raised by `TLABWasteIncrement` after each outside-TLAB allocation. For the follow-up: the GC (and heap dumps) walk regions object by object using each object's size; the unused tail of a TLAB must therefore look like an object, so HotSpot writes a dummy filler object over it. A small reserve at the end of each TLAB guarantees room for the filler's header and, with C2, for the cache lines its allocation code prefetches past `top` (1 KB with JDK 21's defaults on this machine); that reserve is counted as refill waste.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Count the refills">
+
+A thread in HotSpot 21 with G1 and 1 MB regions has a desired TLAB size of 471 KB and allocates 2,400,000 bytes of 24-byte objects, with no GC in between and no other thread allocating. Without running anything: (1) about how many `ObjectAllocationInNewTLAB` events will JFR record for it? (2) What will the `refill waste` field of its `-Xlog:gc+tlab=trace` fill lines say, and what does it really mean?
+
+<Hint n={1}>A 1 MB region holds two 471 KB TLABs and leaves a remainder that becomes one smaller TLAB. How much TLAB space does one region give, and how many regions does 2.4 MB need?</Hint>
+
+<Hint n={2}>Look at `print_stats` again: which variable is printed after the label `refill waste:`? How is it computed from the desired size?</Hint>
+
+<Solution>
+
+(1) Each 1 MB region yields three TLABs (471 + 471 + ~81 KB). 2,400,000 bytes is about 2.3 MB, so the thread fills TLABs from about 2.3 regions: roughly 3 + 3 + 1 = **about 7 refills**, so about 7 events (the exact number depends on where the first TLAB started). That's precisely what `TlabEvents` recorded for 100,000 × 24 bytes. (2) It prints the **refill waste limit**, not actual waste: desired size ÷ 64 = 471 KB ÷ 64 ≈ **7,536 bytes**. A leftover smaller than that is discarded at a refill; a bigger one makes the thread keep its TLAB and allocate the object outside it. The real log shows `refill waste: 7536B` on every fill line for `main`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`results.add(new SearchResult(book, score));   // inside a hot loop, on a request thread`}>
+
+1. **Bytecode:** `new SearchResult` (see <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does" />): the class is already loaded and initialized, its instance size is known (say 24 bytes).
+2. **Escape analysis (C2, if compiled):** the object is added to a list, so it escapes; it must really be allocated.
+3. **Fast path (HotSpot):** inline code loads the thread's TLAB `top` and `end`; `top + 24 ≤ end`, so the object goes at `top` and `top += 24`. No lock, no atomic instruction.
+4. **If the TLAB is full:** `mem_allocate_inside_tlab_slow`. Leftover ≤ refill waste limit (TLAB size / 64): fill the leftover with a filler object, CAS a new TLAB (≈ eden / (threads × 50), at most half a G1 region) out of the current eden region, place the object first in it (a JFR `ObjectAllocationInNewTLAB` moment). Leftover bigger: keep the TLAB, CAS the object directly into the region (`ObjectAllocationOutsideTLAB`).
+5. **Initialize:** the field area is zeroed and the header written (`ZeroTLAB=false`: per object, not per TLAB), then the constructor runs.
+6. **Later:** at the next GC, the TLAB is retired; the result object lives on if `results` is still reachable.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Bump-the-pointer** allocation, "object at `top`; `top += size`", is the cheapest possible allocation, but only in contiguous free space and only if one thread owns `top`.
+- A single shared `top` for many threads needs **CAS** and suffers **contention**. HotSpot gives each thread a **TLAB**, a private stretch of eden, and bumps a private `top` in it: a few inline instructions, no lock.
+- Threads touch shared state only on a **refill** (CAS on the eden region's `top`) or for objects that don't fit: **outside-TLAB** allocation if the leftover exceeds the refill waste limit (size / 64), and G1 **humongous** allocation (> half a region, the maximum TLAB size).
+- Sizes come from `TLABWasteTargetPercent=1` → about **50 refills per GC cycle**, adapted per thread after each GC (`ResizeTLAB`). Retired TLABs get filler objects so the heap stays walkable.
+- Observe it with `-XX:+PrintFlagsFinal`, `-Xlog:gc+tlab=trace` (mind the misleading `refill waste:` and `slow:` labels) and JFR's allocation events. C2's **escape analysis** can remove non-escaping allocations entirely. All of this is HotSpot 21 behavior; the JVM specification leaves allocation to the implementor.
+
+</Summary>
+
+</Layer>

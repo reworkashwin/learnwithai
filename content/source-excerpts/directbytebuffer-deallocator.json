@@ -1,0 +1,52 @@
+{
+  "id": "directbytebuffer-deallocator",
+  "file": "java/nio/DirectByteBuffer.java",
+  "from": 78,
+  "to": 87,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/nio/Direct-X-Buffer.java.template#L78-L87",
+  "rows": [
+    {
+      "line": 78,
+      "text": "private record Deallocator(long address, long size, int capacity) implements Runnable {"
+    },
+    {
+      "line": 79,
+      "text": "    private Deallocator {"
+    },
+    {
+      "line": 80,
+      "text": "        assert address != 0;"
+    },
+    {
+      "line": 81,
+      "text": "    }"
+    },
+    {
+      "line": 82,
+      "text": ""
+    },
+    {
+      "line": 83,
+      "text": "    public void run() {"
+    },
+    {
+      "line": 84,
+      "text": "        UNSAFE.freeMemory(address);"
+    },
+    {
+      "line": 85,
+      "text": "        Bits.unreserveMemory(size, capacity);"
+    },
+    {
+      "line": 86,
+      "text": "    }"
+    },
+    {
+      "line": 87,
+      "text": "}"
+    }
+  ]
+}

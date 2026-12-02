@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-big-picture/jdk-vs-jre-vs-jvm/WhichModule.java",
+  "command": "javac WhichModule.java   (JDK 21.0.11)\n$ java -cp <classes> WhichModule   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:47.200Z",
+  "exitCode": 0,
+  "stdout": "java.base\njava.sql\njava.net.http\nnull\n",
+  "stderr": "",
+  "nondeterministic": false
+}

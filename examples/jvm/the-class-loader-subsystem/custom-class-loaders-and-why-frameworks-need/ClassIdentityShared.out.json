@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ClassIdentityShared.java",
+  "command": "javac ClassIdentityShared.java   (JDK 21.0.11)\n$ java -cp <classes> ClassIdentityShared   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:40.038Z",
+  "exitCode": 0,
+  "stdout": "same Book? true, defined by: app\nbook instanceof Book? true, cast works: Dune\nReport defined by: isolated | isolated-2\nReport differs? app vs isolated: true, isolated vs isolated-2: true\n",
+  "stderr": "",
+  "nondeterministic": false
+}

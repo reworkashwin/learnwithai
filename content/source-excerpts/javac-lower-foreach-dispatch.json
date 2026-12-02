@@ -1,0 +1,40 @@
+{
+  "id": "javac-lower-foreach-dispatch",
+  "file": "com/sun/tools/javac/comp/Lower.java",
+  "from": 3502,
+  "to": 3508,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK javac",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/jdk.compiler/share/classes/com/sun/tools/javac/comp/Lower.java#L3502-L3508",
+  "rows": [
+    {
+      "line": 3502,
+      "text": "/** Translate away the foreach loop.  */"
+    },
+    {
+      "line": 3503,
+      "text": "public void visitForeachLoop(JCEnhancedForLoop tree) {"
+    },
+    {
+      "line": 3504,
+      "text": "    if (types.elemtype(tree.expr.type) == null)"
+    },
+    {
+      "line": 3505,
+      "text": "        visitIterableForeachLoop(tree);"
+    },
+    {
+      "line": 3506,
+      "text": "    else"
+    },
+    {
+      "line": 3507,
+      "text": "        visitArrayForeachLoop(tree);"
+    },
+    {
+      "line": 3508,
+      "text": "}"
+    }
+  ]
+}

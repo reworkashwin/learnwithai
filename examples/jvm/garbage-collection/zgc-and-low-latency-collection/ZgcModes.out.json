@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/zgc-and-low-latency-collection/ZgcModes.java",
+  "command": "javac ZgcModes.java   (JDK 21.0.11)\n$ java -cp <classes> ZgcModes   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:59:50.431Z",
+  "exitCode": 0,
+  "stdout": "== java -Xmx1g -XX:+UseZGC -XX:-ZGenerational -Xlog:gc,gc+init\n[0.004s][info][gc,init] Using legacy single-generation mode\n[0.005s][info][gc     ] Using The Z Garbage Collector\n[0.237s][info][gc     ] GC(0) Garbage Collection (Warmup) 158M(15%)->76M(7%)\n[0.371s][info][gc     ] GC(1) Garbage Collection (Warmup) 436M(43%)->230M(22%)\n[0.489s][info][gc     ] GC(2) Garbage Collection (Warmup) 436M(43%)->338M(33%)\n[0.587s][info][gc     ] GC(3) Garbage Collection (Allocation Rate) 472M(46%)->388M(38%)\n[1.115s][info][gc     ] Allocation Stall (main) 106.482ms\n>> 2,198,583 requests in 2 s; 36 GC pauses, longest 0.023 ms; main had 5 allocation stalls, 446 ms in total, longest 121.9 ms\n== java -Xmx1g -XX:+UseZGC -XX:+ZGenerational -Xlog:gc,gc+init\n[0.004s][info][gc     ] Using The Z Garbage Collector\n[0.182s][info][gc     ] GC(0) Major Collection (Warmup)\n[0.209s][info][gc     ] GC(0) Major Collection (Warmup) 110M(11%)->154M(15%) 0.027s\n[0.230s][info][gc     ] GC(1) Major Collection (Warmup)\n[0.281s][info][gc     ] GC(2) Minor Collection (Allocation Rate)\n>> 2,812,998 requests in 2 s; 100 GC pauses, longest 0.033 ms; main had 0 allocation stalls, 0 ms in total, longest 0.0 ms\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "GC timing, the number of collections and whether (and how long) the main thread stalls depend on the machine and its load"
+}

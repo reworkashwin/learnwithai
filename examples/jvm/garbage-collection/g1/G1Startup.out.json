@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/g1/G1Startup.java",
+  "command": "javac G1Startup.java   (JDK 21.0.11)\n$ java -Xmx256m -Xlog:gc+init:stdout:tags -XX:+PrintFlagsFinal -cp <classes> G1Startup | grep -E 'gc,init.*(Version|Heap Region Size|Heap M|Heap Initial|Parallel Workers|Concurrent Workers|CardTable)|\\b(MaxGCPauseMillis|GCPauseIntervalMillis|InitiatingHeapOccupancyPercent|G1UseAdaptiveIHOP|G1ReservePercent|G1MixedGCCountTarget|G1HeapWastePercent|G1MixedGCLiveThresholdPercent|G1NewSizePercent|G1MaxNewSizePercent|UseCountedLoopSafepoints|LoopStripMiningIter)'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:31:58.582Z",
+  "exitCode": 0,
+  "stdout": "[gc,init] CardTable entry size: 512\n[gc,init] Version: 21.0.11 (release)\n[gc,init] Heap Region Size: 1M\n[gc,init] Heap Min Capacity: 8M\n[gc,init] Heap Initial Capacity: 256M\n[gc,init] Heap Max Capacity: 256M\n[gc,init] Parallel Workers: 10\n[gc,init] Concurrent Workers: 3\n    uintx G1HeapWastePercent                       = 5                                         {product} {default}\n    uintx G1MixedGCCountTarget                     = 8                                         {product} {default}\n    uintx G1ReservePercent                         = 10                                        {product} {default}\n     bool G1UseAdaptiveIHOP                        = true                                      {product} {default}\n    uintx GCPauseIntervalMillis                    = 201                                       {product} {default}\n    uintx InitiatingHeapOccupancyPercent           = 45                                        {product} {default}\n    uintx LoopStripMiningIter                      = 1000                                      {product} {default}\n    uintx LoopStripMiningIterShortLoop             = 100                                       {product} {default}\n    uintx MaxGCPauseMillis                         = 200                                       {product} {default}\n     bool UseCountedLoopSafepoints                 = true                                   {C2 product} {default}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

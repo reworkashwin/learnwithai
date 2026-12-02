@@ -1,0 +1,413 @@
+code: M03
+slug: collections
+order: 3
+title: Data Structures & Collections
+shortTitle: Data Structures & Collections
+evolutionStage: 1
+why: Every real application stores and finds data in memory. The learner needs the data-structure fundamentals the JDK builds on, then the actual implementations.
+requires: M02 (equals/hashCode, generics, lambdas, weak refs)
+chapters:
+  - code: C1
+    slug: data-structures-primer
+    title: Data structures primer
+    lessons:
+      - code: L1
+        slug: why-arrays-arent-enough
+        title: Why arrays aren't enough
+        status: planned
+        outline:
+          - Fixed size, insertion cost, search by key (the employee-by-ID story)
+      - code: L2
+        slug: big-o-and-how-to-reason-about
+        title: Big-O and how to reason about cost
+        status: planned
+        outline:
+          - O(1), O(log n), O(n), O(n log n)
+          - Amortized analysis (with ArrayList growth as preview)
+      - code: L3
+        slug: linked-structures
+        title: Linked structures
+        status: planned
+        outline:
+          - Nodes and references
+          - singly/doubly linked
+      - code: L4
+        slug: hash-tables-from-scratch
+        title: Hash tables from scratch
+        status: planned
+        outline:
+          - Hash functions, buckets, collisions (chaining vs open addressing), load factor. Build a tiny one in Java
+      - code: L5
+        slug: trees
+        title: Trees
+        status: planned
+        outline:
+          - BST, balance, why red-black trees
+          - Rotations (intuition)
+        visualizations:
+          - bst-vs-rbtree
+      - code: L6
+        slug: binary-heaps
+        title: Binary heaps
+        status: planned
+        outline:
+          - array-backed heap
+          - Sift up/down
+        visualizations:
+          - heap
+      - code: L7
+        slug: memory-reality
+        title: Memory reality
+        status: planned
+        outline:
+          - "Caches and locality: why ArrayList usually beats LinkedList"
+  - code: C2
+    slug: the-collections-framework-design
+    title: The Collections Framework design
+    lessons:
+      - code: L1
+        slug: why-a-collections-framework
+        title: Why a collections framework
+        status: planned
+        outline:
+          - pre-1.2 Vector/Hashtable
+          - Interfaces vs implementations
+      - code: L2
+        slug: the-hierarchy
+        title: The hierarchy
+        status: planned
+        outline:
+          - Iterable → Collection → List/Set/Queue/Deque
+          - Map separately
+          - Sequenced collections (JDK 21)
+      - code: L3
+        slug: iterable-iterator-and-the-for-each-loop
+        title: Iterable, Iterator and the for-each loop
+        status: planned
+        outline:
+          - Desugaring
+      - code: L4
+        slug: fail-fast-iterators
+        title: Fail-fast iterators
+        status: planned
+        outline:
+          - modCount
+          - ConcurrentModificationException is best-effort, not guaranteed
+          - '"weakly consistent" iterators in concurrent collections'
+        visualizations:
+          - iterator-failfast
+      - code: L5
+        slug: listiterator-removeif-and-safe-modification-patterns
+        title: ListIterator, removeIf and safe modification patterns
+        status: planned
+  - code: C3
+    slug: lists
+    title: Lists
+    lessons:
+      - code: L1
+        slug: arraylist-internals
+        title: ArrayList internals
+        status: planned
+        outline:
+          - "elementData, size, lazy default capacity, growth (~1.5×, Arrays.copyOf), add/get/remove/contains flows. (source tour: ArrayList.grow)"
+        visualizations:
+          - arraylist-resize
+      - code: L2
+        slug: linkedlist-internals
+        title: LinkedList internals
+        status: planned
+        outline:
+          - Node<E> prev/next, first/last
+          - Index lookup walks from nearer end
+        visualizations:
+          - linkedlist-ops
+      - code: L3
+        slug: arraylist-vs-linkedlist
+        title: ArrayList vs LinkedList — the honest comparison
+        status: planned
+        outline:
+          - Big-O vs real benchmarks (JMH results, verified)
+      - code: L4
+        slug: vector-and-stack
+        title: Vector and Stack (legacy)
+        status: planned
+        outline:
+          - Why ArrayDeque replaces Stack
+      - code: L5
+        slug: immutable-unmodifiable-lists
+        title: Immutable & unmodifiable lists
+        status: planned
+        outline:
+          - List.of vs Collections.unmodifiableList vs toList()
+          - Nulls
+          - Views
+  - code: C4
+    slug: hashing-and-hashmap
+    title: Hashing and HashMap
+    lessons:
+      - code: L1
+        slug: the-problem-hashmap-solves
+        title: The problem HashMap solves
+        status: planned
+        outline:
+          - Lookup by key in O(1) average
+          - The analogy of a building's mailboxes
+      - code: L2
+        slug: hashmaps-structure
+        title: HashMap's structure
+        status: planned
+        outline:
+          - table, Node<K,V>, size, threshold, loadFactor, modCount
+          - Lazy table allocation
+        visualizations:
+          - hashmap
+      - code: L3
+        slug: put-step-by-step
+        title: put() step by step
+        status: complete
+        estMinutes: 45
+        javaVersion: "21"
+        objectives:
+          - Explain, with a real example, why a list or array is too slow to find things by key, and what idea HashMap uses instead.
+          - Compute the hash and bucket index for a key by hand, the way java.util.HashMap does.
+          - Narrate every step of put() for a new key, an existing key, and a colliding key, including the return value.
+          - Read the real putVal() source from OpenJDK 21 and map each line to what you saw happen.
+          - Explain the role of hashCode() and equals(), and predict the bugs that broken or mutable keys cause.
+        outline:
+          - hash() spreading (h ^ (h >>> 16)), index (n-1) & hash, empty bucket vs existing key vs collision
+          - putVal source tour
+        prerequisites:
+          - orientation/how-computers-run-programs/bitwise-operators
+          - jvm/runtime-data-areas/stack-vs-heap-with-real-code
+          - language/javalangobject/hashcode-and-the-equalshashcode-contract
+          - collections/data-structures-primer/hash-tables-from-scratch
+          - collections/hashing-and-hashmap/hashmaps-structure
+        related:
+          - collections/hashing-and-hashmap
+          - concurrency/concurrent-collections-internals
+          - language/primitives-and-wrappers
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [bucket-index, hash-spreading]
+        visualizations:
+          - hashmap
+        sources:
+          - { label: "OpenJDK 21 (jdk-21.0.11-ga) java/util/HashMap.java", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java", kind: source }
+          - { label: "Java SE 21 API: java.util.HashMap", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/HashMap.html", kind: docs }
+          - { label: "Java SE 21 API: Map.put (return value contract)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html#put(K,V)", kind: docs }
+          - { label: "Java SE 21 API: Object.hashCode and equals contract", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#hashCode()", kind: docs }
+          - { label: "JLS (Java SE 21) §5.1.7 Boxing Conversion (cached Integer values -128..127)", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.7", kind: spec }
+          - { label: "JEP 180: Handle Frequent HashMap Collisions with Balanced Trees (JDK 8)", url: "https://openjdk.org/jeps/180", kind: jep }
+      - code: L4
+        slug: get-containskey-and-the-role-of-equals
+        title: get(), containsKey() and the role of equals()
+        status: planned
+        outline:
+          - Hash match → equals
+          - Why mutable keys break
+      - code: L5
+        slug: collisions-and-bad-hashcodes
+        title: Collisions and bad hashCodes
+        status: planned
+        outline:
+          - Chaining
+          - Degenerate case
+          - '"evil hashCode" preset'
+        visualizations:
+          - hashmap
+      - code: L6
+        slug: resizing-and-rehashing
+        title: Resizing and rehashing
+        status: planned
+        outline:
+          - Threshold = capacity × 0.75
+          - Doubling
+          - lo/hi split without recomputing hashes
+        visualizations:
+          - hashmap
+      - code: L7
+        slug: treeification
+        title: Treeification
+        status: planned
+        outline:
+          - TREEIFY_THRESHOLD = 8, MIN_TREEIFY_CAPACITY = 64, UNTREEIFY_THRESHOLD = 6
+          - TreeNode
+          - Why it exists (hash-flooding DoS)
+        visualizations:
+          - hashmap
+      - code: L8
+        slug: remove-null-keys-iteration-order-and-complexity
+        title: remove(), null keys, iteration order and complexity summary
+        status: planned
+      - code: L9
+        slug: initial-capacity-load-factor-and-memory-cost
+        title: Initial capacity, load factor and memory cost
+        status: planned
+        outline:
+          - HashMap.newHashMap(n) (JDK 19)
+  - code: C5
+    slug: other-maps
+    title: Other maps
+    lessons:
+      - code: L1
+        slug: linkedhashmap
+        title: LinkedHashMap
+        status: planned
+        outline:
+          - Doubly linked entry list
+          - Insertion vs access order
+          - Building an LRU cache with removeEldestEntry
+        visualizations:
+          - linkedhashmap-lru
+      - code: L2
+        slug: treemap
+        title: TreeMap
+        status: planned
+        outline:
+          - red-black tree
+          - compareTo consistency
+          - Navigable APIs
+        visualizations:
+          - treemap-rbtree
+      - code: L3
+        slug: hashtable
+        title: Hashtable — the legacy synchronized map
+        status: planned
+      - code: L4
+        slug: weakhashmap
+        title: WeakHashMap
+        status: planned
+        outline:
+          - Weak keys + ReferenceQueue
+          - Caching pitfalls
+        prerequisites:
+          - jvm/garbage-collection/reference-types
+      - code: L5
+        slug: identityhashmap
+        title: IdentityHashMap
+        status: planned
+        outline:
+          - Reference equality
+          - Linear probing
+          - Use cases (graph traversal, serialization)
+      - code: L6
+        slug: enummap-and-enumset
+        title: EnumMap and EnumSet
+        status: planned
+        outline:
+          - array/bit-vector implementations
+  - code: C6
+    slug: sets
+    title: Sets
+    lessons:
+      - code: L1
+        slug: hashset-is-a-hashmap
+        title: HashSet is a HashMap
+        status: planned
+        outline:
+          - PRESENT dummy value
+          - Source tour
+        visualizations:
+          - hashset
+      - code: L2
+        slug: linkedhashset-and-treeset
+        title: LinkedHashSet and TreeSet
+        status: planned
+      - code: L3
+        slug: set-operations-and-equality-pitfalls
+        title: Set operations and equality pitfalls
+        status: planned
+  - code: C7
+    slug: queues-and-deques
+    title: Queues and deques
+    lessons:
+      - code: L1
+        slug: queue-and-deque-contracts
+        title: Queue and Deque contracts
+        status: planned
+        outline:
+          - offer/poll/peek vs add/remove/element
+      - code: L2
+        slug: arraydeque-internals
+        title: ArrayDeque internals
+        status: planned
+        outline:
+          - Circular buffer, head/tail
+        visualizations:
+          - arraydeque-ring
+      - code: L3
+        slug: priorityqueue-internals
+        title: PriorityQueue internals
+        status: planned
+        outline:
+          - Binary heap in an array
+          - Comparator
+        visualizations:
+          - priorityqueue-heap
+      - code: L4
+        slug: blocking-queues
+        title: Blocking queues
+        status: planned
+        outline:
+          - Preview only
+          - Full treatment in M04
+  - code: C8
+    slug: ordering-and-sorting
+    title: Ordering and sorting
+    lessons:
+      - code: L1
+        slug: comparable-vs-comparator
+        title: Comparable vs Comparator
+        status: planned
+        outline:
+          - Natural vs external ordering
+          - Consistency with equals
+      - code: L2
+        slug: building-comparators
+        title: Building comparators
+        status: planned
+        outline:
+          - comparing, thenComparing, reversed, nulls
+      - code: L3
+        slug: sorting-internals
+        title: Sorting internals
+        status: planned
+        depth: deep-dive
+        outline:
+          - TimSort for objects (stable), dual-pivot quicksort for primitives
+          - Why the difference
+        visualizations:
+          - timsort-runs
+  - code: C9
+    slug: choosing-and-using-collections-well
+    title: Choosing and using collections well
+    lessons:
+      - code: L1
+        slug: thread-safety-of-collections
+        title: Thread safety of collections
+        status: planned
+        outline:
+          - What is/isn't safe
+          - Synchronized wrappers and compound actions (forward M04)
+      - code: L2
+        slug: concurrent-collections-overview
+        title: Concurrent collections overview
+        status: planned
+        outline:
+          - ConcurrentHashMap, CopyOnWriteArrayList, ConcurrentLinkedQueue
+          - Full internals in M04
+      - code: L3
+        slug: the-decision-guide
+        title: The decision guide
+        status: planned
+        outline:
+          - choose-a-collection interactive flowchart
+      - code: L4
+        slug: collections-in-real-spring-applications
+        title: Collections in real Spring applications
+        status: planned
+        outline:
+          - caches, request-scoped maps, DTO lists, Map<String, Handler> strategy registries
+      - code: L5
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

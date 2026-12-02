@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-big-picture/jdk-vs-jre-vs-jvm/TinyRuntimeLimits.java",
+  "command": "java TinyRuntimeLimits.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:46.373Z",
+  "exitCode": 0,
+  "stdout": "== Report on the java.base-only runtime ==\nBookshelf report starting\nException in thread \"main\" java.lang.NoClassDefFoundError: java/sql/Connection\n\tat Report.main(Report.java:4)\nCaused by: java.lang.ClassNotFoundException: java.sql.Connection\n\tat java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(Unknown Source)\n\tat java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(Unknown Source)\n\tat java.base/java.lang.ClassLoader.loadClass(Unknown Source)\n\t... 1 more\n(exit code 1)\n\n== Parse on the full JDK ==\nException in thread \"main\" java.lang.NumberFormatException: For input string: \"twelve\"\n\tat java.base/java.lang.NumberFormatException.forInputString(NumberFormatException.java:67)\n\tat java.base/java.lang.Integer.parseInt(Integer.java:662)\n\tat java.base/java.lang.Integer.parseInt(Integer.java:778)\n\tat Parse.main(Parse.java:3)\n(exit code 1)\n\n== Parse on the --strip-debug runtime ==\nException in thread \"main\" java.lang.NumberFormatException: For input string: \"twelve\"\n\tat java.base/java.lang.NumberFormatException.forInputString(Unknown Source)\n\tat java.base/java.lang.Integer.parseInt(Unknown Source)\n\tat java.base/java.lang.Integer.parseInt(Unknown Source)\n\tat Parse.main(Parse.java:3)\n(exit code 1)\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Temporary paths and line numbers inside the JDK depend on the build."
+}

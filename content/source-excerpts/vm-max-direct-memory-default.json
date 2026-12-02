@@ -1,0 +1,72 @@
+{
+  "id": "vm-max-direct-memory-default",
+  "file": "jdk/internal/misc/VM.java",
+  "from": 252,
+  "to": 266,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/jdk/internal/misc/VM.java#L252-L266",
+  "rows": [
+    {
+      "line": 252,
+      "text": "// Set the maximum amount of direct memory.  This value is controlled"
+    },
+    {
+      "line": 253,
+      "text": "// by the vm option -XX:MaxDirectMemorySize=<size>."
+    },
+    {
+      "line": 254,
+      "text": "// The maximum amount of allocatable direct buffer memory (in bytes)"
+    },
+    {
+      "line": 255,
+      "text": "// from the system property sun.nio.MaxDirectMemorySize set by the VM."
+    },
+    {
+      "line": 256,
+      "text": "// If not set or set to -1, the max memory will be used"
+    },
+    {
+      "line": 257,
+      "text": "// The system property will be removed."
+    },
+    {
+      "line": 258,
+      "text": "String s = props.get(\"sun.nio.MaxDirectMemorySize\");"
+    },
+    {
+      "line": 259,
+      "text": "if (s == null || s.isEmpty() || s.equals(\"-1\")) {"
+    },
+    {
+      "line": 260,
+      "text": "    // -XX:MaxDirectMemorySize not given, take default"
+    },
+    {
+      "line": 261,
+      "text": "    directMemory = Runtime.getRuntime().maxMemory();"
+    },
+    {
+      "line": 262,
+      "text": "} else {"
+    },
+    {
+      "line": 263,
+      "text": "    long l = Long.parseLong(s);"
+    },
+    {
+      "line": 264,
+      "text": "    if (l > -1)"
+    },
+    {
+      "line": 265,
+      "text": "        directMemory = l;"
+    },
+    {
+      "line": 266,
+      "text": "}"
+    }
+  ]
+}

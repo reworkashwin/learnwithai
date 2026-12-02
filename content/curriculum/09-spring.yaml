@@ -1,0 +1,405 @@
+code: M09
+slug: spring
+order: 9
+title: Spring Framework Internals
+shortTitle: Spring Framework Internals
+evolutionStage: 4
+why: The hand-written assembler from M08.C6.L5 doesn't scale. Spring automates object creation and wiring, plus cross-cutting concerns, and this module explains exactly how.
+requires: M08, M02.C8, M07, M06.C5.L7
+chapters:
+  - code: C1
+    slug: life-before-spring
+    title: Life before Spring
+    lessons:
+      - code: L1
+        slug: enterprise-java-in-the-2000s
+        title: Enterprise Java in the 2000s
+        status: planned
+        outline:
+          - J2EE/EJB 2 complexity
+          - Rod Johnson's critique
+          - POJOs
+      - code: L2
+        slug: the-problems-concretely
+        title: The problems, concretely
+        status: planned
+        outline:
+          - Tight coupling, untestable code, boilerplate (JDBC, transactions), configuration sprawl
+      - code: L3
+        slug: springs-answer
+        title: Spring's answer
+        status: planned
+        outline:
+          - IoC container + AOP + abstractions
+          - The Spring module map
+  - code: C2
+    slug: ioc-and-dependency-injection
+    title: IoC and dependency injection
+    lessons:
+      - code: L1
+        slug: inversion-of-control
+        title: Inversion of Control
+        status: planned
+        outline:
+          - Hollywood principle
+          - Who calls whom
+      - code: L2
+        slug: dependency-injection-styles
+        title: Dependency injection styles
+        status: planned
+        outline:
+          - "Constructor (recommended), setter, field (drawbacks: hidden deps, final, tests)"
+      - code: L3
+        slug: build-a-mini-ioc-container
+        title: Build a mini IoC container
+        status: planned
+        outline:
+          - "~150 lines using reflection: scan, instantiate, wire by type. Demystification lesson"
+        visualizations:
+          - ioc-container
+  - code: C3
+    slug: the-container
+    title: The container
+    lessons:
+      - code: L1
+        slug: beanfactory-vs-applicationcontext
+        title: BeanFactory vs ApplicationContext
+        status: planned
+      - code: L2
+        slug: configuration-styles
+        title: Configuration styles
+        status: planned
+        outline:
+          - XML (history), @Configuration + @Bean, component scanning
+      - code: L3
+        slug: beandefinition
+        title: BeanDefinition
+        status: planned
+        outline:
+          - The blueprint
+          - How config sources become BeanDefinitions in a registry
+        visualizations:
+          - ioc-container
+      - code: L4
+        slug: component-scanning-internals
+        title: Component scanning internals
+        status: planned
+        outline:
+          - Classpath scanning, metadata reading (ASM-based, without loading classes), stereotypes @Component/@Service/@Repository/@Controller
+      - code: L5
+        slug: the-refresh-sequence
+        title: The refresh() sequence
+        status: planned
+        outline:
+          - The overall startup algorithm of AbstractApplicationContext.refresh() (source tour, simplified)
+  - code: C4
+    slug: bean-creation-and-dependency-resolution
+    title: Bean creation and dependency resolution
+    lessons:
+      - code: L1
+        slug: how-a-bean-is-created
+        title: How a bean is created
+        status: planned
+        outline:
+          - Instantiate → populate properties → initialize
+          - doCreateBean source tour
+      - code: L2
+        slug: how-autowired-is-resolved
+        title: How @Autowired is resolved
+        status: planned
+        outline:
+          - AutowiredAnnotationBeanPostProcessor
+          - By type → qualifiers → @Primary → name fallback
+          - NoUniqueBeanDefinitionException
+        visualizations:
+          - dependency-resolution
+      - code: L3
+        slug: qualifier-primary-collections-and-optional-injection
+        title: "@Qualifier, @Primary, collections and Optional injection"
+        status: planned
+      - code: L4
+        slug: circular-dependencies
+        title: Circular dependencies
+        status: planned
+        outline:
+          - Why constructor cycles fail
+          - Early references and the three-level singleton cache (historical behavior
+          - Disallowed by default in Boot since 2.6). Labeled impl
+      - code: L5
+        slug: lazy-initialization
+        title: Lazy initialization
+        status: planned
+  - code: C5
+    slug: bean-lifecycle-and-extension-points
+    title: Bean lifecycle and extension points
+    lessons:
+      - code: L1
+        slug: bean-lifecycle
+        title: Bean lifecycle
+        status: planned
+        outline:
+          - Aware interfaces, @PostConstruct, InitializingBean, init-method, destroy callbacks
+        visualizations:
+          - bean-lifecycle
+      - code: L2
+        slug: beanpostprocessor
+        title: BeanPostProcessor
+        status: planned
+        outline:
+          - How Spring itself is built on it (autowiring, proxies)
+      - code: L3
+        slug: beanfactorypostprocessor
+        title: BeanFactoryPostProcessor
+        status: planned
+        outline:
+          - Modifying definitions
+          - Property placeholders
+      - code: L4
+        slug: bean-scopes
+        title: Bean scopes
+        status: planned
+        outline:
+          - singleton, prototype, request, session
+          - Scoped proxies
+      - code: L5
+        slug: spring-singleton-vs-gof-singleton
+        title: Spring singleton vs GoF singleton
+        status: planned
+        outline:
+          - — per container, and thread-safety implications
+        prerequisites:
+          - design/creational-patterns/singleton
+        related:
+          - servlets/concurrency-in-servlets
+  - code: C6
+    slug: environment-and-configuration
+    title: Environment and configuration
+    lessons:
+      - code: L1
+        slug: environment-propertysources-and-property-resolution-order
+        title: Environment, PropertySources and property resolution order
+        status: planned
+      - code: L2
+        slug: value-and-type-conversion
+        title: "@Value and type conversion"
+        status: planned
+      - code: L3
+        slug: profiles
+        title: Profiles
+        status: planned
+      - code: L4
+        slug: resources-and-resource-loading
+        title: Resources and resource loading
+        status: planned
+      - code: L5
+        slug: application-events
+        title: Application events
+        status: planned
+        outline:
+          - publishing/listening
+          - Transactional event listeners
+        related:
+          - design
+  - code: C7
+    slug: aop
+    title: AOP
+    lessons:
+      - code: L1
+        slug: cross-cutting-concerns
+        title: Cross-cutting concerns
+        status: planned
+        outline:
+          - logging/security/transactions scattered everywhere
+      - code: L2
+        slug: aop-vocabulary
+        title: AOP vocabulary
+        status: planned
+        outline:
+          - aspect, join point, pointcut, advice, weaving
+      - code: L3
+        slug: how-spring-aop-works-proxies
+        title: "How Spring AOP works: proxies"
+        status: planned
+        outline:
+          - auto-proxy creator (a BeanPostProcessor) wraps beans
+        visualizations:
+          - aop-proxy
+      - code: L4
+        slug: jdk-dynamic-proxies-vs-cglib
+        title: JDK dynamic proxies vs CGLIB
+        status: planned
+        outline:
+          - Interface vs subclass proxies
+          - Boot defaults to CGLIB (proxyTargetClass=true)
+          - Final classes/methods limits
+      - code: L5
+        slug: the-self-invocation-trap
+        title: The self-invocation trap
+        status: planned
+        outline:
+          - Why this.method() skips advice
+          - Demo and fixes
+      - code: L6
+        slug: writing-aspects
+        title: Writing aspects
+        status: planned
+        outline:
+          - "@Aspect, @Around, pointcut expressions"
+          - Ordering
+  - code: C8
+    slug: transactions
+    title: Transactions
+    lessons:
+      - code: L1
+        slug: from-jdbc-transactions-to-declarative-ones
+        title: From JDBC transactions to declarative ones
+        status: planned
+        prerequisites:
+          - databases/jdbc/transactions-in-jdbc
+      - code: L2
+        slug: platformtransactionmanager-and-resource-binding
+        title: PlatformTransactionManager and resource binding
+        status: planned
+        outline:
+          - TransactionSynchronizationManager, ThreadLocal-bound connections
+        prerequisites:
+          - concurrency/concurrent-collections-internals/threadlocal
+      - code: L3
+        slug: transactional-internals
+        title: "@Transactional internals"
+        status: planned
+        outline:
+          - TransactionInterceptor via proxy
+          - Begin → invoke → commit/rollback
+        visualizations:
+          - transaction-lifecycle
+      - code: L4
+        slug: rollback-rules
+        title: Rollback rules
+        status: planned
+        outline:
+          - Runtime vs checked exceptions
+          - rollbackFor
+      - code: L5
+        slug: propagation
+        title: Propagation
+        status: planned
+        outline:
+          - REQUIRED, REQUIRES_NEW, NESTED, etc
+        visualizations:
+          - propagation-explorer
+      - code: L6
+        slug: isolation-readonly-and-timeouts
+        title: Isolation, readOnly and timeouts
+        status: planned
+      - code: L7
+        slug: common-transactional-pitfalls
+        title: Common @Transactional pitfalls
+        status: planned
+        outline:
+          - self-invocation, private methods, catching exceptions, wrong layer
+      - code: L8
+        slug: jdbctemplate-and-jdbcclient
+        title: JdbcTemplate and JdbcClient
+        status: planned
+        outline:
+          - Template Method in practice
+        prerequisites:
+          - design/behavioral-patterns/template-method
+  - code: C9
+    slug: spring-mvc
+    title: Spring MVC
+    lessons:
+      - code: L1
+        slug: dispatcherservlet-as-front-controller
+        title: DispatcherServlet as front controller
+        status: planned
+        outline:
+          - — registration in the container
+        prerequisites:
+          - servlets/mvc-with-servlets/the-front-controller-pattern
+      - code: L2
+        slug: the-request-flow
+        title: The request flow
+        status: planned
+        outline:
+          - HandlerMapping → HandlerExecutionChain → HandlerAdapter → handler → return value handling → ViewResolver/message converters
+        visualizations:
+          - dispatcher-servlet
+      - code: L3
+        slug: handlermapping-and-request-mapping-internals
+        title: HandlerMapping and request mapping internals
+        status: planned
+        outline:
+          - RequestMappingHandlerMapping
+          - Matching conditions
+      - code: L4
+        slug: handleradapter-and-argument-resolution
+        title: HandlerAdapter and argument resolution
+        status: planned
+        outline:
+          - HandlerMethodArgumentResolvers
+          - "@RequestParam, @PathVariable, @RequestBody (message converters)"
+      - code: L5
+        slug: views-and-viewresolver
+        title: Views and ViewResolver
+        status: planned
+        outline:
+          - server-side rendering with Thymeleaf
+      - code: L6
+        slug: interceptors-vs-servlet-filters
+        title: Interceptors vs Servlet filters
+        status: planned
+        outline:
+          - Where each sits
+      - code: L7
+        slug: exception-handling
+        title: Exception handling
+        status: planned
+        outline:
+          - "@ExceptionHandler, @ControllerAdvice, HandlerExceptionResolver"
+      - code: L8
+        slug: validation
+        title: Validation
+        status: planned
+        outline:
+          - Jakarta Bean Validation, @Valid, BindingResult
+      - code: L9
+        slug: bookshelf-on-spring
+        title: Bookshelf on Spring (evolution checkpoint)
+        status: planned
+        outline:
+          - "And what still hurts: configuration volume, server setup, dependency versions. This motivates Boot"
+      - code: L10
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned
+  - code: C10
+    slug: beyond-the-basics
+    title: Beyond the basics
+    lessons:
+      - code: L1
+        slug: spring-webflux-and-reactive-programming
+        title: Spring WebFlux and reactive programming
+        status: planned
+        outline:
+          - Event loop model
+          - When to choose it vs virtual threads
+        prerequisites:
+          - networking/networking-in-java/nio-channels-buffers-and-selectors
+      - code: L2
+        slug: caching-abstraction
+        title: Caching abstraction
+        status: planned
+        outline:
+          - "@Cacheable is also a proxy"
+        related:
+          - distributed
+      - code: L3
+        slug: async-and-scheduled
+        title: "@Async and @Scheduled"
+        status: planned
+        outline:
+          - Proxies + executors
+        related:
+          - concurrency/executors-and-thread-pools

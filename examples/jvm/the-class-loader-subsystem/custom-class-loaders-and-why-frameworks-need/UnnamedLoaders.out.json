@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/UnnamedLoaders.java",
+  "command": "javac UnnamedLoaders.java   (JDK 21.0.11)\n$ java -cp <classes> UnnamedLoaders   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:43.401Z",
+  "exitCode": 0,
+  "stdout": "java.lang.ClassCastException:\nclass UnnamedLoaders$Book cannot be cast to class UnnamedLoaders$Book\n  (UnnamedLoaders$Book is in unnamed module of loader UnnamedLoaders$WebappLoader @<hash A>;\n  UnnamedLoaders$Book is in unnamed module of loader UnnamedLoaders$WebappLoader @<hash B>)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

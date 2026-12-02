@@ -1,0 +1,48 @@
+{
+  "id": "cl-predefine-java-check",
+  "file": "java/lang/ClassLoader.java",
+  "from": 903,
+  "to": 911,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ClassLoader.java#L903-L911",
+  "rows": [
+    {
+      "line": 903,
+      "text": "// Note:  Checking logic in java.lang.invoke.MemberName.checkForTypeAlias"
+    },
+    {
+      "line": 904,
+      "text": "// relies on the fact that spoofing is impossible if a class has a name"
+    },
+    {
+      "line": 905,
+      "text": "// of the form \"java.*\""
+    },
+    {
+      "line": 906,
+      "text": "if ((name != null) && name.startsWith(\"java.\")"
+    },
+    {
+      "line": 907,
+      "text": "        && this != getBuiltinPlatformClassLoader()) {"
+    },
+    {
+      "line": 908,
+      "text": "    throw new SecurityException"
+    },
+    {
+      "line": 909,
+      "text": "        (\"Prohibited package name: \" +"
+    },
+    {
+      "line": 910,
+      "text": "         name.substring(0, name.lastIndexOf('.')));"
+    },
+    {
+      "line": 911,
+      "text": "}"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/TwoVersions.java",
+  "command": "java TwoVersions.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:42.522Z",
+  "exitCode": 0,
+  "stdout": "shop-app  uses Greeter 1.0: Hello\nadmin-app uses Greeter 2.0: Namaste\nsame name, different classes? true\nshop-app reloaded: Greeter 1.1: Hello again\nold Greeter 1.0 class unloaded after GC? true\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "class unloading depends on when the garbage collector runs; the last line could print false"
+}

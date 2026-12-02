@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/DirectMemory.java",
+  "command": "javac DirectMemory.java   (JDK 21.0.11)\n$ java -XX:MaxDirectMemorySize=16m -cp <classes> DirectMemory   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:45.586Z",
+  "exitCode": 0,
+  "stdout": "allocate():       isDirect = false, hasArray = true\nallocateDirect(): isDirect = true, hasArray = false\ncaught: java.lang.OutOfMemoryError: Cannot reserve 1048576 bytes of direct buffer memory (allocated: 15729664, limit: 16777216)\ndirect buffers alive: 16, total capacity: 15361 KB\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,15 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/IntVsInteger.java",
+  "command": "javac -cp <jol jars> IntVsInteger.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> IntVsInteger | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:28.110Z",
+  "exitCode": 0,
+  "stdout": "[I@4b67cf4dd footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         1      4016      4016   [I\n         1                4016   (total)\n\n\n[Ljava.lang.Integer;@1ed4004bd footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         1      4016      4016   [Ljava.lang.Integer;\n      1000        16     16000   java.lang.Integer\n      1001               20016   (total)\n\n\n[Ljava.lang.Integer;@7adda9ccd footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         1      4016      4016   [Ljava.lang.Integer;\n       100        16      1600   java.lang.Integer\n       101                5616   (total)\n\n\nboxedCounts[0] == Integer.valueOf(1000)? false\nsmallBoxed[7] == Integer.valueOf(7)?      true\n\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "JOL names each root object with its identity hash code ([I@…, [Ljava.lang.Integer;@…), which can differ between runs"
+}

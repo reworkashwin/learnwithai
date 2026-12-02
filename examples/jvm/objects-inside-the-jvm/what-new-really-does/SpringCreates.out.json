@@ -1,0 +1,23 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/SpringCreates.java",
+  "command": "java -cp <spring-context jars> SpringCreates.java",
+  "deps": [
+    "org.springframework:spring-context:7.1.0",
+    "org.springframework:spring-aop:7.1.0",
+    "org.springframework:spring-beans:7.1.0",
+    "org.springframework:spring-core:7.1.0",
+    "org.springframework:spring-expression:7.1.0",
+    "io.micrometer:micrometer-observation:1.18.0",
+    "io.micrometer:micrometer-commons:1.18.0",
+    "commons-logging:commons-logging:1.3.5",
+    "org.jspecify:jspecify:1.0.1",
+    "jakarta.annotation:jakarta.annotation-api:3.0.0"
+  ],
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T08:07:08.762Z",
+  "exitCode": 0,
+  "stdout": "CatalogService() runs, source=postgres. Who called this constructor?\n  java.lang.reflect.Constructor.newInstanceWithCaller\n  java.lang.reflect.Constructor.newInstance\n  org.springframework.beans.BeanUtils.instantiateClass\nbean ready: true\n",
+  "stderr": "",
+  "nondeterministic": false
+}

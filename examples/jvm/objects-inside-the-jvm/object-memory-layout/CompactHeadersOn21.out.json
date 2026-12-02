@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/CompactHeadersOn21.java",
+  "command": "java -XX:+UnlockExperimentalVMOptions -XX:+UseCompactObjectHeaders CompactHeadersOn21.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:34.768Z",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "Unrecognized VM option 'UseCompactObjectHeaders'\nError: Could not create the Java Virtual Machine.\nError: A fatal exception has occurred. Program will exit.\n",
+  "nondeterministic": false
+}

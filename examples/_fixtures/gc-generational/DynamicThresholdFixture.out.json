@@ -1,0 +1,12 @@
+{
+  "file": "_fixtures/gc-generational/DynamicThresholdFixture.java",
+  "command": "javac DynamicThresholdFixture.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xmx64m -Xmn8m -Xlog:gc=info,gc+age=trace,gc+heap=info:stdout:tags -cp <classes> DynamicThresholdFixture | grep -E '^>>|gc,age|Tenured:|DefNew:|Pause'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:03:11.351Z",
+  "exitCode": 0,
+  "stdout": "[gc,heap] GC(0) DefNew: 1199K(7424K)->0K(7424K) Eden: 1199K(6656K)->0K(6656K) From: 0K(768K)->0K(768K)\n[gc,heap] GC(0) Tenured: 1055K(57344K)->1267K(57344K)\n[gc     ] GC(0) Pause Full (System.gc()) 2M->1M(63M) 1.286ms\n>> 500 long-lived Books on the shelf: 520000 bytes\n[gc,age ] GC(1) Desired survivor size 393216 bytes, new threshold 1 (max threshold 15)\n[gc,age ] GC(1) Age table with threshold 1 (max threshold 15)\n[gc,age ] GC(1) - age   1:     524456 bytes,     524456 total\n[gc,heap] GC(1) DefNew: 6656K(7424K)->512K(7424K) Eden: 6656K(6656K)->0K(6656K) From: 0K(768K)->512K(768K)\n[gc,heap] GC(1) Tenured: 1267K(57344K)->1267K(57344K)\n[gc     ] GC(1) Pause Young (Allocation Failure) 7M->1M(63M) 0.144ms\n[gc,age ] GC(2) Desired survivor size 393216 bytes, new threshold 15 (max threshold 15)\n[gc,age ] GC(2) Age table with threshold 15 (max threshold 15)\n[gc,age ] GC(2) - age   1:       1064 bytes,       1064 total\n[gc,heap] GC(2) DefNew: 7168K(7424K)->1K(7424K) Eden: 6656K(6656K)->0K(6656K) From: 512K(768K)->1K(768K)\n[gc,heap] GC(2) Tenured: 1267K(57344K)->1778K(57344K)\n[gc     ] GC(2) Pause Young (Allocation Failure) 8M->1M(63M) 0.078ms\n[gc,age ] GC(3) Desired survivor size 393216 bytes, new threshold 15 (max threshold 15)\n[gc,age ] GC(3) Age table with threshold 15 (max threshold 15)\n[gc,age ] GC(3) - age   1:       1064 bytes,       1064 total\n[gc,heap] GC(3) DefNew: 6657K(7424K)->1K(7424K) Eden: 6656K(6656K)->0K(6656K) From: 1K(768K)->1K(768K)\n[gc,heap] GC(3) Tenured: 1778K(57344K)->1778K(57344K)\n[gc     ] GC(3) Pause Young (Allocation Failure) 8M->1M(63M) 0.022ms\n>> young GCs after the shelf was filled: 3; still on the shelf: 500\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the JVM's own small objects (a few KB) appear in the age table too, and pause times vary; the Books' ages and promotions are stable"
+}

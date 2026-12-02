@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ContextLookup.java",
+  "command": "javac ContextLookup.java   (JDK 21.0.11)\n$ java -cp <classes> ContextLookup   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:41.401Z",
+  "exitCode": 0,
+  "stdout": "1. through the bootstrap loader (what java.base code sees as its own loader):\n  not found: java.lang.ClassNotFoundException: ContextLookup$PaymentPlugin\n2. through the thread's context loader:\n  found: ContextLookup$PaymentPlugin, defined by app\n",
+  "stderr": "",
+  "nondeterministic": false
+}

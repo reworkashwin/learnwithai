@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/FullGcHunt.java",
+  "command": "javac FullGcHunt.java   (JDK 21.0.11)\n$ java -cp <classes> FullGcHunt   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:03:56.572Z",
+  "exitCode": 0,
+  "stdout": "== java -XX:+UseG1GC -Xmx40m -Xlog:gc\n   Full                                     4\n   Remark/Cleanup                           4\n   Young (Mixed)                            2\n   Young (other)                           58\n   Young (other) + Evacuation Failure      10\n   first failure: [0.069s][info][gc] GC(10) Pause Young (Normal) (G1 Evacuation Pause) (Evacuation Failure) 35M->21M(40M) 1.835ms\n   first full GC: [0.103s][info][gc] GC(23) Pause Full (G1 Compaction Pause) 39M->23M(40M) 11.095ms\n== java -XX:+UseG1GC -Xmx128m -Xlog:gc\n   Young (other)                            8\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the number of each kind of pause, and when the first evacuation failure and full GC happen, vary between runs; at -Xmx40m full GCs appeared in every run we made, at -Xmx128m none"
+}

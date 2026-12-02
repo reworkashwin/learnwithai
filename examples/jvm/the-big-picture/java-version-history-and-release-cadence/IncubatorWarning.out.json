@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-big-picture/java-version-history-and-release-cadence/IncubatorWarning.java",
+  "command": "java --add-modules jdk.incubator.vector IncubatorWarning.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:37.814Z",
+  "exitCode": 0,
+  "stdout": "module jdk.incubator.vector is resolved, so its API can be used\n",
+  "stderr": "WARNING: Using incubator modules: jdk.incubator.vector\n",
+  "nondeterministic": false
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/core-algorithms/CompactCost.java",
+  "command": "javac CompactCost.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xms512m -Xmx512m -Xlog:gc+phases -cp <classes> CompactCost | grep -E '^--|GC\\([1-3]\\) Phase'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:42.754Z",
+  "exitCode": 0,
+  "stdout": "-- almost nothing in the heap:\n[0.018s][info][gc,phases] GC(1) Phase 1: Mark live objects 0.380ms\n[0.018s][info][gc,phases] GC(1) Phase 2: Compute new object addresses 0.163ms\n[0.019s][info][gc,phases] GC(1) Phase 3: Adjust pointers 0.232ms\n[0.019s][info][gc,phases] GC(1) Phase 4: Move objects 0.001ms\n-- 2 million dead objects:\n[0.029s][info][gc,phases] GC(2) Phase 1: Mark live objects 0.463ms\n[0.034s][info][gc,phases] GC(2) Phase 2: Compute new object addresses 5.666ms\n[0.035s][info][gc,phases] GC(2) Phase 3: Adjust pointers 0.423ms\n[0.035s][info][gc,phases] GC(2) Phase 4: Move objects 0.001ms\n-- 2 million live objects:\n[0.060s][info][gc,phases] GC(3) Phase 1: Mark live objects 14.535ms\n[0.065s][info][gc,phases] GC(3) Phase 2: Compute new object addresses 5.873ms\n[0.071s][info][gc,phases] GC(3) Phase 3: Adjust pointers 5.821ms\n[0.079s][info][gc,phases] GC(3) Phase 4: Move objects 8.116ms\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "timings differ on every run and machine; compare their sizes, not the exact numbers"
+}

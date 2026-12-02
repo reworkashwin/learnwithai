@@ -1,0 +1,104 @@
+{
+  "id": "reflectionfactory-serialization-ctor",
+  "file": "jdk/internal/reflect/ReflectionFactory.java",
+  "from": 391,
+  "to": 413,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/jdk/internal/reflect/ReflectionFactory.java#L391-L413",
+  "rows": [
+    {
+      "line": 391,
+      "text": "public final Constructor<?> newConstructorForSerialization(Class<?> cl) {"
+    },
+    {
+      "line": 392,
+      "text": "    Class<?> initCl = cl;"
+    },
+    {
+      "line": 393,
+      "text": "    while (Serializable.class.isAssignableFrom(initCl)) {"
+    },
+    {
+      "line": 394,
+      "text": "        Class<?> prev = initCl;"
+    },
+    {
+      "line": 395,
+      "text": "        if ((initCl = initCl.getSuperclass()) == null ||"
+    },
+    {
+      "line": 396,
+      "text": "            (!disableSerialConstructorChecks() && !superHasAccessibleConstructor(prev))) {"
+    },
+    {
+      "line": 397,
+      "text": "            return null;"
+    },
+    {
+      "line": 398,
+      "text": "        }"
+    },
+    {
+      "line": 399,
+      "text": "    }"
+    },
+    {
+      "line": 400,
+      "text": "    Constructor<?> constructorToCall;"
+    },
+    {
+      "line": 401,
+      "text": "    try {"
+    },
+    {
+      "line": 402,
+      "text": "        constructorToCall = initCl.getDeclaredConstructor();"
+    },
+    {
+      "line": 403,
+      "text": "        int mods = constructorToCall.getModifiers();"
+    },
+    {
+      "line": 404,
+      "text": "        if ((mods & Modifier.PRIVATE) != 0 ||"
+    },
+    {
+      "line": 405,
+      "text": "                ((mods & (Modifier.PUBLIC | Modifier.PROTECTED)) == 0 &&"
+    },
+    {
+      "line": 406,
+      "text": "                        !packageEquals(cl, initCl))) {"
+    },
+    {
+      "line": 407,
+      "text": "            return null;"
+    },
+    {
+      "line": 408,
+      "text": "        }"
+    },
+    {
+      "line": 409,
+      "text": "    } catch (NoSuchMethodException ex) {"
+    },
+    {
+      "line": 410,
+      "text": "        return null;"
+    },
+    {
+      "line": 411,
+      "text": "    }"
+    },
+    {
+      "line": 412,
+      "text": "    return generateConstructor(cl, constructorToCall);"
+    },
+    {
+      "line": 413,
+      "text": "}"
+    }
+  ]
+}

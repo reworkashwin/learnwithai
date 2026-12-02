@@ -1,0 +1,96 @@
+{
+  "id": "string-compact-fields",
+  "file": "java/lang/String.java",
+  "from": 157,
+  "to": 180,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/String.java#L157-L180",
+  "rows": [
+    {
+      "line": 157,
+      "text": "@Stable"
+    },
+    {
+      "line": 158,
+      "text": "private final byte[] value;"
+    },
+    {
+      "line": 159,
+      "text": "// …"
+    },
+    {
+      "line": 160,
+      "text": "/**"
+    },
+    {
+      "line": 161,
+      "text": " * The identifier of the encoding used to encode the bytes in"
+    },
+    {
+      "line": 162,
+      "text": " * {@code value}. The supported values in this implementation are"
+    },
+    {
+      "line": 163,
+      "text": " *"
+    },
+    {
+      "line": 164,
+      "text": " * LATIN1"
+    },
+    {
+      "line": 165,
+      "text": " * UTF16"
+    },
+    {
+      "line": 166,
+      "text": "// …"
+    },
+    {
+      "line": 170,
+      "text": " */"
+    },
+    {
+      "line": 171,
+      "text": "private final byte coder;"
+    },
+    {
+      "line": 172,
+      "text": "// …"
+    },
+    {
+      "line": 173,
+      "text": "/** Cache the hash code for the string */"
+    },
+    {
+      "line": 174,
+      "text": "private int hash; // Default to 0"
+    },
+    {
+      "line": 175,
+      "text": "// …"
+    },
+    {
+      "line": 176,
+      "text": "/**"
+    },
+    {
+      "line": 177,
+      "text": " * Cache if the hash has been calculated as actually being zero, enabling"
+    },
+    {
+      "line": 178,
+      "text": " * us to avoid recalculating this."
+    },
+    {
+      "line": 179,
+      "text": " */"
+    },
+    {
+      "line": 180,
+      "text": "private boolean hashIsZero; // Default to false;"
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+# Short, attributed excerpts of real source code shown in lessons (CONTENT_GUIDELINES §4.6).
+# Extracted by `npm run source:extract` from the JDK's own src.zip, never typed by hand.
+# `from`/`to` are 1-based line numbers in that file at the given tag.
+sources:
+  jdk:
+    kind: jdk
+    label: OpenJDK
+    tag: jdk-21.0.11-ga
+    repo: https://github.com/openjdk/jdk21u
+    srcPrefix: src/java.base/share/classes/   # path inside the repo
+    zipPrefix: java.base/                     # path inside $JAVA_HOME/lib/src.zip
+  spring-webmvc:
+    kind: maven
+    label: Spring Framework
+    coord: org.springframework:spring-webmvc:7.1.0:sources
+    tag: v7.1.0
+    repo: https://github.com/spring-projects/spring-framework
+    srcPrefix: spring-webmvc/src/main/java/
+  spring-context:
+    kind: maven
+    label: Spring Framework
+    coord: org.springframework:spring-context:7.1.0:sources
+    tag: v7.1.0
+    repo: https://github.com/spring-projects/spring-framework
+    srcPrefix: spring-context/src/main/java/
+  tomcat:
+    kind: maven
+    label: Apache Tomcat
+    coord: org.apache.tomcat.embed:tomcat-embed-core:11.0.29:sources
+    tag: 11.0.29
+    repo: https://github.com/apache/tomcat
+    srcPrefix: java/
+  jdk-compiler:
+    kind: jdk
+    label: OpenJDK javac
+    tag: jdk-21.0.11-ga
+    repo: https://github.com/openjdk/jdk21u
+    srcPrefix: src/jdk.compiler/share/classes/   # path inside the repo
+    zipPrefix: jdk.compiler/                     # path inside $JAVA_HOME/lib/src.zip
+  jdk-management:
+    kind: jdk
+    label: OpenJDK java.management
+    tag: jdk-21.0.11-ga
+    repo: https://github.com/openjdk/jdk21u
+    srcPrefix: src/java.management/share/classes/   # path inside the repo
+    zipPrefix: java.management/                     # path inside $JAVA_HOME/lib/src.zip
+excerpts:
+  - { id: hashmap-constants, file: java/util/HashMap.java, from: 238, to: 275, keep: [238, 250, 260, 275] }
+  - { id: hashmap-node, file: java/util/HashMap.java, from: 281, to: 292 }
+  - { id: hashmap-hash, file: java/util/HashMap.java, from: 320, to: 339 }
+  - { id: hashmap-fields, file: java/util/HashMap.java, from: 390, to: 428, keep: [390, 401, 410, 421, 428] }
+  - { id: hashmap-constructor, file: java/util/HashMap.java, from: 477, to: 479 }
+  - { id: hashmap-put, file: java/util/HashMap.java, from: 617, to: 619 }
+  - { id: hashmap-putval, file: java/util/HashMap.java, from: 631, to: 672 }
+  - { id: hashmap-resize-first, file: java/util/HashMap.java, from: 683, to: 711 }
+  - { id: hashmap-newnode, file: java/util/HashMap.java, from: 1908, to: 1910 }
+  - { id: tomcat-httpservlet-service, source: tomcat, file: jakarta/servlet/http/HttpServlet.java, from: 627, to: 669 }
+  - { id: spring-dispatcher-dodispatch, source: spring-webmvc, file: org/springframework/web/servlet/DispatcherServlet.java, from: 935, to: 1004 }
+  - { id: spring-context-refresh, source: spring-context, file: org/springframework/context/support/AbstractApplicationContext.java, from: 582, to: 626 }
+  - { id: lmf-metafactory, file: java/lang/invoke/LambdaMetafactory.java, from: 323, to: 342 }
+  - { id: lmf-build-call-site, file: java/lang/invoke/InnerClassLambdaMetafactory.java, from: 220, to: 246 }
+  - { id: lmf-define-hidden, file: java/lang/invoke/InnerClassLambdaMetafactory.java, from: 356, to: 361 }
+  - { id: cl-loadclass, file: java/lang/ClassLoader.java, from: 570, to: 606 }
+  - { id: cl-builtin-loadclassornull, file: jdk/internal/loader/BuiltinClassLoader.java, from: 650, to: 692 }
+  - { id: tomcat-webapp-loadclass, source: tomcat, file: org/apache/catalina/loader/WebappClassLoaderBase.java, from: 1209, to: 1314, keep: [1209, 1210, 1211, 1212, 1213, 1214, 1215, 1216, 1217, 1227, 1228, 1229, 1231, 1235, 1236, 1237, 1238, 1239, 1240, 1241, 1242, 1243, 1244, 1245, 1246, 1247, 1248, 1249, 1250, 1251, 1252, 1253, 1254, 1255, 1259, 1260, 1261, 1265, 1266, 1267, 1268, 1269, 1270, 1271, 1272, 1273, 1274, 1275, 1279, 1280, 1281, 1285, 1286, 1287, 1288, 1289, 1290, 1291, 1292, 1293, 1294, 1295, 1299, 1300, 1301, 1305, 1306, 1307, 1308, 1309, 1310, 1311, 1312, 1313, 1314] }
+  - { id: javac-lower-foreach-dispatch, source: jdk-compiler, file: com/sun/tools/javac/comp/Lower.java, from: 3502, to: 3508 }
+  - { id: javac-lower-array-foreach, source: jdk-compiler, file: com/sun/tools/javac/comp/Lower.java, from: 3510, to: 3553, keep: [3510, 3511, 3512, 3513, 3514, 3515, 3516, 3517, 3518, 3519, 3520, 3521, 3522, 3523, 3524, 3525, 3526, 3527, 3528, 3529, 3530, 3531, 3533, 3534, 3535, 3536, 3538, 3539, 3540, 3541, 3544, 3545, 3546, 3547, 3552, 3553] }
+  - { id: javac-lower-string-switch, source: jdk-compiler, file: com/sun/tools/javac/comp/Lower.java, from: 3887, to: 3932, keep: [3887, 3888, 3889, 3890, 3891, 3892, 3893, 3894, 3895, 3896, 3897, 3898, 3899, 3900, 3901, 3902, 3903, 3904, 3905, 3906, 3907, 3908, 3909, 3932] }
+  - { id: integer-valueof, file: java/lang/Integer.java, from: 1072, to: 1084, keep: [1072, 1073, 1079, 1080, 1081, 1082, 1083, 1084] }
+  - { id: string-hashcode-cache, file: java/lang/String.java, from: 2347, to: 2367, keep: [2347, 2356, 2357, 2358, 2359, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367] }
+  - { id: classfile-reader-cp-walk, file: jdk/internal/classfile/impl/ClassReaderImpl.java, from: 94, to: 133 }
+  - { id: cl-predefine-java-check, file: java/lang/ClassLoader.java, from: 903, to: 911 }
+  - { id: arraylist-itr-hasnext, file: java/util/ArrayList.java, from: 1035, to: 1045, keep: [1035, 1036, 1038, 1043, 1044, 1045] }
+  - { id: memorytype-enum, source: jdk-management, file: java/lang/management/MemoryType.java, from: 34, to: 56 }
+  - { id: stackoverflowerror-class, file: java/lang/StackOverflowError.java, from: 28, to: 34 }
+  - { id: thread-builder-stacksize, file: java/lang/Thread.java, from: 1035, to: 1050 }
+  - { id: outofmemoryerror-class, file: java/lang/OutOfMemoryError.java, from: 28, to: 40 }
+  - { id: thread-sleep-native, file: java/lang/Thread.java, from: 498, to: 516 }
+  - { id: classloader-defineclass1-native, file: java/lang/ClassLoader.java, from: 1123, to: 1124 }
+  - { id: bits-reserve-memory, file: java/nio/Bits.java, from: 109, to: 178, keep: [109, 116, 117, 118, 119, 121, 122, 123, 125, 126, 127, 128, 129, 130, 131, 136, 137, 138, 139, 140, 141, 142, 143, 154, 155, 156, 157, 158, 159, 160, 161, 162, 172, 174, 175, 176, 177, 178] }
+  - { id: bits-try-reserve-memory, file: java/nio/Bits.java, from: 188, to: 202 }
+  - { id: directbytebuffer-constructor, file: java/nio/DirectByteBuffer.java, urlFile: java/nio/Direct-X-Buffer.java.template, from: 105, to: 140, keep: [105, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 127, 128, 129, 135, 140] }
+  - { id: directbytebuffer-deallocator, file: java/nio/DirectByteBuffer.java, urlFile: java/nio/Direct-X-Buffer.java.template, from: 78, to: 87 }
+  - { id: vm-max-direct-memory-default, file: jdk/internal/misc/VM.java, from: 252, to: 266 }
+  - { id: throwable-constructor-fillinstacktrace, file: java/lang/Throwable.java, from: 249, to: 259 }
+  - { id: reflectionfactory-serialization-ctor, file: jdk/internal/reflect/ReflectionFactory.java, from: 391, to: 413 }
+  - { id: string-compact-fields, file: java/lang/String.java, from: 157, to: 180, keep: [157, 158, 160, 161, 162, 163, 164, 165, 170, 171, 173, 174, 176, 177, 178, 179, 180] }

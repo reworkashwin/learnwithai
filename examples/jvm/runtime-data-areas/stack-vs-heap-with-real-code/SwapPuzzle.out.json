@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/stack-vs-heap-with-real-code/SwapPuzzle.java",
+  "command": "java SwapPuzzle.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:34.036Z",
+  "exitCode": 0,
+  "stdout": "Dune Emma\n",
+  "stderr": "",
+  "nondeterministic": false
+}

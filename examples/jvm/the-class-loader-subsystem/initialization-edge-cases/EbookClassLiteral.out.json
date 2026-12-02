@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/EbookClassLiteral.java",
+  "command": "java EbookClassLiteral.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:46.642Z",
+  "exitCode": 0,
+  "stdout": "1. Ebook.class\n   got Ebook; its interfaces: [interface EbookClassLiteral$Discounted]\n2. new Ebook()\n    -> Discounted initialized\n    -> Ebook initialized\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/GcEvents.java",
+  "command": "javac GcEvents.java   (JDK 21.0.11)\n$ java -XX:+UseG1GC -Xms256m -Xmx256m -cp <classes> GcEvents   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:03:20.572Z",
+  "exitCode": 0,
+  "stdout": "gcId  0  G1New    G1 Evacuation Pause    longest pause  2.029 ms   heap  24 MB ->   7 MB\ngcId  1  G1New    G1 Evacuation Pause    longest pause  5.467 ms   heap  45 MB ->  46 MB\ngcId  2  G1New    G1 Evacuation Pause    longest pause  3.815 ms   heap  75 MB ->  64 MB\ngcId  3  G1New    G1 Evacuation Pause    longest pause  1.419 ms   heap  99 MB ->  67 MB\ngcId 10  G1New    G1 Evacuation Pause    longest pause  0.313 ms   heap 218 MB ->  66 MB\ngcId 11  G1Full   System.gc()            longest pause  9.780 ms   heap  88 MB ->  58 MB\n12 jdk.GarbageCollection events in total\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "pause times and the number of young collections vary between runs"
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/TwoVersionsUnloadLog.java",
+  "command": "java -Xlog:class+unload TwoVersionsUnloadLog.java | grep -E 'unloading class Greeter|unloaded after GC'",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:42.893Z",
+  "exitCode": 0,
+  "stdout": "[0.247s][info][class,unload] unloading class Greeter 0x0000007001152800\nold Greeter class unloaded after GC? true\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "class unloading depends on when the garbage collector runs; the unloading line may be missing and the last line could print false"
+}

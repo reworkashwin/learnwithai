@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/AllDefaults.java",
+  "command": "java AllDefaults.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:57.422Z",
+  "exitCode": 0,
+  "stdout": "seen from Base():\n  byte=0 short=0 int=0 long=0\n  float=0.0 double=0.0 char=0 boolean=false\n  String=null int[]=null\nafter new:\n  byte=1 short=2 int=3 long=4\n  float=5.5 double=6.5 char=65 boolean=true\n  String=Sci-fi int[]=[7]\n",
+  "stderr": "",
+  "nondeterministic": false
+}

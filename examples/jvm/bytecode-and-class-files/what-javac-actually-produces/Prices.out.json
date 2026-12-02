@@ -1,0 +1,14 @@
+{
+  "file": "jvm/bytecode-and-class-files/what-javac-actually-produces/Prices.java",
+  "command": "java Prices.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:55:01.115Z",
+  "exitCode": 0,
+  "stdout": "2648\n",
+  "stderr": "",
+  "nondeterministic": false,
+  "javap": {
+    "Prices": "public class Prices {\n  public Prices();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 3: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LPrices;\n\n  static long total(java.util.List<java.lang.Integer>);\n    Code:\n       0: lconst_0\n       1: lstore_1\n       2: aload_0\n       3: invokeinterface #7,  1            // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;\n       8: astore_3\n       9: aload_3\n      10: invokeinterface #13,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z\n      15: ifeq          41\n      18: aload_3\n      19: invokeinterface #19,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;\n      24: checkcast     #23                 // class java/lang/Integer\n      27: invokevirtual #25                 // Method java/lang/Integer.intValue:()I\n      30: istore        4\n      32: lload_1\n      33: iload         4\n      35: i2l\n      36: ladd\n      37: lstore_1\n      38: goto          9\n      41: lload_1\n      42: lreturn\n    LineNumberTable:\n      line 6: 0\n      line 7: 2\n      line 8: 41\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n         32       6     4     p   I\n          0      43     0 prices   Ljava/util/List;\n          2      41     1   sum   J\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: getstatic     #29                 // Field java/lang/System.out:Ljava/io/PrintStream;\n       3: sipush        1299\n       6: invokestatic  #35                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;\n       9: sipush        899\n      12: invokestatic  #35                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;\n      15: sipush        450\n      18: invokestatic  #35                 // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;\n      21: invokestatic  #39                 // InterfaceMethod java/util/List.of:(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/List;\n      24: invokestatic  #43                 // Method total:(Ljava/util/List;)J\n      27: invokevirtual #49                 // Method java/io/PrintStream.println:(J)V\n      30: return\n    LineNumberTable:\n      line 12: 0\n      line 13: 30\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0      31     0  args   [Ljava/lang/String;\n}\n"
+  }
+}

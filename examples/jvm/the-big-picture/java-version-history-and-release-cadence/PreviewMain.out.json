@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-big-picture/java-version-history-and-release-cadence/PreviewMain.java",
+  "command": "java --enable-preview --source 21 PreviewMain.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:38.892Z",
+  "exitCode": 0,
+  "stdout": "Hello from an instance main method: a preview feature in JDK 21\n",
+  "stderr": "Note: PreviewMain.java uses preview features of Java SE 21.\nNote: Recompile with -Xlint:preview for details.\n",
+  "nondeterministic": false
+}

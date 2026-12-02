@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/ErrorInInit.java",
+  "command": "java ErrorInInit.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:46.900Z",
+  "exitCode": 0,
+  "stdout": "attempt 1: java.lang.OutOfMemoryError: Requested array size exceeds VM limit\n    cause: null\nattempt 2: java.lang.NoClassDefFoundError: Could not initialize class ErrorInInit$PriceCache\n    cause: java.lang.ExceptionInInitializerError: Exception java.lang.OutOfMemoryError: Requested array size exceeds VM limit [in thread \"main\"]\n",
+  "stderr": "",
+  "nondeterministic": false
+}

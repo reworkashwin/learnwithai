@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/method-area-and-metaspace/MetaspaceGrowth.java",
+  "command": "javac MetaspaceGrowth.java   (JDK 21.0.11)\n$ java -cp <classes> MetaspaceGrowth   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:08:38.974Z",
+  "exitCode": 0,
+  "stdout": "at start:                          Metaspace    685 KB   Compressed Class Space    61 KB\nafter defining 2,000 classes:      Metaspace   3260 KB   Compressed Class Space  1109 KB\nafter dropping them and a GC:      Metaspace    888 KB   Compressed Class Space    78 KB\nclasses unloaded: 2000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the exact KB figures depend on how HotSpot sizes its Metaspace chunks; the unloaded count can include JDK-internal classes"
+}

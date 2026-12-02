@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/Unwind.java",
+  "command": "javac Unwind.java   (JDK 21.0.11)\n$ java -cp <classes> Unwind   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:58.270Z",
+  "exitCode": 0,
+  "stdout": "findBook: frames on the stack = 4\nreserve: finally runs, then this frame is discarded\ncheckout: finally runs, then this frame is discarded\nmain caught: no book with ISBN 978-0000000000\nmain: frames on the stack = 1\n",
+  "stderr": "",
+  "nondeterministic": false
+}

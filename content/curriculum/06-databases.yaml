@@ -1,0 +1,242 @@
+code: M06
+slug: databases
+order: 6
+title: Databases & JDBC
+shortTitle: Databases & JDBC
+evolutionStage: 3
+why: Data must outlive the process. To understand JPA and transactions in Spring, the learner must first understand SQL, indexes, transactions and raw JDBC.
+requires: M04 (pools are concurrent resources), M05 (network connection to the DB)
+chapters:
+  - code: C1
+    slug: why-databases
+    title: Why databases
+    lessons:
+      - code: L1
+        slug: files-vs-databases
+        title: Files vs databases
+        status: planned
+        outline:
+          - concurrency, durability, querying
+          - DBMS role
+      - code: L2
+        slug: the-relational-model
+        title: The relational model
+        status: planned
+        outline:
+          - tables, rows, keys, relationships
+      - code: L3
+        slug: normalization-and-when-to-denormalize
+        title: Normalization (1NF–3NF) and when to denormalize
+        status: planned
+  - code: C2
+    slug: sql-fundamentals
+    title: SQL fundamentals (PostgreSQL)
+    lessons:
+      - code: L1
+        slug: ddl-creating-tables-types-constraints
+        title: "DDL: creating tables, types, constraints"
+        status: planned
+      - code: L2
+        slug: crud-queries
+        title: CRUD queries
+        status: planned
+        outline:
+          - SELECT, INSERT, UPDATE, DELETE
+      - code: L3
+        slug: filtering-sorting-aggregation-group-byhaving
+        title: Filtering, sorting, aggregation, GROUP BY/HAVING
+        status: planned
+      - code: L4
+        slug: joins
+        title: Joins
+        status: planned
+        outline:
+          - inner/left/right/full;
+        visualizations:
+          - join-visualizer
+      - code: L5
+        slug: subqueries-ctes-and-window-functions
+        title: Subqueries, CTEs and window functions (intro)
+        status: planned
+  - code: C3
+    slug: how-a-database-executes-queries
+    title: How a database executes queries
+    lessons:
+      - code: L1
+        slug: query-lifecycle
+        title: Query lifecycle
+        status: planned
+        outline:
+          - Parse → plan → execute
+          - The optimizer
+      - code: L2
+        slug: indexes-and-b-trees
+        title: Indexes and B-trees
+        status: planned
+        outline:
+          - Why lookups become O(log n)
+          - Composite indexes
+          - When indexes hurt writes
+        visualizations:
+          - btree-index
+      - code: L3
+        slug: reading-explain-plans
+        title: Reading EXPLAIN plans
+        status: planned
+        outline:
+          - Seq scan vs index scan
+          - Basic tuning
+  - code: C4
+    slug: transactions
+    title: Transactions
+    lessons:
+      - code: L1
+        slug: acid
+        title: ACID
+        status: planned
+        outline:
+          - atomicity, consistency, isolation, durability
+          - The bank transfer story
+      - code: L2
+        slug: concurrency-anomalies
+        title: Concurrency anomalies
+        status: planned
+        outline:
+          - Dirty read, non-repeatable read, phantom read, lost update, write skew
+        visualizations:
+          - transaction-isolation
+      - code: L3
+        slug: isolation-levels
+        title: Isolation levels
+        status: planned
+        outline:
+          - SQL standard vs PostgreSQL's actual behavior (MVCC
+          - Read Uncommitted behaves as Read Committed). Labeled spec vs impl
+      - code: L4
+        slug: locks-and-mvcc
+        title: Locks and MVCC
+        status: planned
+        outline:
+          - Row locks, SELECT … FOR UPDATE, deadlocks in the database
+      - code: L5
+        slug: durability-inside-the-database
+        title: Durability inside the database
+        status: planned
+        depth: deep-dive
+        outline:
+          - write-ahead log (intuition)
+  - code: C5
+    slug: jdbc
+    title: JDBC
+    lessons:
+      - code: L1
+        slug: jdbc-architecture
+        title: JDBC architecture
+        status: planned
+        outline:
+          - API vs driver
+          - SPI and ServiceLoader driver discovery
+        related:
+          - jvm/the-class-loader-subsystem
+      - code: L2
+        slug: driver-types-and-the-wire-protocol
+        title: Driver types and the wire protocol
+        status: planned
+        outline:
+          - What the PostgreSQL driver sends over TCP
+        related:
+          - networking
+      - code: L3
+        slug: drivermanager-and-connection
+        title: DriverManager and Connection
+        status: planned
+        outline:
+          - What opening a connection costs (TCP + auth + session)
+      - code: L4
+        slug: statement-vs-preparedstatement
+        title: Statement vs PreparedStatement
+        status: planned
+        outline:
+          - SQL injection demo and fix
+          - server-side prepared statements
+      - code: L5
+        slug: resultset
+        title: ResultSet
+        status: planned
+        outline:
+          - cursors, fetch size, type mapping
+      - code: L6
+        slug: executing-a-query-the-full-flow
+        title: "Executing a query: the full flow"
+        status: planned
+        outline:
+          - Java call → driver → socket → DB → rows → objects
+        visualizations:
+          - jdbc-query-flow
+      - code: L7
+        slug: transactions-in-jdbc
+        title: Transactions in JDBC
+        status: planned
+        outline:
+          - setAutoCommit(false), commit, rollback, savepoints, isolation
+        related:
+          - spring
+      - code: L8
+        slug: batch-processing-and-generated-keys
+        title: Batch processing and generated keys
+        status: planned
+      - code: L9
+        slug: callablestatement-and-stored-procedures
+        title: CallableStatement and stored procedures
+        status: planned
+        depth: optional
+      - code: L10
+        slug: resource-management-and-common-jdbc-bugs
+        title: Resource management and common JDBC bugs
+        status: planned
+        outline:
+          - leaks, try-with-resources
+  - code: C6
+    slug: connection-pooling
+    title: Connection pooling
+    lessons:
+      - code: L1
+        slug: why-pools
+        title: Why pools
+        status: planned
+        outline:
+          - Connection cost measured
+      - code: L2
+        slug: datasource-vs-drivermanager
+        title: DataSource vs DriverManager
+        status: planned
+      - code: L3
+        slug: how-a-pool-works
+        title: How a pool works
+        status: planned
+        outline:
+          - borrow/return, max size, timeouts, validation, leak detection
+          - HikariCP design (impl notes)
+        visualizations:
+          - connection-pool
+      - code: L4
+        slug: sizing-a-pool
+        title: Sizing a pool
+        status: planned
+        outline:
+          - Why "more connections" is often slower
+  - code: C7
+    slug: schema-evolution
+    title: Schema evolution
+    lessons:
+      - code: L1
+        slug: database-migrations
+        title: Database migrations
+        status: planned
+        outline:
+          - Why ALTER TABLE by hand fails in teams
+          - "Flyway/Liquibase concepts. (Added: missing from original spec.)"
+      - code: L2
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

@@ -1,0 +1,44 @@
+{
+  "id": "arraylist-itr-hasnext",
+  "file": "java/util/ArrayList.java",
+  "from": 1035,
+  "to": 1045,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/ArrayList.java#L1035-L1045",
+  "rows": [
+    {
+      "line": 1035,
+      "text": "private class Itr implements Iterator<E> {"
+    },
+    {
+      "line": 1036,
+      "text": "    int cursor;       // index of next element to return"
+    },
+    {
+      "line": 1037,
+      "text": "// …"
+    },
+    {
+      "line": 1038,
+      "text": "    int expectedModCount = modCount;"
+    },
+    {
+      "line": 1039,
+      "text": "// …"
+    },
+    {
+      "line": 1043,
+      "text": "    public boolean hasNext() {"
+    },
+    {
+      "line": 1044,
+      "text": "        return cursor != size;"
+    },
+    {
+      "line": 1045,
+      "text": "    }"
+    }
+  ]
+}

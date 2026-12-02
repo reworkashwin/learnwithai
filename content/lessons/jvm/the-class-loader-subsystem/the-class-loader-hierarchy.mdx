@@ -1,0 +1,352 @@
+<Layer n={1} title="Can my own String class replace Java's?">
+
+<Scenario title="Rahul's fake String">
+
+Rahul is curious, and a little mischievous. He writes his own class `java.lang.String`, puts it in Bookshelf's source folder, and adds a `static` block that prints `"Rahul's String is in charge!"`. It compiles (with some effort). He runs Bookshelf with his class first on the class path, expecting chaos.
+
+Nothing happens. Bookshelf runs normally, and his message never prints. His `String.class` file is right there on the class path. *"Why does the JVM ignore it?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Class loaders work in a hierarchy, and each one <strong>asks its parent first</strong>. When anything asks for <code>java.lang.String</code>, the request goes up to the <strong>bootstrap class loader</strong>, which already has the real <code>String</code> from the JDK. The application class loader, which could see Rahul's file, never gets to look. This rule, <strong>parent delegation</strong>, is what makes the core classes impossible to replace from the class path.
+</>}>
+
+There are now two classes named `java.lang.String`: the JDK's and Rahul's. The JVM picked the JDK's without even reading Rahul's file. What rule could make that happen?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: ask your parent first">
+
+<Analogy
+  title="A company's purchase requests"
+  breaks={<>In a company, the manager might approve or refuse. A parent class loader never "refuses" for policy reasons: it simply has the class or doesn't. And since Java 9, the JDK's own loaders also know which loader owns each JDK package, so a request for a JDK class can go straight to the right loader (Layer 7).</>}
+>
+
+At some companies, a new employee who needs a laptop doesn't buy one. They ask their team lead, who first asks the department, which first checks the central IT store. Only if nobody above has one does the request come back down and the employee buys it themselves. The result: everyone uses the same standard laptops from the central store.
+
+</Analogy>
+
+Java has three built-in class loaders, and each has a **parent**:
+
+| Loader | What it loads | Its parent |
+|---|---|---|
+| **<Term id="bootstrap-class-loader">Bootstrap class loader</Term>** | the core of the JDK: `java.base` (`String`, `HashMap`, `Object`…) and other core modules | none (it's part of the JVM) |
+| **<Term id="platform-class-loader">Platform class loader</Term>** | other Java SE and JDK modules, such as `java.sql` and `java.net.http` | bootstrap |
+| **<Term id="application-class-loader">Application class loader</Term>** | your classes, from the class path (and module path) | platform |
+
+The rule is **<Term id="parent-delegation">parent delegation</Term>**: when a loader is asked for a class, it first asks its parent (which asks *its* parent), and only if no ancestor finds the class does it search its own locations.
+
+<Figure caption="The three loaders stacked parent above child, and two real requests from Layer 5 and the pipeline visualization. Read each column top to bottom for the loaders, and follow the numbers for the order of events. Left: a class-path class walks the whole chain up and comes back down. Right: a JDK class in a named module jumps from the application loader straight to the loader that owns its module (OpenJDK 9+, Layer 7).">
+
+| Loader (parent above child) | Request for `Delegation$Book` (on the class path, in no module) | Request for `java.sql.Date` (package `java.sql`, module `java.sql`) |
+|---|---|---|
+| **Bootstrap** (inside the JVM) | ③ asked by platform: not in any JDK module, "not found" ↓ | (never asked) |
+| **Platform** | ② asked by app: asks its parent first ↑ … ④ bootstrap said no: "not found" ↓ | ② asked directly by app: package `java.sql` belongs to its module, so it **defines** `java.sql.Date` |
+| **Application** | ① asked: asks its parent first ↑ … ⑤ everyone above said no: searches the class path, finds `Delegation$Book.class`, **defines** it | ① asked: sees `java.sql` is in a module owned by platform, and hands the request straight there ↑ |
+
+</Figure>
+
+**Legend:** left column: ① → ⑤ is the whole round trip, up to the bootstrap loader and back down to the application loader. Right column: only ① → ②.
+
+<Recap>
+
+- Three built-in loaders: **bootstrap** (JDK core) → **platform** (more JDK modules) → **application** (your code).
+- **Parent first:** a loader looks for a class itself only after its parents fail.
+- So the JDK's core classes always win over same-named classes on the class path.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Meet the three loaders">
+
+This program asks five classes which loader defined them, and then walks the parent chain:
+
+<CodeExample src="jvm/the-class-loader-subsystem/the-class-loader-hierarchy/Loaders.java" output />
+
+- **`String` and `HashMap`: bootstrap, shown as `null`.** The bootstrap loader isn't a Java object; it's built into the JVM, so Java code sees it as `null`. The ClassLoader documentation says it's *"the virtual machine's built-in class loader, typically represented as null, and does not have a parent"*.
+- **`java.sql.Date` and `HttpClient`: platform.** They belong to the modules `java.sql` and `java.net.http`, which are defined to the platform loader.
+- **`Loaders`: app**, in the **unnamed module**. Since Java 9, the JDK's own classes are grouped into named modules such as `java.base` (you met them in <LessonLink to="jvm/the-big-picture/jdk-vs-jre-vs-jvm">JDK vs JRE vs JVM</LessonLink>). Code you put on the **class path** isn't in any named module; each class loader puts all such classes into one catch-all module without a name, its *unnamed module*. That's where every class of a plain `java -cp …` program lives.
+- **Parent chain: app → platform → bootstrap.** `getParent()` on the app loader returns the platform loader; its parent is `null`, the bootstrap loader.
+- **The "system class loader"** returned by `ClassLoader.getSystemClassLoader()` is the same app loader.
+
+Which JDK modules go to which loader? This program groups every module resolved at startup:
+
+<CodeExample src="jvm/the-class-loader-subsystem/the-class-loader-hierarchy/ModuleLoaders.java" output />
+
+In this run (full JDK 21.0.11 image), the modules resolved at startup split 21 / 22 / 19: the bootstrap loader defines 21 (not only `java.base`: also `java.logging`, `java.desktop` and others), the platform loader 22, and the app loader 19, including JDK tools such as `jdk.compiler` (javac). A smaller runtime image, or a program on the module path, would resolve a different set. This split is an implementation choice of the JDK, not part of the Java language. <Fidelity level="impl" label="OpenJDK 21" />
+
+</Layer>
+
+<Layer n={4} title="What the specification and the API say">
+
+<Spec source={{ label: "Java SE 21 API: java.lang.ClassLoader", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html" }}>
+
+*"The ClassLoader class uses a delegation model to search for classes and resources. Each instance of ClassLoader has an associated parent class loader. When requested to find a class or resource, a ClassLoader instance will usually delegate the search for the class or resource to its parent class loader before attempting to find the class or resource itself."*
+
+*"System class loader. It is also known as application class loader and is distinct from the platform class loader. The system class loader is typically used to define classes on the application class path, module path, and JDK-specific tools. The platform class loader is the parent or an ancestor of the system class loader, so the system class loader can load platform classes by delegating to its parent."*
+
+</Spec>
+
+Notice the word **"usually"**: delegation is the *default* behavior of `ClassLoader`, not a law of the JVM. A custom class loader can do something else, and some important ones do (Tomcat, in lesson 7).
+
+The JVMS sees only two kinds of loader: the **bootstrap class loader** (part of the JVM, §5.3.1) and **user-defined class loaders** (instances of `ClassLoader`, §5.3.2). To the JVM, even the platform and application loaders are "user-defined": they're Java objects written in the JDK's own code.
+
+Two more terms you'll meet in the JVMS: the loader that actually creates a class with `defineClass` is its **<Term id="defining-loader">defining loader</Term>**, and a loader that was asked and returned the class (possibly by delegating) is an **<Term id="initiating-loader">initiating loader</Term>**. When the app loader delegates `String` to bootstrap, the app loader is an initiating loader and bootstrap is the defining loader.
+
+</Layer>
+
+<Layer n={5} title="Step by step: following a request">
+
+To see delegation happen, we install a class loader that reports every request it gets, then lets the standard `ClassLoader` algorithm do its work:
+
+<PredictOutput id="hierarchy-delegation" src="jvm/the-class-loader-subsystem/the-class-loader-hierarchy/Delegation.java">
+
+`logging` is a child of the app loader. Before revealing: for each of the four requests, which loader ends up defining the class, and does `logging.findClass` ever run? What happens when we try to define our own class in package `java.lang`?
+
+</PredictOutput>
+
+<Steps>
+<Step title="1. java.lang.String">
+
+This first case uses a Java 9 shortcut; step 2 shows the textbook rule. **What:** `logging.loadClass("java.lang.String")` is called. **Why:** our loader was asked directly. **What changed:** `logging` uses the standard `ClassLoader.loadClass`, so it delegates to its parent, the app loader. The app loader takes the module shortcut (Layer 7): package `java.lang` is in `java.base`, which is defined to the bootstrap loader, so it asks bootstrap **directly**, without going through the platform loader. <Fidelity level="impl" label="OpenJDK 9+" /> Bootstrap has `String`, so it's returned back down. (Step 2 shows the classic parent-first walk through every loader.) **Notice:** `findClass` never ran, and the result is *the* `String.class`: `same as String.class? true`. That's why Rahul's `String` never loaded.
+
+</Step>
+<Step title="2. Delegation$Book">
+
+**What:** the same request for one of our own classes. **Why:** we want to see who defines it. **What changed:** bootstrap and platform don't have it; the **app** loader finds `Delegation$Book.class` on the class path and defines it. **Notice:** even though we asked `logging`, the class is defined by `app`, and it's the same class as `Book.class` in `main`. Parent-first means a child loader only defines what no ancestor can find.
+
+</Step>
+<Step title="3. com.bookshelf.Missing">
+
+**What:** a class nobody has. **Why:** to see the end of the chain. **What changed:** every ancestor fails, so the request comes back to `logging`, and the standard algorithm finally calls its `findClass`, which throws `ClassNotFoundException`. **Notice:** the order in the output: `loadClass` first, `findClass` only after all parents failed.
+
+</Step>
+<Step title="4. Defining java.lang.Fake">
+
+**What:** we try to define a brand-new class in package `java.lang` with `defineClass`. **Why:** if Rahul can't *replace* `String`, maybe he can *add* to `java.lang`. **What changed:** `ClassLoader` refuses before even looking at the bytes: `SecurityException: Prohibited package name: java.lang`. **Notice:** a second line of defense. Only the JDK's own loaders may define classes in `java.*` packages (Layer 8 shows the check).
+
+</Step>
+</Steps>
+
+Here's the real algorithm, from the JDK 21 source of `ClassLoader`:
+
+<SourceExcerpt id="cl-loadclass" title="ClassLoader.java: loadClass, the parent-delegation algorithm" />
+
+- **Line 573:** a lock per class name, so two threads can't load the same class twice at the same time.
+- **Line 575:** `findLoadedClass` first: if this loader already loaded the class, return it (lesson 1: a class is loaded only once per loader).
+- **Lines 579–583:** ask the parent; if there's no parent, ask the bootstrap loader.
+- **Lines 589–593:** only if the parents found nothing, call `findClass`, the method custom loaders override to search their own locations.
+
+In the pipeline visualization, choose **"A JDK class from the platform loader"** to see the request for `java.sql.Date` go to the platform loader, and any class-path preset to see "ask the parents" and then "found on the class path".
+
+<Viz id="class-loading-pipeline" preset="A JDK class from the platform loader" />
+
+<Recap>
+
+- The standard `loadClass` runs in three steps: check its cache (`findLoadedClass`) → ask the parent → only then call `findClass`.
+- In OpenJDK, the built-in loaders first route packages of named modules to the loader that owns the module; everything else follows the classic parent-first walk.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What this means for your Java code">
+
+- **`getClassLoader()` can return `null`.** For core classes it does, so code like `String.class.getClassLoader().getResource(...)` throws `NullPointerException`. Use `ClassLoader.getSystemClassLoader()` or the class's own `getResource` instead.
+- **A class's dependencies are loaded by its loader.** When `Book`'s code refers to `Author`, the JVM asks `Book`'s defining loader for `Author`. A class loaded by the bootstrap loader can't see your class-path classes at all: bootstrap has no child to ask. Frameworks work around this with the thread's context class loader (lesson 7).
+- **Same JAR twice on the class path?** The app loader takes the first one it finds. Delegation decides *between* loaders, class-path order decides *within* the app loader.
+- **Resources follow the same rules.** `getResource("config.properties")` also asks parents first.
+
+<WhatIf q="you really put your own java.lang.String first on the class path?">
+
+Nothing changes: `java.lang` is in the `java.base` module, so the request is answered by the bootstrap loader. In Java 8 and earlier, the only way to replace core classes was `-Xbootclasspath/p:`, which was removed in Java 9. With modules, the supported way to patch a JDK module, for testing only, is `--patch-module java.base=…`.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="Delegation in the module era (Java 9+)">
+
+<SpecVsImpl>
+<Spec>
+
+The `ClassLoader` API describes a parent-first delegation model as the default, and names three built-in loaders (bootstrap, platform, system/application). The JVMS distinguishes only the bootstrap loader and user-defined loaders, and identifies every class by its name and its defining loader.
+
+</Spec>
+<Impl version="OpenJDK 21">
+
+The platform and application loaders are instances of `jdk.internal.loader.BuiltinClassLoader`. Their `loadClassOrNull` first asks: **is this class's package in a named module?** If so, the request goes directly to the loader that module is defined to. Only for packages in no module (the class path) does it use parent-first delegation and then search the class path:
+
+<SourceExcerpt id="cl-builtin-loadclassornull" title="BuiltinClassLoader.java: module-aware loading (OpenJDK 21)" />
+
+For `java.sql.Date`, the app loader finds that package `java.sql` belongs to module `java.sql`, defined to the platform loader, and hands the request straight there (the "delegate to the other loader" branch). For `Delegation$Book`, there's no module, so it checks the parent first, then its own class path.
+
+</Impl>
+</SpecVsImpl>
+
+Before Java 9, the middle loader was the **extension class loader**, which loaded JARs from `jre/lib/ext`. Java 9 removed that mechanism and replaced the loader with the platform class loader (JEP 220, JEP 261).
+
+</Layer>
+
+<Layer n={8} title="Under the hood: why delegation keeps the JVM consistent">
+
+### Type safety needs one String
+
+If two loaders could each define their own `java.lang.String`, a `String` from one wouldn't be the same class as a `String` from the other (lesson 7 shows this with a real `ClassCastException`). Every library would have its own `String`, `Object` and `List`, and objects couldn't be passed between them. Delegation guarantees there's exactly one `java.lang.String`, defined by the bootstrap loader, that everyone shares.
+
+### Security
+
+A tempting explanation is "a fake `java.lang` class could read `String`'s package-private members". The JVMS rules that out by itself, because a package at run time is more than a name:
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.3 Creation and Loading", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3" }}>
+
+*"After creation, a class or interface is determined not by its name alone, but by a pair: its binary name (§4.2.1) and its defining loader. Each such class or interface belongs to a single run-time package. The run-time package of a class or interface is determined by the package name and the defining loader of the class or interface."*
+
+</Spec>
+
+So a class named `java.lang.Fake` defined by Rahul's loader would be in a *different* run-time package from the real `java.lang` (defined by the bootstrap loader), and package-private access would still be refused. The real reason for the check is **spoofing**: JDK code is allowed to trust that a class whose name starts with `java.` really is a JDK class. The comment right above the check says so (OpenJDK 21, [ClassLoader.java lines 903–905](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ClassLoader.java#L903-L905)): *"Checking logic in java.lang.invoke.MemberName.checkForTypeAlias relies on the fact that spoofing is impossible if a class has a name of the form "java.\*""*. <Fidelity level="impl" label="OpenJDK 21" /> So `ClassLoader` checks every name before defining a class:
+
+<SourceExcerpt id="cl-predefine-java-check" title="ClassLoader.java: preDefineClass, the java.* check" />
+
+Any `ClassLoader` object other than the platform loader gets `SecurityException: Prohibited package name` (step 4 above). The bootstrap loader defines its classes inside the JVM, without this Java method. And delegation sends every request for a core class to the bootstrap loader.
+
+### Loading constraints
+
+When a class loaded by one loader calls a method that mentions a type (say `Book`) declared by another loader's class, the JVM records a **loading constraint**: both loaders must resolve the name `Book` to the same class. If they don't, the JVM throws `LinkageError: loader constraint violation` (JVMS §5.3.4). Delegation makes that rare, because both loaders usually reach the same defining loader for shared types.
+
+<Recap>
+
+- **One `String` for everyone:** delegation sends every request for a core class to the bootstrap loader.
+- **`java.*` names can't be spoofed:** only the JDK's own loaders may define classes in `java.*` packages.
+- **Loading constraints** keep two loaders consistent when they share a type name across a method call.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs">
+
+- **Parent-first protects, but it can't isolate.** If a web application ships version 2 of a library but version 1 is visible to a parent loader, parent-first always returns version 1. Servers like Tomcat need each web application to have its own versions, so they deliberately break the default and look in the web app first (child-first, lesson 7).
+- **Visibility only goes up.** A child sees its parents' classes, never the reverse. A framework loaded high up (for example in Tomcat's shared loader) can't see your application's classes by name, which is why the thread context class loader exists.
+- **"It works on my machine."** The class path and module path decide what each loader sees. Different launch commands mean different classes, which is why build tools generate the class path for you.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Two versions of the same library">
+
+Bookshelf's admin tool and its storefront are deployed together, and they need different versions of a JSON library. Ashwin learns that within one class loader, only one class named `com.fasterxml.jackson.databind.ObjectMapper` can exist, so the first JAR on the class path always wins. The fix, in a servlet container, is to deploy them as two web applications: each gets its own class loader, and each sees its own version. You'll see exactly how in lesson 7 and in the Servlets module.
+
+</Scenario>
+
+- **Debugging `ClassNotFoundException`:** ask "which loader was asked, and what can it see?" A class in a web app's `WEB-INF/lib` is invisible to a library in the server's `lib` folder.
+- **Spring Boot fat JARs** use their own class loader to read JARs nested inside the application JAR, which the app loader can't do.
+- **Interviews:** parent delegation is one of the most common JVM interview questions.
+
+### Check your understanding
+
+<Quiz
+  id="hierarchy-null"
+  options={[
+    { text: "String has no class loader at all", why: "Every class has a defining loader. null is how Java represents the bootstrap loader, which is part of the JVM." },
+    { text: "It was loaded by the bootstrap loader, which Java code sees as null", correct: true, why: "The ClassLoader docs: the bootstrap loader is 'typically represented as null'." },
+    { text: "The class was loaded before main and its loader was garbage collected", why: "A class's defining loader stays alive as long as the class does." }
+  ]}
+>
+
+`String.class.getClassLoader()` returns `null`. Why?
+
+</Quiz>
+
+<Quiz
+  id="hierarchy-who"
+  options={[
+    { text: "The custom loader, because it was asked first", why: "It delegates to its parent first; the parent chain finds Book on the class path." },
+    { text: "The application loader", correct: true, why: "Parent-first: the app loader (an ancestor) can find Book, so it defines it. In the demo, 'defined by: app'." },
+    { text: "The bootstrap loader", why: "Bootstrap only loads JDK core modules, not class-path classes." }
+  ]}
+>
+
+A custom loader whose parent is the app loader is asked for `Delegation$Book`, a class on the class path. Using the standard `loadClass`, which loader defines it?
+
+</Quiz>
+
+<Quiz
+  id="hierarchy-findclass"
+  options={[
+    { text: "loadClass: it implements the whole search", why: "Overriding loadClass replaces the delegation logic too; you'd have to re-implement parent-first correctly." },
+    { text: "findClass: it's called only after the parents failed", correct: true, why: "The standard loadClass handles caching, locking and delegation, and calls findClass last (lines 589–593)." },
+    { text: "defineClass: it finds the bytes", why: "defineClass turns bytes you already have into a class; it doesn't find them, and it's final." }
+  ]}
+>
+
+You write a class loader that loads classes from a database and want to keep normal delegation. Which method should you override?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Explain the class loader hierarchy and parent delegation." level="Mid" followUp="Why would anyone break parent delegation?">
+
+There are three built-in loaders: the bootstrap loader built into the JVM (core modules like java.base; seen as null), the platform loader (other Java SE/JDK modules like java.sql), and the application/system loader (the class path and module path). Each has a parent: app → platform → bootstrap. `ClassLoader.loadClass` checks whether the class is already loaded, then asks the parent, and only if the parent fails calls `findClass` to search its own locations. This keeps core classes unique and protected. Since Java 9 the built-in loaders also route requests for classes in named modules directly to the module's loader. For the follow-up: isolation. Servlet containers like Tomcat use child-first loading so each web application can use its own library versions, while still delegating `java.*` classes first.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What's the difference between the defining loader and an initiating loader?" level="Senior">
+
+The defining loader is the one that actually called `defineClass` and created the class; it's recorded with the class and is part of its run-time identity. An initiating loader is any loader that was asked to load the class and returned it, possibly by delegating. When the app loader is asked for `String` and delegates, the app loader is an initiating loader and the bootstrap loader is the defining loader. The JVM records initiating loaders so later requests to them are answered from the cache, and uses them for loading constraints (JVMS §5.3.4).
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Print the loader of everything">
+
+Write a program that prints the defining loader (or "bootstrap") of: `java.util.logging.Logger`, `java.sql.Connection`, `javax.tools.ToolProvider`, `com.sun.tools.javac.Main`, and your own class. Predict each answer before running it, using the module list from `ModuleLoaders`.
+
+<Hint n={1}>Find each class's module first: `Logger` is in `java.logging`, `Connection` in `java.sql`, `ToolProvider` in `java.compiler`, `com.sun.tools.javac.Main` in `jdk.compiler`.</Hint>
+
+<Hint n={2}>`jdk.compiler` exports `com.sun.tools.javac`, so `com.sun.tools.javac.Main.class` works directly. Call `getClassLoader()` on each class literal.</Hint>
+
+<Solution>
+
+On OpenJDK 21: `java.util.logging.Logger` → bootstrap (`java.logging` is defined to the bootstrap loader); `java.sql.Connection` → platform; `javax.tools.ToolProvider` → platform (`java.compiler`); `com.sun.tools.javac.Main` → app (`jdk.compiler` is one of the JDK tool modules defined to the application loader); your class → app. The `ModuleLoaders` output above lists these module-to-loader assignments.
+
+</Solution>
+
+</Exercise>
+
+For the final trace, a line that makes a class-path class refer to a JDK class. This program runs with the resolution log on, keeping only the line about `ArrayList`:
+
+<CodeExample src="jvm/the-class-loader-subsystem/the-class-loader-hierarchy/JdkClassFromApp.java" output />
+
+<Bytecode src="jvm/the-class-loader-subsystem/the-class-loader-hierarchy/JdkClassFromApp.java" method="void main(" highlight="9" />
+
+(Why not trace `String s = "Dune";`? Because `ldc` of a string literal doesn't resolve any class reference: the JVMS says *"A string constant is a reference to an instance of class String, and is derived from a CONSTANT_String_info structure"* ([§5.1](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.1)), so `ldc` just pushes that `String` object, and no loader is asked.)
+
+<TraceThisLine code={`List<String> shelf = new ArrayList<>();   // in a class on the class path`}>
+
+1. **Bytecode:** `new #21 // class java/util/ArrayList` (offset 8). `#21` is a `Class` entry, a symbolic reference by name. <Fidelity level="spec" />
+2. **Who's asked:** resolving `#21` goes through the defining loader of the current class, `JdkClassFromApp`: the application loader, which becomes an **initiating loader** of `ArrayList`, and the JVM records it as one (JVMS §5.3, §5.3.2). <Fidelity level="spec" /> If the app loader has already returned `ArrayList` before, HotSpot answers from that record without running any Java code. <Fidelity level="impl" label="HotSpot 21" />
+3. **Module check:** otherwise the app loader's `BuiltinClassLoader.loadClassOrNull` finds that package `java.util` is in `java.base`, defined to the bootstrap loader, and asks the bootstrap loader directly (the platform loader isn't involved). <Fidelity level="impl" label="OpenJDK 21" />
+4. **Already loaded:** `ArrayList` was loaded during JVM startup (in HotSpot, mapped from the CDS archive), so bootstrap returns it immediately. HotSpot logs the resolution once: `JdkClassFromApp java.util.ArrayList JdkClassFromApp.java:7`.
+5. **Result:** the one `java.util.ArrayList` class, defined by the bootstrap loader (`getClassLoader()` printed `null`). A `java/util/ArrayList.class` file on the class path is never read.
+
+</TraceThisLine>
+
+<Summary>
+
+- Three built-in loaders: **bootstrap** (in the JVM; `null` in Java; `java.base` and other core modules) → **platform** (more JDK modules such as `java.sql`) → **application/system** (class path, module path, JDK tools).
+- **Parent delegation:** `ClassLoader.loadClass` checks its cache, asks its parent, and only then calls `findClass`. Core classes therefore always come from the bootstrap loader.
+- Only the JDK's own loaders (bootstrap and platform) may define classes in `java.*` packages; any other `ClassLoader` gets `SecurityException: Prohibited package name`.
+- Since Java 9, OpenJDK's built-in loaders send requests for classes in named modules straight to that module's loader (`BuiltinClassLoader`).
+- Delegation is the default, not a JVM law: servers like Tomcat use child-first loading to isolate applications.
+
+</Summary>
+
+</Layer>

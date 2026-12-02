@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-big-picture/jdk-vs-jre-vs-jvm/TinyRuntime.java",
+  "command": "java TinyRuntime.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:44.347Z",
+  "exitCode": 0,
+  "stdout": "jlink exit code        : 0\nprogram output         : Hello from a runtime with only java.base\nmodules in the runtime : java.base@21.0.11\ntools in runtime/bin   : java, keytool\nruntime/lib/server     : libjsig.dylib, libjvm.dylib\nlib/modules (JDK)      : ~134 MB\nlib/modules (runtime)  : ~23 MB\nfull JDK size          : ~331 MB\ntiny runtime size      : ~40 MB\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Sizes depend on the JDK build and the operating system."
+}

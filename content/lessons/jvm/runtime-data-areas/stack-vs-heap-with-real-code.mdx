@@ -1,0 +1,1081 @@
+<Layer n={1} title="Two bugs that make no sense, until you see memory">
+
+Before we talk about memory at all, let's watch two real-looking bugs happen. You don't need to understand them yet. Just notice that they feel *wrong*.
+
+<Scenario title="Priya's &quot;draft copy&quot; feature">
+
+Priya has just joined the team that builds **Bookshelf**, our online bookstore. The editors ask for a small feature: *"Let us try out a new page count for a book in a draft, without touching the real catalog entry."*
+
+Priya thinks: easy. Make a copy of the book, change the copy, leave the original alone.
+
+```java
+Book original = new Book("Dune", 412);
+Book draft = original;        // make a draft copy
+draft.pages = 500;            // the editor changes the draft
+
+System.out.println(original.pages);
+```
+
+She runs it to double-check that the original is still 412.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+It prints <strong>500</strong>. The "original" changed, even though no line of code mentions <code>original.pages = …</code>.
+
+If you guessed 412, don't worry: that's what almost everyone guesses the first time, and it's exactly the guess this lesson will fix. The line <code>Book draft = original;</code> did <em>not</em> make a copy of the book. By the end of Layer 5 you'll be able to see why.
+</>}>
+
+What number do you think gets printed: **412** or **500**? Decide before you click.
+
+</ThinkFirst>
+
+<Scenario title="Rahul's &quot;reset&quot; helper">
+
+Rahul, another developer, needs a helper that wipes a book back to a blank state. He writes a method that gives the book a brand-new, empty object:
+
+```java
+static void reset(Book book) {
+    book = new Book("Untitled", 0);
+}
+
+Book original = new Book("Dune", 412);
+reset(original);
+System.out.println(original.title);
+```
+
+</Scenario>
+
+<ThinkFirst answer={<>
+It prints <strong>Dune</strong>. The reset did nothing that the caller can see.
+
+Notice how strange the two bugs look side by side. In Priya's code, a change she did <em>not</em> intend showed up. In Rahul's code, a change he <em>did</em> intend disappeared. Same language, same kind of object, opposite surprises.
+</>}>
+
+Does this print **Untitled** or **Dune**?
+
+</ThinkFirst>
+
+### Why your current picture of variables fails here
+
+Most people learn variables with a "box" picture: `int count = 2;` puts the number 2 into a box called `count`. That picture is correct for numbers, and it got you this far.
+
+But most beginners then extend it to objects. They imagine `Book original` as a box that **contains a whole book**. If that were true:
+
+- `Book draft = original;` would copy the whole book into a second box, and changing the draft couldn't touch the original (Priya expects 412).
+- `book = new Book(...)` inside `reset` would put a new book into the caller's box (Rahul expects "Untitled").
+
+Both predictions are wrong. So the picture is wrong, and we need a better one. Over the next layers we'll build it in small steps:
+
+- **Beginner rung:** where values live while a program runs: the *stack* and the *heap*.
+- **Intermediate rung:** why copying a variable can share an object, and why Java is "pass-by-value", with lots of variations.
+- **Advanced rung:** what's really inside a method's frame, the real bytecode `javac` produced for this exact code, and what the JVM specification guarantees versus what HotSpot does.
+
+</Layer>
+
+<Layer n={2} title="The idea, from zero: workspaces and a warehouse">
+
+### First, what is "memory" here?
+
+When you run a Java program, the computer gives it a large chunk of memory (RAM). Think of it as millions of tiny numbered storage spots. Your program keeps everything it's working on there: numbers, text, objects.
+
+The JVM doesn't use that memory as one big pile. It organizes it into areas with different jobs, a bit like a shop that has a front counter and a back storeroom. Two areas matter for this lesson.
+
+### Area 1: the stack, a pile of workspaces
+
+Every time a method runs, it needs a private place for its own variables: its parameters, its counters, its temporary results. Java gives each running method call a small **workspace** for this.
+
+Here's the important part. Methods call other methods: `main` calls `addPages`, and `addPages` might call something else. Each new call gets a **fresh workspace placed on top of the previous one**, like plates on a pile:
+
+1. `main` starts → its workspace goes on the pile.
+2. `main` calls `addPages` → a new workspace for `addPages` goes **on top**.
+3. `addPages` finishes → its workspace is **thrown away**, and `main`'s workspace is on top again, exactly as it was.
+
+The method on top is the one running right now. The ones underneath are waiting for the methods above them to return. Because the last workspace added is always the first one removed, this pile is called a **stack**.
+
+### Area 2: the heap, the warehouse where objects live
+
+Objects (every `new Book(...)`) do **not** go into those workspaces. They go into a big shared area called the **heap**. Think of it as a warehouse behind the shop.
+
+Why not keep objects in the workspace? Because an object often needs to **outlive the method that created it**. A method can create a book and return it, or store it somewhere, and then the method's workspace is thrown away. The book must still exist. So objects live in the warehouse, which isn't tied to any one method call.
+
+### The key idea: a variable can hold a value, or an address
+
+Now the most important sentence in this lesson:
+
+> **A variable of a class type (like `Book`) doesn't hold the object. It holds the object's address in the warehouse.**
+
+Think about a house. You can't fit a house in your notebook, so you write down its **address**. Then:
+
+- If you copy the address onto a second piece of paper, **you haven't built a second house**. Both papers lead to the same house.
+- If your friend follows their paper and **paints the house blue**, you'll find a blue house when you follow your paper. There's only one house.
+- If your friend **erases the address on their paper** and writes a different one, your paper doesn't change. You still have the old address.
+
+Read those three bullets again, because they *are* the two bugs:
+
+- Priya copied an address (`draft = original`) and painted the house (`draft.pages = 500`). Both papers lead to the same, now-changed house.
+- Rahul's method erased *its own paper* and wrote a new address. The caller's paper never changed.
+
+In Java, that "address written on paper" is called a **reference**.
+
+<Analogy
+  title="Desks and a warehouse"
+  breaks={<>Real Java never lets you see or do arithmetic on a reference. It isn't a readable house number, and the JVM may even move objects around in memory (during garbage collection) while keeping every reference correct. Also, a forgotten house still exists. In Java, an object that no paper points to anymore becomes garbage and is eventually reclaimed.</>}
+>
+
+Picture a bookshop office:
+
+- Each **task** a clerk is working on gets its own **desk**. Sticky notes on the desk hold small facts for that task ("count = 2"). When the task is done, the desk is cleared.
+- New tasks get desks stacked **on top**. You can only work at the top desk.
+- The actual **books** live in a shared **warehouse**. A sticky note can't hold a book, only a **shelf number** saying where it is.
+
+</Analogy>
+
+| Analogy | Java name | Where you'll meet it |
+|---|---|---|
+| A desk for one task | A **stack frame** for one method call | Every method call |
+| Sticky notes on the desk | The method's **local variables** and parameters | `int count`, `Book first` |
+| The pile of desks | The **stack** (one per thread) | Stack traces, `StackOverflowError` |
+| The shared warehouse | The **heap**, where all objects live | Every `new` |
+| A shelf number / house address | A **reference** | Every variable of a class or array type |
+
+<Recap>
+
+- While a method runs, its variables live in its own workspace (a **frame**). Frames are piled on a **stack** and thrown away when the method finishes.
+- Objects live in a shared **heap**, because they can outlive the method that made them.
+- A `Book` variable holds a **reference** (an address), not the book. Copying the variable copies the address, never the book.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and what actually happens">
+
+Let's connect the picture to everyday Java. Here is every operation this lesson cares about, with what really happens in memory:
+
+| You write | What actually happens |
+|---|---|
+| `int count = 2;` | The number 2 is stored **in the variable itself**, in the method's frame. |
+| `int other = count;` | The **number** is copied. `other` and `count` are independent from now on. |
+| `Book b = new Book("Dune", 412);` | A new object is built in the heap, and `b` receives its **reference**. |
+| `Book c = b;` | The **reference** is copied. Still only one book; `b` and `c` both lead to it. |
+| `c.pages = 500;` | Follow `c` to the object and change a field **inside the object**. Anyone holding a reference to it sees the change. |
+| `c = new Book(...);` | `c` now holds a different reference. `b` still points to the old object. |
+| `doSomething(b);` | The method gets a **new variable**, initialized with a **copy** of the value in `b` (the reference). |
+
+### Two tiny examples, side by side
+
+With numbers, copying gives you two independent values:
+
+```java
+int a = 5;
+int b = a;     // b gets a copy of the number 5
+b = 9;         // changes only b
+// a is still 5
+```
+
+With objects, copying gives you two references to **one** object:
+
+```java
+Book a = new Book("Dune", 412);
+Book b = a;        // b gets a copy of the reference, so it points to the same book
+b.pages = 9;       // changes the one book
+// a.pages is now 9 too, because a and b lead to the same object
+```
+
+The `=` sign does the **same thing** in both cases: it copies whatever is stored in the variable. The only difference is *what* is stored: a number, or a reference.
+
+### The full program we'll dissect
+
+Here is one complete, runnable program that contains every situation above, including both bugs from Layer 1.
+
+<ThinkFirst answer={<>
+The real output is below the code: <strong>500, 510, Dune, 2</strong>. If you got all four, your instincts are already good, and the next layers will show you exactly why each one is right. If any surprised you, that's perfect: Layer 5 walks through every line.
+</>}>
+
+Read the program below and write down the **four lines** you think it prints, before looking at the output panel.
+
+</ThinkFirst>
+
+<CodeExample src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/StackVsHeap.java" output />
+
+</Layer>
+
+<Layer n={4} title="What exists inside the running program">
+
+Now let's give the picture its real names and details. While running, the JVM manages several memory areas that the specification calls <Term id="runtime-data-areas">runtime data areas</Term>. Two of them are this lesson's stars:
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS §2.5.2", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2" }}>
+
+**One <Term id="jvm-stack">JVM stack</Term> per thread.** A *thread* is one path of execution through your code; every program you've written so far runs on a single thread called `main`. Each thread gets its own private stack, created together with the thread. The stack holds **frames**.
+
+</Spec>
+<Spec source={{ label: "JVMS §2.5.3", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+**One <Term id="heap">heap</Term> per JVM, shared by all threads.** Memory for *all* class instances and arrays comes from here. Objects are never freed by your code; a garbage collector reclaims them.
+
+</Spec>
+</SpecVsImpl>
+
+### What's inside one frame
+
+A <Term id="stack-frame">stack frame</Term> is the "desk" for one method call. The specification says each frame has three parts:
+
+1. **A local variable array.** Numbered slots (0, 1, 2…), one for each <Term id="local-variable">local variable</Term> and parameter. This is where `count`, `first` and `second` live.
+2. **An operand stack.** A small scratch area where the JVM does arithmetic and prepares method arguments: to compute `book.pages + extra`, it pushes both values here, adds them, and pops the result. You'll see it at work in Layer 8.
+3. **A link to the class's run-time constant pool.** This is how the code finds the methods, fields and string literals it uses.
+
+### What a slot can hold
+
+What goes *into* a local variable slot depends only on the variable's type:
+
+- **Primitive types** (`int`, `long`, `boolean`, `double`, …): the slot holds **the value itself**.
+- **Reference types** (any class, interface or array type: `Book`, `String`, `int[]` …): the slot holds a **<Term id="reference">reference</Term>**. The Java Language Specification puts it this way: *"The reference values (often just references) are pointers to these objects, and a special null reference, which refers to no object."* ([JLS §4.3.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.1)). "Pointer" here means "something that leads to the object". Java never lets you see the number inside it or do arithmetic on it.
+
+The object itself, with all of its fields, whether primitive or not, is always on the heap.
+
+### Why have two areas at all?
+
+It helps to understand *why* the design looks like this. This is the reasoning, not a rule you need to memorize:
+
+- **Method calls finish in the reverse order they start.** `addPages` always returns before `main` does. A pile, where you only add and remove at the top, matches that perfectly. And because `javac` already knows how many slots each method needs (the spec says frame sizes are fixed at compile time), setting up and discarding a frame is cheap and simple.
+- **Objects don't follow that order.** A method can create a book, return it, and disappear while the book lives on for hours. Objects vary in size and may be shared between threads. They need a flexible area, plus a garbage collector to clean up whatever is no longer used.
+
+<Mistake title="&quot;Primitives live on the stack&quot;">
+
+You will read this sentence in many tutorials. It's a shortcut that is **wrong**, and it causes real confusion. A primitive lives **wherever its variable lives**:
+
+- a local `int` in a method → inside that method's frame (stack)
+- an `int` **field** of an object → inside the object (heap)
+- an element of an `int[]` → inside the array object (heap)
+
+Here's a program where it matters. `Counter` has an `int` field. One method receives the object; the other receives a plain `int`.
+
+<CodeExample src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/PrimitiveField.java" output />
+
+Why the difference? `increment(Counter c)` receives a copy of the **reference**, follows it, and changes the `int` that lives **inside the object**, so `main` sees it. `increment(int v)` receives a copy of the **number** in its own frame; changing it changes nothing outside. Both values are `int`. What differs is *where each `int` lives*.
+
+</Mistake>
+
+<Recap>
+
+- **Frame** = one method call's workspace: a local variable array, an operand stack, a constant pool link.
+- Slots hold **primitive values** or **references**. Objects, with all their fields, are on the **heap**.
+- The stack fits method calls (last in, first out). The heap fits objects (they live as long as something uses them).
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Run it, one step at a time">
+
+Now we'll run `StackVsHeap` together, very slowly, the way a teacher would on a whiteboard. Each step explains **what happens**, **why**, **what changed** in memory, and **what to notice**.
+
+**How to read the diagrams:**
+
+- **Blue boxes on the left** are frames on the `main` thread's stack. The newest frame is at the top and marked **▶ running**.
+- **Amber boxes on the right** are objects on the heap, labeled `#1`, `#2`… so we can talk about them.
+- A slot showing `●→ #3` holds **a reference to object #3**. Hover it to highlight the object.
+- A **highlighted row** is what changed in this step. A **hatched, faded object** is unreachable (garbage).
+- The ids are **labels, not creation order**. We number objects so we can talk about them, roughly in the order you first meet them while reading the code. For example, the literal `"Dune"` is `#2` and the book is `#3`, but in the real bytecode (Layer 8) the `new` for the `Book` comes *before* the instruction that loads `"Dune"`. Real objects have no visible numbers at all.
+
+Use **Next** / **Prev** or the ← → keys.
+
+<StepThrough title="Executing StackVsHeap.main" src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/StackVsHeap.java">
+
+<Frame title="The JVM calls main(args)" lines="13">
+
+**What happens:** You typed `java StackVsHeap`. The JVM loads the class and calls `main`. Calling a method means creating a frame for it, so the very first frame goes onto the `main` thread's stack.
+
+**Why:** `main` is a method like any other. It needs a workspace for its variables.
+
+**What changed:** One frame now exists. It already holds one variable you may never have thought about: the parameter `args`. We passed no command-line arguments, so `args` refers to an **empty `String[]` array**, object `#1`. Arrays are objects, so `#1` lives on the heap.
+
+**Notice:** Even "empty" `main` uses the heap. Parameters are ordinary local variables that happen to be filled in by the caller (here, by the JVM).
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }] }]}
+  heap={[{ id: "1", type: "String[] (length 0)" }]}
+/>
+
+</Frame>
+
+<Frame title="int count = 2;  a primitive goes straight into the frame" lines="14">
+
+**What happens:** A new local variable `count` gets a slot in `main`'s frame, and the number 2 is stored in it.
+
+**Why:** `count` is a primitive (`int`). Primitives are stored *directly* in their variable; there's nothing to point at.
+
+**What changed:** `main`'s frame has a new slot, `count = 2`. The heap is untouched.
+
+**Notice:** No `new`, no object, no reference. This is the one case where the "box" picture from Layer 1 is exactly right.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2", changed: true }] }]}
+  heap={[{ id: "1", type: "String[] (length 0)" }]}
+/>
+
+</Frame>
+
+<Frame title="new Book(&quot;Dune&quot;, 412): first allocate, then construct" lines="15,7-10">
+
+**What happens:** `new` does two separate jobs, in order:
+
+1. **Allocate.** The JVM reserves space on the heap for a new `Book` (object `#3`) and fills every field with its **default value**: `null` for `title`, `0` for `pages`. Nothing you wrote has run yet.
+2. **Construct.** It calls the constructor `Book(String, int)`. A constructor is a method, so calling it **pushes a new frame**. That frame's variables are `this` (a reference to the new object `#3`), and the two parameters `title` and `pages`.
+
+**Why:** `new` fills every field with its default value before any constructor code runs, so an object never contains leftover memory contents.
+
+**What changed:** A second frame is on top. The string literal `"Dune"` is itself an object (`#2`, a `String`); the String Pool lesson explains how literals are shared.
+
+**Notice:** Look at `main`'s variable `first`: it has **no value yet**. It isn't `null`. Nothing has been stored in it at all. The assignment `first = …` only happens after the whole `new Book(...)` expression finishes. Until then the compiler won't let any code read `first`. Layer 8 shows this in the real bytecode.
+
+<MemoryDiagram
+  frames={[
+    { method: "main(String[] args)", slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", value: "(no value yet)" }] },
+    { method: "Book(String title, int pages)", current: true, slots: [{ name: "this", type: "Book", ref: "3" }, { name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "412" }] }
+  ]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\" (a string literal)" },
+    { id: "3", type: "Book", isNew: true, fields: [{ name: "title", type: "String", ref: null }, { name: "pages", type: "int", value: "0" }] }
+  ]}
+  fidelityNote="first is already in scope (JLS §6.3: its scope starts with its own initializer) and its slot already exists, because frame sizes are fixed at compile time. It just hasn't been assigned, and definite assignment (JLS ch. 16) stops any code from reading it. Object ids stand in for addresses."
+/>
+
+</Frame>
+
+<Frame title="The constructor fills the fields, then its frame disappears" lines="8-9,15">
+
+**What happens:** `this.title = title;` copies the **reference** from the constructor's local `title` into the object's **field** `title`. `this.pages = pages;` copies the number 412 into the field `pages`. Then the constructor returns, and finally the reference to `#3` is stored in `main`'s variable `first`.
+
+**Why:** The constructor's parameters are temporary. They exist only during the call. The fields are part of the object, so they last as long as the object.
+
+**What changed:** The constructor's frame is **popped**; its `this`, `title` and `pages` are gone forever. The object `#3` keeps its filled-in fields, and `first` now holds `●→ #3`.
+
+**Notice:** The parameter `pages` and the field `pages` share a name, but they are two different variables in two different places: one in a short-lived frame, one inside a long-lived object. That's exactly why we write `this.pages = pages`.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3", changed: true }] }]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2", changed: true }, { name: "pages", type: "int", value: "412", changed: true }] }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="Book second = first;  copy the address, not the book" lines="16">
+
+**What happens:** A new variable `second` is created in `main`'s frame, and it receives a **copy of what's in `first`**.
+
+**Why:** Assignment always copies the variable's value. `first` holds a reference, so the reference is what gets copied. There's no `new` on this line, so no object can be created.
+
+**What changed:** One new slot, `second = ●→ #3`. The heap is **exactly the same**: still one `Book`.
+
+**Notice:** This is the line where Priya believed she was making a copy of the book. She copied the address. `first` and `second` are now <Term id="aliasing">aliases</Term>: two names for one object. Hover either reference and the same object lights up.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3", changed: true }] }]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "412" }] }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="second.pages = 500;  paint the house, and everyone sees it" lines="17-18">
+
+**What happens:** `second.pages = 500` means: *take the reference in `second`, go to that object, and change its `pages` field.* Then line 18 reads `first.pages`: *take the reference in `first`, go to that object, read `pages`*.
+
+**Why:** Both trips end at the same object, `#3`, because both variables hold the same reference.
+
+**What changed:** Only the field inside `#3`, from 412 to 500. The variables `first` and `second` didn't change at all. Line 18 prints **500**.
+
+**Notice:** This is Priya's bug, completely explained. Nothing "changed the original": there was never a second book. The fix is to make a *real* copy with `new`, which you'll see in Layer 6.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3" }] }]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "500", changed: true }] }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="addPages(first, 10): a new frame, filled with copies" lines="20,30">
+
+**What happens:** `main` calls `addPages(first, 10)`. A new frame is pushed. Its parameters `book` and `extra` are **brand-new variables**, filled with **copies** of the arguments: a copy of the reference in `first`, and the number 10.
+
+**Why:** This is the rule for every method call in Java: parameters are new variables initialized with copies of the argument values. We'll quote the specification in Layer 6.
+
+**What changed:** A second frame is on top. Now three variables (`first`, `second`, and `addPages`'s `book`) hold references to the same `#3`.
+
+**Notice:** `main` is paused, not finished. Its frame is still there, underneath, with all its variables intact, waiting for `addPages` to return.
+
+<MemoryDiagram
+  frames={[
+    { method: "main(String[] args)", slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3" }] },
+    { method: "addPages(Book book, int extra)", current: true, slots: [{ name: "book", type: "Book", ref: "3", changed: true }, { name: "extra", type: "int", value: "10", changed: true }] }
+  ]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "500" }] }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="book.pages = book.pages + extra;  the method changes the shared object" lines="31">
+
+**What happens:** The method follows **its own copy** of the reference to `#3`, reads `pages` (500), adds `extra` (10), and writes 510 back into the field.
+
+**Why:** A copy of an address still leads to the same house. The method doesn't need the caller's variable; its own copy is enough to reach the object.
+
+**What changed:** The field `pages` inside `#3` is now 510.
+
+**Notice:** This change will **survive** after the method returns, because it was made to the object, and the object doesn't live in the method's frame.
+
+<MemoryDiagram
+  frames={[
+    { method: "main(String[] args)", slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3" }] },
+    { method: "addPages(Book book, int extra)", current: true, slots: [{ name: "book", type: "Book", ref: "3" }, { name: "extra", type: "int", value: "10" }] }
+  ]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "510", changed: true }] }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="addPages returns: the frame vanishes, the change stays" lines="21">
+
+**What happens:** `addPages` reaches its end and returns. Its frame is popped. Control goes back to `main`, which prints `first.pages`.
+
+**Why:** A finished method's workspace is no longer needed, so it is thrown away entirely.
+
+**What changed:** `book` and `extra` no longer exist. Object `#3` still has 510 pages, so line 21 prints **510**.
+
+**Notice:** Variables die with their frame; objects don't. Keep this pair in mind. It's the key to the next step.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3" }] }]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "510" }] }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="replace(first): the method overwrites its own copy" lines="23,34-35">
+
+**What happens:** `replace` is called with a copy of the reference to `#3`. Then line 35 builds a **new** book `#5` (title `#4`, "Emma") and stores the new reference into **`replace`'s own variable `book`**.
+
+**Why:** `book = …` is an assignment to the variable `book`. That variable lives in `replace`'s frame. `main`'s `first` is a different variable, in a different frame, so it can't be affected.
+
+**What changed:** `replace`'s `book` now says `●→ #5`. `main`'s `first` still says `●→ #3`. Two new objects exist on the heap.
+
+**Notice:** This is Rahul's bug, half explained: he erased the address on *his* paper, not on the caller's. Watch what happens to `#5` in the next step.
+
+<MemoryDiagram
+  frames={[
+    { method: "main(String[] args)", slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3" }] },
+    { method: "replace(Book book)", current: true, slots: [{ name: "book", type: "Book", ref: "5", changed: true }] }
+  ]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "510" }] },
+    { id: "4", type: "String", note: "\"Emma\"" },
+    { id: "5", type: "Book", isNew: true, fields: [{ name: "title", type: "String", ref: "4" }, { name: "pages", type: "int", value: "474" }] }
+  ]}
+  fidelityNote="The constructor frame for new Book(&quot;Emma&quot;, 474) was pushed and popped exactly as in the earlier step; it's omitted here to keep the picture small."
+/>
+
+</Frame>
+
+<Frame title="replace returns: the new Book becomes garbage" lines="24">
+
+**What happens:** `replace` finishes and its frame is popped. `main` prints `first.title`.
+
+**Why:** The only variable that held a reference to `#5` was `replace`'s `book`, and it just disappeared with the frame.
+
+**What changed:** Nothing in the program can reach `#5` anymore: no live variable, and no reachable object, points to it. It is **garbage**, and the garbage collector may reclaim its memory whenever it runs. `first` still points to `#3`, so line 24 prints **Dune**.
+
+**Notice:** Rahul's bug, fully explained. His method did create a new book, but the only address of it was thrown away with the method's frame. To get a new object *out* of a method, you **return** it (Layer 6 shows the fix).
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3" }] }]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "510" }] },
+    { id: "4", type: "String", note: "\"Emma\". A string literal; the String Pool lesson explains how long literals stay alive." },
+    { id: "5", type: "Book", unreachable: true, fields: [{ name: "title", type: "String", ref: "4" }, { name: "pages", type: "int", value: "474" }] }
+  ]}
+  fidelityNote="'Unreachable' means eligible for collection. When (or whether) the memory of #5 is actually freed is up to the garbage collector."
+/>
+
+</Frame>
+
+<Frame title="bump(count): a copy of a number" lines="26,38-39">
+
+**What happens:** `bump` is called with `count`. Its parameter `n` is a new variable holding a **copy of the number 2**. Line 39 changes `n` to 3.
+
+**Why:** Same rule as always: parameters get copies of the argument values. For an `int`, the value *is* the number.
+
+**What changed:** In `bump`'s frame, `n = 3`. In `main`'s frame, `count` is still 2. They're two separate slots in two separate frames.
+
+**Notice:** Compare this with `addPages`. There, the copied value was a reference, which still led to a shared object. Here, the copied value is the number itself, and there's nothing shared to change.
+
+<MemoryDiagram
+  frames={[
+    { method: "main(String[] args)", slots: [{ name: "args", type: "String[]", ref: "1" }, { name: "count", type: "int", value: "2" }, { name: "first", type: "Book", ref: "3" }, { name: "second", type: "Book", ref: "3" }] },
+    { method: "bump(int n)", current: true, slots: [{ name: "n", type: "int", value: "3", changed: true }] }
+  ]}
+  heap={[
+    { id: "1", type: "String[] (length 0)" },
+    { id: "2", type: "String", note: "\"Dune\"" },
+    { id: "3", type: "Book", fields: [{ name: "title", type: "String", ref: "2" }, { name: "pages", type: "int", value: "510" }] },
+    { id: "4", type: "String", note: "\"Emma\"" },
+    { id: "5", type: "Book", unreachable: true, fields: [{ name: "title", type: "String", ref: "4" }, { name: "pages", type: "int", value: "474" }] }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="bump returns, main prints 2 and finishes" lines="27-28">
+
+**What happens:** `bump`'s frame is popped, and line 27 prints **2**. Then `main` reaches its end. Its frame is popped too, the `main` thread's stack is empty, and the program exits.
+
+**What to take away:** every one of the four outputs (`500`, `510`, `Dune`, `2`) follows from just two rules:
+
+1. **A variable holds either a primitive value or a reference.** Assignment and parameter passing **copy what's in the variable**.
+2. **Objects are never copied by `=` or by a method call.** You only get a new object when something says `new`.
+
+</Frame>
+
+</StepThrough>
+
+### Now write your own program
+
+The walkthrough above was authored by us. In this simulator **you** write the code. Edit `main`, press **Run**, and step through: every frame, object, reference and piece of garbage is computed from your program. Try the presets, especially *Same string literal, same object* and *NullPointerException*. Every preset program was also run on a real JDK, and the simulator's output matches it.
+
+<Viz id="jvm-memory" />
+
+<Recap>
+
+- Priya's bug: `draft = original` copied a reference. One object, two names.
+- Rahul's bug: assigning to a parameter changes only the method's own copy; the new object's only reference died with the frame.
+- Frames come and go with method calls. Objects stay as long as something can reach them.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The Java rule behind it: always pass-by-value">
+
+### A scenario: handing over an address card
+
+You ask a courier to deliver a gift to your friend's house. You don't give the courier your address card. You give them a **photocopy**.
+
+- The courier can use the photocopy to **go to the house and leave a gift**. Your friend sees the gift. *(The method changes the object.)*
+- The courier can **scribble a different address** on the photocopy. Your original card is untouched. *(The method reassigns its parameter.)*
+
+That's exactly how Java passes arguments.
+
+### What the specification says
+
+The Java Language Specification describes a method call precisely: *"the values of the actual argument expressions initialize newly created parameter variables"* ([JLS §8.4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.1)). That rule has a name: <Term id="pass-by-value">pass-by-value</Term>. Java uses it **always**, for **every** type:
+
+| Argument type | What gets copied | Can the method change what the caller sees? |
+|---|---|---|
+| Primitive (`int`, `double`…) | The value itself | No. The method only has its own copy of the number. |
+| Reference (`Book`, arrays…) | The reference (the address) | It can change the **object's contents**, but it can **never** make the caller's variable point somewhere else. |
+
+You'll often hear "Java passes objects by reference". It sounds right because methods *can* change objects, but it's wrong, and believing it is exactly what produced Rahul's bug. In a true pass-by-reference language, `book = new Book(...)` *would* change the caller's variable. In Java it never does.
+
+### The classic test: swap
+
+If Java passed by reference, a `swap` method could exchange two of the caller's variables. Predict what happens:
+
+<PredictOutput
+  id="jvm-stack-heap-swap"
+  src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/SwapPuzzle.java"
+  options={[
+    { text: "Emma Dune", why: "This would need swap() to change main's variables x and y. It can't: a and b are new variables holding copies of the references. Swapping the copies doesn't touch x or y." },
+    { text: "Dune Emma", correct: true, why: "swap() only rearranges its own local copies (a, b, tmp). When it returns, its frame disappears, and main's x and y still point to their original objects." },
+    { text: "Dune Dune", why: "Nothing writes to any object's title field, so no title can change. swap() only reassigns local variables." },
+    { text: "It doesn't compile", why: "It compiles fine. Reassigning a parameter is legal Java (many teams consider it poor style, which is why some mark parameters final)." }
+  ]}
+/>
+
+Picture `swap`'s frame: `a → Dune`, `b → Emma`, `tmp`. It shuffles those three slots around, and then the frame is thrown away. `main`'s `x` and `y` were never touched.
+
+### Variations: change one thing, predict again
+
+<WhatIf q="the method reassigns first, then changes a field?">
+
+```java
+static void edit(Book book) {
+    book = new Book("Emma", 474);   // book now points to a NEW object
+    book.pages = 1;                 // this changes the NEW object
+}
+```
+
+The caller's book is **completely unchanged**, including its pages. After the first line, the method's `book` no longer leads to the caller's object, so the field change lands on the new object, which becomes garbage when `edit` returns. **Order matters:** with the two lines swapped, the caller *would* see `pages = 1`.
+
+</WhatIf>
+
+<WhatIf q="the shared thing is an array?">
+
+Arrays are objects too, so the same rules apply. This is a realistic Bookshelf bug: Rahul's shopping cart starts with "the same books as Priya's", using `=`:
+
+<CodeExample src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/SharedCart.java" output />
+
+Line by line:
+
+- `rahulCart = priyaCart` copies the reference: **one array, two names**.
+- `rahulCart[1] = "Ulysses"` changes the shared array, so **Priya's cart changes too**. That's a customer-facing bug.
+- `priyaCart.clone()` creates a **new array** with the same elements. Changing `fixedCart[0]` doesn't touch Priya's cart.
+
+One subtlety: `clone()` on an array is a *shallow* copy. It copies the references stored in the elements, not the objects they point to. Here that's fine because `String` objects can't be changed. With an array of `Book`, both arrays would still share the same `Book` objects.
+
+</WhatIf>
+
+<WhatIf q="we compare two references with ==?">
+
+`==` compares **what's in the variables**. For references, that means "do these point to the **same object**?":
+
+- `first == second` → `true` (same object `#3`)
+- `new Book("Dune", 412) == new Book("Dune", 412)` → `false`: two different objects with equal contents
+
+To compare *contents*, classes use `equals()`, which you'll study with `hashCode()` in the Java language module.
+
+</WhatIf>
+
+<WhatIf q="the variable is final?">
+
+`final Book b = new Book("Dune", 412);` freezes **the variable**: `b` can never be pointed at another object. It does **not** freeze the object: `b.pages = 1;` compiles and runs. To make the *object* unchangeable, the class itself must be designed that way (final fields, no setters, or a `record`).
+
+</WhatIf>
+
+### The correct ways to "copy" and "reset"
+
+Now we can fix both bugs properly. Priya needs a **real copy**, a new object built from the old one's values. Rahul needs to **return** the new object and let the caller decide to use it:
+
+<CodeExample src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/ReturnInstead.java" output />
+
+- `new Book(original)` calls a **copy constructor**. It says `new`, so a second object really is created, and changing `draft` leaves `original` at 412.
+- `blankBook()` **returns** the new object's reference. The caller then reassigns **its own** variable: `original = blankBook();`. Only the owner of a variable can change what it points to.
+
+<Recap>
+
+- Java is **always pass-by-value**. For objects, the value copied is the reference.
+- A method can change a shared object's **contents**, but never which object the **caller's variable** points to.
+- To share less: make real copies (`new`, copy constructors, `clone()` for arrays) or use immutable objects. To produce a new object from a method: **return it**.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What the JVM guarantees, and what HotSpot actually does">
+
+So far we've used the model from the Java specifications. Let's be precise about what is guaranteed, and where real JVMs are allowed to be cleverer.
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS §2.5.2, §2.6", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6" }}>
+
+- Each thread's stack is private and created with the thread.
+- A new frame is created **each time a method is invoked**, and destroyed when that invocation completes, **whether normally or by throwing an exception**.
+- If a thread needs a deeper stack than allowed, the JVM throws `StackOverflowError`.
+- The stack is a *logical* structure. The spec says its memory needn't be contiguous, and *frames may even be heap-allocated*.
+
+</Spec>
+<Impl source={{ label: "HotSpot VM guide: escape analysis", url: "https://docs.oracle.com/en/java/javase/21/vm/java-hotspot-virtual-machine-performance-enhancements.html" }} version="HotSpot (OpenJDK 21)">
+
+- Each ordinary (platform) thread maps to an OS thread with a native stack, and the JVM's frames live on it. Its size is set with `-Xss`. The [`java` launcher reference (JDK 21)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) describes it as *"Sets the thread stack size (in bytes)"*, with a platform-dependent default (for example 1024 KB on Linux/x64).
+- **Virtual threads** (Java 21+, covered in the Concurrency module) are different: while one isn't running, its stack is stored *in the heap* as "stack chunk" objects ([JEP 444](https://openjdk.org/jeps/444)). That's the spec's "frames may be heap-allocated" in real life.
+- The optimizing JIT compiler performs **escape analysis**. If it proves an object never leaves a method, it may **remove the allocation entirely** and keep the fields in CPU registers ("scalar replacement"). In the guide's words, the compiler *"eliminates the scalar replaceable object allocations"*. It does **not** move objects onto the stack. The same guide says HotSpot *"does not replace a heap allocation with a stack allocation for objects that do not globally escape."* So "small objects live on the stack" is a myth too.
+
+</Impl>
+</SpecVsImpl>
+
+So the precise statement is: **in the Java language model, every object lives on the heap.** A real JVM may optimize allocations away, but only when no program could ever tell the difference. That's why every diagram in this lesson carries a "Teaching model" label: it shows the model your code can rely on, not the CPU's exact registers.
+
+### What if there are two threads?
+
+Each thread gets **its own stack**, so two threads running the same method each have their own copy of every local variable: they can't see each other's frames. But both threads can hold references to the **same heap object**. That's the root of every concurrency problem you'll meet later, and it's why local variables are naturally safe while shared objects need care.
+
+<Figure caption="Two threads run the same method. Each has its own frame, so each has its own total. But both service variables hold a reference to the one shared object on the heap, so currentOrder is shared. (Teaching model.)">
+
+```text
+ thread "request-1" stack          thread "request-2" stack
+┌──────────────────────────┐      ┌──────────────────────────┐
+│ checkout()               │      │ checkout()               │
+│   service = ●            │      │   service = ●            │
+│   total   = 42           │      │   total   = 17           │
+└─────────────┼────────────┘      └─────────────┼────────────┘
+              │                                 │
+              └────────────────┬────────────────┘
+                               ▼
+                Heap (shared by both threads)
+               ┌──────────────────────────────┐
+               │ #7 OrderService              │
+               │   currentOrder = …           │
+               └──────────────────────────────┘
+```
+
+</Figure>
+
+### Frames and garbage collection
+
+When `replace` returned, `#5` became unreachable. That's no coincidence. In the usual picture of a garbage collector, the local variables in live frames are among the starting points ("roots") it uses to decide what's still reachable. When a frame is popped, its references stop counting. That "locals are roots" picture is how HotSpot's collectors work. It is a model of the implementation, not wording from the spec.
+
+The spec actually allows a JVM to be **more** eager. JLS §12.6.1 says *"Optimizing transformations of a program can be designed that reduce the number of objects that are reachable to be less than those which would naively be considered reachable."* For example, the JIT may stop treating a local as a root once the code will never read it again, even though its frame is still on the stack. So "unreachable when the frame is popped" is the *latest* point an object can become unreachable through that variable. It can happen earlier ([JLS §12.6.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.1)).
+
+<Preview to="jvm/garbage-collection/gc-roots-and-reachability-analysis">
+
+The full list of GC roots, and how the collector walks from them through object fields to find everything still reachable, is the subject of the garbage collection chapter.
+
+</Preview>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the real bytecode javac produced">
+
+Time for the top of the ladder. `javac` compiled `StackVsHeap.java` into **bytecode**: simple instructions the JVM executes. We can read it with the JDK's `javap` tool. Everything below is **real `javap` output** for the exact program you stepped through, not a simplification.
+
+### How to read it
+
+Each line in the `Code:` section is one instruction:
+
+- The **number** on the left is the instruction's position (offset) in the method.
+- The **word** is the instruction. Common ones here: `iconst_2` / `sipush 412` / `bipush 10` push a constant number; `istore_1` / `astore_2` store into slot 1 / slot 2 (`i` = int, `a` = reference); `iload` / `aload` load from a slot; `new` allocates an object; `invokespecial` / `invokestatic` call methods; `putfield` / `getfield` write / read a field.
+- Text after `//` is javap's helpful note about what a constant-pool entry refers to.
+- `LocalVariableTable` (present because we compiled with `javac -g`) maps **slot numbers to variable names**.
+
+### main: slots, new, and copying a reference
+
+<Bytecode src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/StackVsHeap.java" method="void main(" highlight="11-12" />
+
+Let's decode the important parts:
+
+- **`0: iconst_2` → `1: istore_1`**: `int count = 2`. Push 2 onto the operand stack, store it into **slot 1**. Slot 0 is already taken by `args` (see the table at the bottom).
+- **`2: new` … `14: astore_2`**: `Book first = new Book("Dune", 412)`. This is the two-phase creation from step 3, visible as real instructions. `new` allocates the object (fields at defaults) and pushes its reference. `dup` duplicates that reference, because the constructor call will consume one copy and we need another to store. `ldc "Dune"` and `sipush 412` push the arguments, `invokespecial … "<init>"` runs the constructor, and only then does `astore_2` store the reference into **slot 2** (`first`).
+- **`15: aload_2` → `16: astore_3`** (highlighted): `Book second = first`. That's the entire line: *load the value from slot 2, store it into slot 3*. No `new`, no object touched. Priya's "copy" is literally two instructions that move a reference between slots.
+- **`17: aload_3`, `18: sipush 500`, `21: putfield … pages`**: `second.pages = 500`. Load the reference, push 500, write the field of the object it points to.
+- **`34: aload_2`, `35: bipush 10`, `37: invokestatic addPages`**: the arguments are pushed onto the operand stack, and the call **copies them into the new frame's slots 0 and 1**. That's pass-by-value at the instruction level.
+- **`64: iload_1` → `65: invokestatic bump`**: the *number* in slot 1 is copied into `bump`'s frame.
+
+Here is what the operand stack and the two slots hold around the two highlighted instructions, `15: aload_2` and `16: astore_3` (`#3` is our label for the book):
+
+| After offset | Instruction | Operand stack | Slot 2 (`first`) | Slot 3 (`second`) |
+|---|---|---|---|---|
+| 14 | `astore_2` | empty | `●→ #3` | no value yet |
+| 15 | `aload_2` | `●→ #3` | `●→ #3` | no value yet |
+| 16 | `astore_3` | empty | `●→ #3` | `●→ #3` |
+
+Notice that `aload_2` *copies* the reference onto the operand stack and leaves slot 2 alone, and `astore_3` *moves* it from the stack into slot 3. At no point does any instruction touch the `Book` object itself.
+
+Now look at the `LocalVariableTable`. It is debug information that `javac` adds when you compile with `-g`, and the JVM doesn't need it to run the code. It only names slot 2 `first` from offset **15**, the first point where `first` has a value (right after `astore_2` at offset 14). That's `javac`'s choice of where to start the entry, not the moment the variable comes into being:
+
+- **The slot exists for the whole call.** Frame sizes are fixed at compile time (JVMS §2.6.1), so slot 2 is part of `main`'s frame from offset 0.
+- **The variable is in scope from its own initializer.** JLS §6.3: *"The scope of a local variable declared in a block by a local variable declaration statement (§14.4.2) is the rest of the block, starting with the declaration's own initializer…"*
+- **Before offset 14, slot 2 holds nothing your code may read.** Definite assignment ([JLS chapter 16](https://docs.oracle.com/javase/specs/jls/se21/html/jls-16.html)) is the compile-time rule that stops you from reading `first` before it has been given a value.
+
+Keep the two rules apart: **scope** decides *where the name `first` can be used* (from its initializer to the end of the block), and **definite assignment** decides *whether it has a value yet* at a given point. At offset 2 the name is in scope but not yet assigned. That's exactly the "(no value yet)" we drew in step 3.
+
+### replace: why the caller is never affected
+
+<Bytecode src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/StackVsHeap.java" method="void replace(" highlight="8" />
+
+`book = new Book("Emma", 474)` ends with **`astore_0`**: store into slot 0 *of `replace`'s own frame*. There is no instruction that can reach into `main`'s frame. The JVM simply has no way to "assign to the caller's variable", which is why pass-by-reference is impossible in Java.
+
+### The constructor: where this comes from
+
+<Bytecode src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/StackVsHeap.java" cls="StackVsHeap$Book" method="StackVsHeap$Book(" />
+
+- `this` is just **slot 0** of the constructor's frame. For every instance method and constructor, the JVM passes the object reference in slot 0 (JVMS §2.6.1). That's how `this.pages = pages` knew which object to write to.
+- The first thing the constructor does is **`invokespecial Object."<init>"`**: it runs its superclass's constructor (here `Object`'s), even though we never wrote `super()`. `javac` inserted that call. Every constructor starts by calling either a superclass constructor or, with `this(...)`, another constructor of the same class (as the copy constructor in `ReturnInstead` does), so the chain always ends at `Object`.
+- `aload_0, iload_2, putfield pages` is `this.pages = pages`: load `this`, load the parameter from slot 2, write the field.
+
+<Note title="Version note">
+
+This is the bytecode produced by `javac` on the JDK shown in the header. The instruction set and its meaning are defined by the JVM specification (JVMS chapter 6). The exact sequence a compiler chooses can vary slightly between `javac` versions, but slot assignment, `new`/`dup`/`invokespecial`, and `astore`/`aload` for references are stable patterns you'll see everywhere.
+
+</Note>
+
+### More rules about frames (JVMS §2.6.1)
+
+- A slot holds one `int`, `float` or reference (and the smaller int-like types: `boolean`, `byte`, `char`, `short`). **`long` and `double` take two consecutive slots.** The spec's wording: *"A single local variable can hold a value of type boolean, byte, char, short, int, float, reference, or returnAddress. A pair of local variables can hold a value of type long or double."*
+- **Frame sizes are fixed at compile time.** `javac` records how many slots and how much operand-stack space each method needs (`max_locals`, `max_stack`) in the class file. The JVM knows the size of a frame before the method starts.
+
+<DeepDive title="How big is a reference?">
+
+The specification deliberately doesn't say. On 64-bit HotSpot, references are often stored in 32 bits using **compressed object pointers**, an implementation detail that applies when the heap is small enough. The object memory layout lesson covers this.
+
+</DeepDive>
+
+<DeepDive title="Try it yourself">
+
+Save `StackVsHeap.java`, then run:
+
+```bash
+javac -g StackVsHeap.java
+javap -c -l -p StackVsHeap
+```
+
+Add a line such as `Book third = second;` to `main`, recompile, and find the new `aload`/`astore` pair and the new row in the `LocalVariableTable`.
+
+</DeepDive>
+
+<Recap>
+
+- Local variables are numbered **slots** in a frame; `javap` shows them.
+- `Book second = first;` compiles to `aload` + `astore`: moving a reference between slots.
+- `new` + `dup` + `invokespecial <init>` + `astore` is how every `x = new X(...)` looks.
+- A method can only `astore` into its **own** frame, which is the instruction-level reason Java can't be pass-by-reference.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, limits and the mistakes they cause">
+
+### The stack is small: StackOverflowError
+
+<Scenario title="Meera's category import, from the stack's side">
+
+You followed Meera's category import in <LessonLink to="jvm/runtime-data-areas/the-java-stack-and-stack-frames">the Java stack lesson</LessonLink>: a cycle in the publisher's data, one frame per recursive call, and `StackOverflowError` in the importer's thread. Here the question is a different one: what does that failure say about the stack compared with the heap?
+
+</Scenario>
+
+Here's the failure in its simplest form again: a method that calls itself with no stopping condition.
+
+<CodeExample src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/HowDeep.java" output />
+
+Don't memorize the number. It depends on the thread's stack size (`-Xss`), how big each frame is, and whether the method has been JIT-compiled yet. What matters:
+
+- **Every nested call costs a frame.** Deep recursion over large or cyclic data can run out of stack, even with gigabytes of heap available.
+- The same algorithm written as a **loop** uses one frame and can't overflow this way.
+- `StackOverflowError` is about the **stack**. Running out of **heap** gives a different error, `OutOfMemoryError: Java heap space` (covered in the heap lesson).
+
+### The heap is shared: cheap to pass, risky to mutate
+
+Passing an object to a method is cheap: only a reference is copied, never the object, however big it is. The price is that **every holder of a reference can change the object**.
+
+<Mistake title="Accidental aliasing">
+
+`Book draft = original;` does not copy a book, and `rahulCart = priyaCart` does not copy a cart. If you need an independent copy, create one with a copy constructor, a copy method, or `clone()` for arrays. Often better: make the type **immutable** (a `record` with no setters), so sharing it can never hurt.
+
+</Mistake>
+
+<Mistake title="Expecting a method to replace the caller's object">
+
+Assigning to a parameter (`book = new Book(...)`) only changes the method's local copy. If a method needs to produce a new object, **return it**, and let the caller reassign: `original = blankBook();`.
+
+</Mistake>
+
+<Mistake title="Leaking your internal objects">
+
+A getter like `String[] getBooks() { return this.books; }` hands the caller a reference to *your* array, and the caller can then change your object's internals. Return a copy or an unmodifiable view when that matters (covered in the Collections module).
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where this shows up in real applications">
+
+<Scenario title="Customers seeing each other's addresses">
+
+A real class of production incident: a service object stores the "current order" in a **field** so that its helper methods can use it. In testing, with one user, it works perfectly. In production, two customers check out at the same moment. Both requests run on different threads, but they share **the one service object** on the heap. Customer A's request writes the field, customer B's request overwrites it, and A's confirmation email goes out with B's address.
+
+The fix is exactly this lesson: keep per-request data in **local variables and parameters** (each thread's own frames), not in fields of a shared object.
+
+</Scenario>
+
+The same picture explains everyday engineering rules:
+
+- **Thread safety.** Local variables live in frames on *one thread's* stack, so they're naturally private. Objects on the heap are reachable by any thread holding a reference. A web service class is typically a single shared service object (in M09 you'll see Spring creates exactly one such object by default), so its fields must not hold request data.
+- **Debugging.** When IntelliJ's debugger shows `first = {Book@1234}`, `@1234` is an id the debugger gives the object, like our `#3`. Two variables showing the same id are aliases. The **Frames** panel is the thread's stack, newest frame on top.
+- **Stack traces.** A stack trace is a printout of the frames that were on a thread's stack when the exception was created, newest first. Reading one is reading the pile of desks.
+- **Immutability and defensive copies.** DTOs, configuration objects and entities travel by reference through many layers. Teams make them immutable (records, unmodifiable collections) so no layer can surprise another.
+
+<Preview to="concurrency/the-shared-state-problem/race-conditions">
+
+What exactly goes wrong when two threads change the same heap object at once is the starting point of the Concurrency module.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="jvm-stack-heap-where"
+  options={[
+    { text: "In main's stack frame, because it's a primitive", why: "This is the \"primitives live on the stack\" myth. pages is a field, and fields live inside their object." },
+    { text: "Inside the Book object, on the heap", correct: true, why: "Fields are part of the object, and every object is on the heap (in the language model). A primitive lives wherever its variable lives." },
+    { text: "In the constructor's stack frame", why: "The constructor's frame held its parameter pages, a copy. That frame was popped when the constructor returned, but the field keeps its value." },
+    { text: "In Metaspace (the area where the JVM keeps class information), with the class", why: "Metaspace holds class metadata, such as the description that a field called pages exists. It doesn't hold any particular object's field values." }
+  ]}
+>
+
+After `Book first = new Book("Dune", 412);` finishes, where is the value `412` stored?
+
+</Quiz>
+
+<Quiz
+  id="jvm-stack-heap-final"
+  options={[
+    { text: "No, because b is final, the object can't change", why: "final applies to the variable b: it can't be reassigned. The object it points to is not made immutable." },
+    { text: "Yes, it prints 1", correct: true, why: "b still points to the same object; we only changed a field inside it, which final doesn't prevent." },
+    { text: "It throws an exception at run time", why: "There's no run-time check involved. The rule is checked at compile time, and this code compiles." }
+  ]}
+>
+
+```java
+final Book b = new Book("Dune", 412);
+b.pages = 1;
+System.out.println(b.pages);
+```
+
+Does this compile and print `1`?
+
+</Quiz>
+
+<Quiz
+  id="jvm-stack-heap-garbage"
+  options={[
+    { text: "It is freed at the exact moment replace() returns", why: "That's when it becomes eligible, but nothing frees it at that moment. The garbage collector reclaims it later, whenever it runs." },
+    { text: "When main() finishes", why: "It's unreachable much earlier, as soon as replace's frame is popped." },
+    { text: "It becomes eligible when replace() returns; the GC decides when to reclaim it", correct: true, why: "Unreachable means no live frame or reachable object refers to it. Collection timing is up to the GC. (Strictly, JLS §12.6.1 lets an optimizing JVM treat it as unreachable even earlier, once replace's book variable will never be read again. Returning from replace is the latest point.)" },
+    { text: "Never: Java objects are deleted with System.gc()", why: "Objects are never deleted explicitly. System.gc() is only a hint, and it isn't how memory is managed." }
+  ]}
+>
+
+In `StackVsHeap`, when can the `Book("Emma", 474)` object's memory be reclaimed?
+
+</Quiz>
+
+<Quiz
+  id="jvm-stack-heap-bytecode"
+  options={[
+    { text: "new, dup, invokespecial", why: "Those create a new object. Book second = first; creates nothing." },
+    { text: "aload, astore", correct: true, why: "Load the reference from first's slot, store it into second's slot. Exactly what javap showed at offsets 15–16." },
+    { text: "getfield, putfield", why: "Those read and write fields inside an object. This line doesn't touch any object." }
+  ]}
+>
+
+Which bytecode instructions does `Book second = first;` compile to?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Is Java pass-by-value or pass-by-reference?" level="Junior" followUp="Then how can a method modify an object passed to it, if it only gets a copy?">
+
+Always pass-by-value. Each parameter is a new variable initialized with a copy of the argument's value (JLS §8.4.1). For object types, that value is a **reference**, so the method and the caller share the object but have separate variables. The method can change the object's state; it cannot change which object the caller's variable refers to. The `swap(a, b)` example demonstrates it: swapping the parameters has no effect on the caller.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Where do primitives and objects live in memory?" level="Mid" followUp="Can an object ever not be on the heap?">
+
+Objects and arrays live on the heap, shared by all threads. Variables live where they are declared: locals and parameters in the method's stack frame, fields inside their object on the heap. A primitive is stored directly in its variable, so a local `int` is in a frame but an `int` field is on the heap. A reference variable stores a reference, never the object itself.
+
+For the follow-up: in the language model, all objects are on the heap. HotSpot's JIT can use escape analysis to eliminate allocations for objects that never escape a method (scalar replacement), but the program can't observe the difference.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why are local variables thread-safe but fields of a Spring service are not?" level="Mid" followUp="Is a local variable still safe if it refers to an object that other threads can also reach?">
+
+Each thread has its own stack, and each method call gets its own frame, so local variables are visible only to the thread executing that call. A Spring singleton bean is one object on the heap, and every request thread holds a reference to it, so its fields are shared mutable state. Storing request-specific data in such a field lets concurrent requests overwrite each other's data.
+
+For the follow-up: no. Only the *variable* (the reference in the slot) is private. If the object it points to is also reachable from another thread, for example a shared list passed in as a parameter, that object is shared mutable state like any field.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What does `Book b = new Book();` compile to, and why the `dup`?" level="Senior" followUp="What would the bytecode look like for a bare statement `new Book();` whose result is never stored?">
+
+`new` allocates the object with default field values and pushes its reference. `dup` duplicates the reference. `invokespecial <init>` runs the constructor, consuming one copy (it becomes `this` in slot 0 of the constructor's frame). `astore` stores the remaining copy into `b`'s slot. The `dup` is needed because the constructor returns `void`, so without a second copy there would be nothing left to store.
+
+For the follow-up: `javac` still emits `new`, `dup` and `invokespecial`, then a `pop` to throw away the leftover reference instead of an `astore`. Check it yourself with `javap -c`.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Draw the memory, then verify">
+
+Without running it, draw the stack frames and heap objects at the moment marked `// HERE`, using `#1`, `#2`… for objects:
+
+```java
+static void rename(Book b, String newTitle) {
+    b.title = newTitle;
+    b = new Book("Temp", 1);
+    // HERE
+}
+
+public static void main(String[] args) {
+    Book book = new Book("Dune", 412);
+    rename(book, "Dune Messiah");
+    System.out.println(book.title);
+}
+```
+
+Then state what the program prints, and which object becomes unreachable when `rename` returns.
+
+<Hint n={1}>`rename` gets two parameters, both copies: one reference to the `Book`, and one reference to the `String` "Dune Messiah".</Hint>
+
+<Hint n={2}>The first statement changes the shared object. The second only changes `rename`'s own variable `b`. Remember the `edit` variation in Layer 6: order matters.</Hint>
+
+<Solution>
+
+At `// HERE` there are two frames. `main` has `args → #1` and `book → #3` (the "Dune" book). `rename` has `b → #5` (the new "Temp" book) and `newTitle → #4` (the string "Dune Messiah").
+
+The heap holds `#1` (the empty `String[]`), `#2` ("Dune"), `#3` (`Book`, title → `#4`, pages 412), `#4` ("Dune Messiah"), `#5` (`Book`, title → `#6`, pages 1) and `#6` ("Temp"). Your numbers may differ: ids are labels, not creation order. What matters is which arrows point where.
+
+Here is the complete program, run on a real JDK:
+
+<CodeExample src="jvm/runtime-data-areas/stack-vs-heap-with-real-code/RenameExercise.java" output />
+
+It prints **Dune Messiah**, because the first statement changed the shared object `#3` *before* `b` was reassigned. When `rename` returns, `#5` becomes unreachable. The string "Dune" (`#2`) is no longer referenced by the book either, but as a string literal its lifetime is managed through the string pool (see the String Pool lesson).
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Book second = first;`}>
+
+1. **Developer view:** declares a new local variable `second` of type `Book` and initializes it from `first`.
+2. **Language rule:** assignment copies the *value* of `first`. `Book` is a reference type, so that value is a reference. No object is created and no constructor runs.
+3. **Frame:** `javac` gave `second` its own slot (slot 3) in `main`'s local variable array, whose size was fixed at compile time.
+4. **Bytecode:** `aload_2` pushes the reference from `first`'s slot onto the operand stack; `astore_3` pops it into `second`'s slot.
+5. **Heap:** unchanged. Exactly one `Book` object exists, now with two references to it from `main`'s frame (aliasing).
+6. **Consequences:** any change to the object through `second` is visible through `first`; reassigning `second` later won't affect `first`; while either variable's frame is alive, the object stays reachable.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Frames** (one per method call, on a per-thread stack) hold local variables and parameters in numbered slots. They are created on call and destroyed on return or throw.
+- **Objects and arrays** live on the **heap**, shared by all threads, together with all their fields, primitive or not.
+- A reference-typed variable holds a **reference**, never the object. `=` and method calls copy that reference; only `new` creates objects.
+- Java is always **pass-by-value**. A method can change a shared object's contents but can never rebind the caller's variable. To produce a new object, **return it**; to get an independent copy, **create one**.
+- When no live frame or reachable object refers to an object, it becomes **eligible for garbage collection**.
+- At the bytecode level: references move with `aload`/`astore`, objects are made with `new`/`dup`/`invokespecial`, and a method can only store into its own frame.
+- The spec defines this model. HotSpot may optimize it (escape analysis, virtual-thread stacks on the heap) without changing what your program can observe.
+
+</Summary>
+
+</Layer>

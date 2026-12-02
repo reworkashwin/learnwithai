@@ -1,0 +1,855 @@
+# Every technical term on the platform.
+# `introducedIn` = the lesson that teaches it. A lesson may use <Term id> only at or after that lesson
+# (enforced by scripts/build-index.ts).
+
+- id: jvm
+  term: JVM (Java Virtual Machine)
+  definition: The program that runs compiled Java code. It loads .class files, manages memory, and executes bytecode by interpreting it or compiling it to machine code. The JVM is defined by a specification; HotSpot (in OpenJDK) is the most widely used implementation.
+  introducedIn: jvm/the-big-picture/why-java-has-a-virtual-machine
+
+- id: runtime-data-areas
+  term: Runtime data areas
+  definition: The memory regions the JVM specification defines for a running program. Some exist once per JVM (heap, method area); others exist once per thread (JVM stack, PC register, native method stack).
+  introducedIn: jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas
+
+- id: jvm-stack
+  term: JVM stack
+  definition: A private, per-thread structure that holds one frame per method call in progress. Calling a method pushes a frame; returning (or throwing) pops it. The method on top is the one running now. Its size is limited, so too many nested calls (for example endless recursion) end in StackOverflowError.
+  aliases: [call stack, thread stack, Java stack]
+  introducedIn: jvm/runtime-data-areas/the-java-stack-and-stack-frames
+
+- id: stack-frame
+  term: Stack frame
+  definition: The workspace for one method invocation. It holds the method's local variables (including parameters) in numbered slots, an operand stack for intermediate values, and a link to the class's run-time constant pool. Its size is fixed when the method is compiled. It is created when the method is called and destroyed when the call completes, normally or by an exception. Each thread's frames sit on that thread's JVM stack.
+  aliases: [frame, activation record]
+  introducedIn: jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+
+- id: local-variable
+  term: Local variable
+  definition: A variable declared inside a method (including its parameters). It exists only while that method invocation runs and is stored in that invocation's stack frame.
+  introducedIn: jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+
+- id: heap
+  term: Heap
+  definition: The run-time data area, shared by all threads, where every object (class instance) and array is allocated. Objects are never freed explicitly; the garbage collector reclaims them once the program can no longer reach them.
+  introducedIn: jvm/runtime-data-areas/the-heap
+
+- id: reference
+  term: Reference
+  definition: A value that points to an object (or is null). A variable of a class or array type holds a reference, never the object itself. Copying the variable copies the reference, not the object, so both variables then lead to the same object; == on two references asks whether they point to the same object. Java never shows you the address inside a reference or lets you do arithmetic on it.
+  aliases: [object reference, pointer]
+  introducedIn: jvm/runtime-data-areas/the-heap
+
+- id: pass-by-value
+  term: Pass-by-value
+  definition: Java's only parameter-passing mode. When a method is called, each parameter is a new variable initialized with a copy of the argument's value. For an object, the value copied is the reference, so the method can change the object but cannot make the caller's variable point somewhere else.
+  introducedIn: jvm/runtime-data-areas/stack-vs-heap-with-real-code
+
+- id: aliasing
+  term: Aliasing
+  definition: Two or more variables holding references to the same object. A change made through one alias is visible through every other alias, because there is only one object.
+  introducedIn: jvm/runtime-data-areas/stack-vs-heap-with-real-code
+
+- id: hash-code
+  term: Hash code
+  definition: An int that an object computes from its contents by calling hashCode(). Equal objects must return the same hash code. Different objects may share one, which is called a collision.
+  introducedIn: language/javalangobject/hashcode-and-the-equalshashcode-contract
+
+- id: autoboxing
+  term: Autoboxing
+  definition: The compiler's automatic conversion of a primitive (such as int 101) into its wrapper object (Integer); javac implements it by calling Integer.valueOf(101). Unboxing is the reverse (for example intValue()). For int values from -128 to 127, boxing always returns the same cached Integer object, so == can succeed for small values but not in general; compare wrapper objects with equals().
+  introducedIn: language/primitives-and-wrappers/autoboxingunboxing-internals
+
+- id: reflection
+  term: Reflection
+  definition: Java's ability to inspect and use classes, fields and methods at run time by name, through java.lang.reflect, including reading private fields when access is opened.
+  introducedIn: language/annotations-reflection-and-dynamic-proxies/reflection
+
+- id: hash-table
+  term: Hash table
+  definition: A data structure that stores entries in an array of buckets and uses a hash of the key to choose the bucket, so most lookups go straight to the right place instead of searching everything.
+  introducedIn: collections/data-structures-primer/hash-tables-from-scratch
+
+- id: bucket
+  term: Bucket
+  definition: One slot of a hash table's array. All entries whose keys map to that slot live in it (in HashMap, as a linked chain of nodes, or a small tree when the chain gets long).
+  aliases: [bin]
+  introducedIn: collections/data-structures-primer/hash-tables-from-scratch
+
+- id: hash-collision
+  term: Hash collision
+  definition: When two different keys end up in the same bucket, either because their hash codes are equal or because different hash codes reduce to the same bucket index.
+  introducedIn: collections/data-structures-primer/hash-tables-from-scratch
+
+- id: chaining
+  term: Chaining
+  definition: A way to handle collisions where each bucket holds a linked list (chain) of all entries that landed there. java.util.HashMap uses chaining.
+  introducedIn: collections/data-structures-primer/hash-tables-from-scratch
+
+- id: load-factor
+  term: Load factor
+  definition: How full a hash table may get, as entries per bucket, before it grows. HashMap's default is 0.75. With 16 buckets, it resizes when the 13th entry is added.
+  introducedIn: collections/data-structures-primer/hash-tables-from-scratch
+
+- id: map
+  term: Map
+  definition: A collection of key → value pairs where each key appears at most once. You look a value up by its key. In Java, the java.util.Map interface; HashMap is its most common implementation.
+  aliases: [key-value store, dictionary]
+  introducedIn: collections/hashing-and-hashmap/the-problem-hashmap-solves
+
+- id: bucket-index
+  term: Bucket index
+  definition: The array position a key's entry goes to. In java.util.HashMap it is (n - 1) & hash, where n is the table length (always a power of two) and hash is the spread hash code.
+  introducedIn: collections/hashing-and-hashmap/put-step-by-step
+
+- id: hash-spreading
+  term: Hash spreading
+  definition: HashMap's step h ^ (h >>> 16), which mixes the high 16 bits of a hash code into the low 16 bits, so keys that differ only in high bits don't all land in the same bucket of a small table.
+  introducedIn: collections/hashing-and-hashmap/put-step-by-step
+
+- id: protocol
+  term: Protocol
+  definition: An agreed set of rules for how two programs exchange messages, covering what to send, in what format and in what order, so that programs written by different people can understand each other.
+  introducedIn: networking/how-computers-talk/networks-the-internet-and-layers
+
+- id: port
+  term: Port
+  definition: A number (0–65535) that identifies one program's network endpoint on a computer. An IP address finds the machine; a port finds the program on it. HTTP's default port is 80; HTTPS's is 443.
+  introducedIn: networking/how-computers-talk/ports-and-sockets
+
+- id: tcp
+  term: TCP (Transmission Control Protocol)
+  definition: The protocol that gives two programs a reliable, ordered stream of bytes over a network. It resends lost data and puts it back in order. HTTP/1.1 and HTTP/2 run on top of TCP.
+  introducedIn: networking/how-computers-talk/tcp-vs-udp
+
+- id: socket
+  term: Socket
+  definition: One end of a network connection, as seen by a program. In Java, Socket is a client connection and ServerSocket waits for incoming connections; both give you streams of bytes.
+  introducedIn: networking/how-computers-talk/ports-and-sockets
+
+- id: client
+  term: Client
+  definition: The program that starts a conversation by sending a request, for example a browser, a mobile app, or Java code using HttpClient.
+  introducedIn: networking/http/what-http-is
+
+- id: server
+  term: Server
+  definition: A program that waits for requests and answers them, for example a web server or a Spring Boot application. The same word is also used for the machine it runs on.
+  introducedIn: networking/http/what-http-is
+
+- id: http
+  term: HTTP (Hypertext Transfer Protocol)
+  definition: The request/response protocol of the web. A client sends a request (method, target, headers, optional body); the server sends back a response (status code, headers, optional body). It is defined in RFC 9110 (meaning) and RFC 9112 (HTTP/1.1 message format).
+  introducedIn: networking/http/what-http-is
+
+- id: crlf
+  term: CRLF
+  definition: The two bytes "carriage return" (13) and "line feed" (10), written \r\n in Java. HTTP/1.1 ends every line of the start-line and headers with CRLF, and an empty line (just CRLF) ends the headers.
+  introducedIn: networking/http/what-http-is
+
+- id: http-header
+  term: HTTP header field
+  definition: 'A "Name: value" line in an HTTP message that carries extra information, such as Host, Content-Type or Content-Length. Header names are case-insensitive.'
+  aliases: [header]
+  introducedIn: networking/http/what-http-is
+
+- id: status-code
+  term: Status code
+  definition: The three-digit number in the first line of every HTTP response saying how the request went. The first digit gives the class - 1xx informational, 2xx success, 3xx redirection, 4xx client error, 5xx server error - for example 200 (OK), 404 (Not Found) or 500 (Internal Server Error). Programs must act on the number, not on the text after it.
+  introducedIn: networking/http/what-http-is
+
+- id: machine-code
+  term: Machine code
+  definition: The binary instructions a specific CPU executes directly. It is different for different CPU families (x86-64, ARM64…), and programs compiled to it usually also depend on one operating system.
+  introducedIn: orientation/how-computers-run-programs/compiled-vs-interpreted-vs-javas-way
+
+- id: bytecode
+  term: Bytecode
+  definition: The compact, CPU-independent instruction set that javac produces and the JVM executes, such as iload, invokevirtual or new. It is stored in .class files.
+  introducedIn: jvm/the-big-picture/why-java-has-a-virtual-machine
+
+- id: class-file
+  term: Class file
+  definition: The binary file (Name.class) javac produces for each class. It starts with the magic number 0xCAFEBABE and a version number, followed by the constant pool, fields, methods and their bytecode. Its format is defined by the JVM specification.
+  introducedIn: jvm/the-big-picture/why-java-has-a-virtual-machine
+
+- id: hotspot
+  term: HotSpot
+  definition: The JVM implementation in OpenJDK, used by most Java distributions (Oracle, Temurin, Corretto, Homebrew…). Named after its strategy of finding the "hot" code that runs often and compiling it to fast machine code.
+  introducedIn: jvm/the-big-picture/why-java-has-a-virtual-machine
+
+- id: openjdk
+  term: OpenJDK
+  definition: The open-source project where Java SE is developed, and the code base that most JDK distributions are built from.
+  introducedIn: jvm/the-big-picture/why-java-has-a-virtual-machine
+
+- id: jdk
+  term: JDK (Java Development Kit)
+  definition: 'Everything needed to develop and run Java: a Java runtime (JVM + class libraries) plus development tools such as javac, jar, javap, jlink, jshell and jcmd.'
+  introducedIn: jvm/the-big-picture/jdk-vs-jre-vs-jvm
+
+- id: jre
+  term: JRE (Java Runtime Environment)
+  definition: 'What''s needed only to run Java programs: a JVM plus the Java class libraries, without development tools. Oracle stopped shipping a separate JRE with JDK 11; today you build a runtime with jlink or use a vendor''s runtime image.'
+  introducedIn: jvm/the-big-picture/jdk-vs-jre-vs-jvm
+
+- id: javac
+  term: javac
+  definition: The Java compiler, a JDK tool. It turns .java source files into .class files containing bytecode, reporting compile errors on the way.
+  introducedIn: jvm/the-big-picture/jdk-vs-jre-vs-jvm
+
+- id: jlink
+  term: jlink
+  definition: A JDK tool (Java 9+) that assembles a custom Java runtime containing only the modules an application needs.
+  introducedIn: jvm/the-big-picture/jdk-vs-jre-vs-jvm
+
+- id: lts
+  term: LTS (long-term support)
+  definition: A Java release that vendors commit to support with updates for years (for example 11, 17, 21, 25). Releases in between get updates for only about six months.
+  introducedIn: jvm/the-big-picture/java-version-history-and-release-cadence
+
+- id: jep
+  term: JEP (JDK Enhancement Proposal)
+  definition: The document that describes a proposed change to the JDK (its goals, design, risks) and tracks it to the release it ships in. Published at openjdk.org/jeps.
+  introducedIn: jvm/the-big-picture/java-version-history-and-release-cadence
+
+- id: preview-feature
+  term: Preview feature
+  definition: A new language, JVM or API feature that is fully specified and implemented but not yet permanent. It must be switched on with --enable-preview, and it may change, or be removed, before it becomes final.
+  introducedIn: jvm/the-big-picture/java-version-history-and-release-cadence
+
+
+- id: constant-pool
+  term: Constant pool
+  definition: A numbered table inside every class file holding the constants and names the class uses (strings, numbers, class names, method and field references). Bytecode refers to entries by number, such as ldc #13.
+  introducedIn: jvm/bytecode-and-class-files/what-javac-actually-produces
+
+- id: desugaring
+  term: Desugaring
+  definition: The compiler rewriting a convenient language feature ("syntactic sugar") into simpler constructs, e.g. an enhanced for loop into an index loop or an Iterator loop, or autoboxing into Integer.valueOf calls.
+  introducedIn: jvm/bytecode-and-class-files/what-javac-actually-produces
+
+- id: descriptor
+  term: Descriptor
+  definition: The compact type signature the JVM uses for fields and methods, such as I for int, Ljava/lang/String; for String, and (Ljava/lang/String;I)V for a method taking a String and an int and returning void.
+  introducedIn: jvm/bytecode-and-class-files/class-file-structure
+
+- id: operand-stack
+  term: Operand stack
+  definition: The small last-in, first-out work area inside each stack frame. Bytecode instructions push values onto it and pop their inputs from it, which is why the JVM is called a stack machine. Its maximum depth (max_stack) is computed by javac.
+  introducedIn: jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+
+- id: dynamic-dispatch
+  term: Dynamic dispatch
+  definition: Choosing which method implementation runs based on the actual class of the object at run time, not the declared type of the variable. In bytecode it happens in invokevirtual and invokeinterface. It's how polymorphism works.
+  introducedIn: jvm/bytecode-and-class-files/method-invocation-bytecodes
+
+- id: bootstrap-method
+  term: Bootstrap method
+  definition: A method the JVM calls the first time an invokedynamic instruction runs, to decide what that call site should do. It returns a CallSite, which the JVM then reuses on later executions.
+  introducedIn: jvm/bytecode-and-class-files/invokedynamic
+
+- id: method-handle
+  term: Method handle
+  definition: A typed, directly executable reference to a method, constructor or field access (java.lang.invoke.MethodHandle). invokedynamic call sites are linked to method handles.
+  introducedIn: jvm/bytecode-and-class-files/invokedynamic
+
+- id: hidden-class
+  term: Hidden class
+  definition: A class created at run time that can't be found by name by other classes (JEP 371, Java 15). The JVM uses them for the objects that lambdas create.
+  introducedIn: jvm/bytecode-and-class-files/invokedynamic
+
+- id: class-loader
+  term: Class loader
+  definition: An object (a java.lang.ClassLoader, or the JVM's built-in bootstrap loader) that finds the bytes of a class by its name and asks the JVM to define a class from them. Every class remembers which loader defined it.
+  introducedIn: jvm/the-class-loader-subsystem/loading
+
+- id: class-object
+  term: Class object
+  definition: The java.lang.Class instance the JVM creates when it loads a class. It represents that class at run time; Book.class, book.getClass() and Class.forName("Book") all return the same one.
+  introducedIn: jvm/the-class-loader-subsystem/loading
+
+- id: lazy-loading
+  term: Lazy class loading
+  definition: Loading a class only when the running program first needs it, instead of loading everything at startup. HotSpot loads lazily; a class referenced only by code that never runs is never loaded.
+  introducedIn: jvm/the-class-loader-subsystem/loading
+
+- id: bootstrap-class-loader
+  term: Bootstrap class loader
+  definition: The class loader built into the JVM itself. It loads the core platform classes (all of java.base, such as java.lang.String). Java code sees it as null, for example in String.class.getClassLoader().
+  introducedIn: jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+
+- id: platform-class-loader
+  term: Platform class loader
+  definition: The built-in class loader (Java 9+) for Java SE and JDK modules that are not loaded by the bootstrap loader, such as java.sql. Its parent is the bootstrap loader.
+  introducedIn: jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+
+- id: application-class-loader
+  term: Application class loader
+  definition: The built-in class loader that loads your own classes from the class path (and module path). Also called the system class loader; its parent is the platform loader.
+  aliases: [system class loader, app class loader]
+  introducedIn: jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+
+- id: parent-delegation
+  term: Parent delegation
+  definition: The standard class-loading rule. A class loader first asks its parent for a class and only looks for it itself if the parent can't find it. This way core classes like java.lang.String always come from the bootstrap loader.
+  aliases: [delegation model, parent-first]
+  introducedIn: jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+
+- id: linking
+  term: Linking
+  definition: The phase after loading that makes a class ready to run. It has three parts, verification, preparation and resolution (resolution may happen lazily, later).
+  introducedIn: jvm/the-class-loader-subsystem/linking-verification
+
+- id: bytecode-verifier
+  term: Bytecode verifier
+  definition: The part of the JVM that checks, before a class's code may run, that every method's bytecode is type-safe (for example, that iadd always finds two ints on the operand stack). A class that fails is rejected with VerifyError.
+  aliases: [verifier]
+  introducedIn: jvm/the-class-loader-subsystem/linking-verification
+
+- id: stack-map-frame
+  term: Stack map frame
+  definition: An entry in a method's StackMapTable attribute. It states the types of the local variables and the operand stack at a branch target, so the verifier can check the method in a single pass.
+  introducedIn: jvm/the-class-loader-subsystem/linking-verification
+
+- id: preparation
+  term: Preparation
+  definition: The linking step that creates a class's static fields and sets them to default values (0, false, null). No Java code runs during preparation.
+  introducedIn: jvm/the-class-loader-subsystem/linking-preparation-and-resolution
+
+- id: symbolic-reference
+  term: Symbolic reference
+  definition: A reference written as names in the constant pool, such as "class Inventory, method stock, descriptor ()I". It says what is needed, not where it is in memory.
+  introducedIn: jvm/the-class-loader-subsystem/linking-preparation-and-resolution
+
+- id: resolution
+  term: Resolution
+  definition: Turning a symbolic reference into a direct reference to the actual class, field or method, loading classes if needed. HotSpot does it lazily, the first time an instruction uses the reference.
+  introducedIn: jvm/the-class-loader-subsystem/linking-preparation-and-resolution
+
+- id: class-initialization
+  term: Class initialization
+  definition: Running a class's static initializer (<clinit>) once, the first time the class is actively used, after its superclass has been initialized. Before that, its static fields hold only default values.
+  introducedIn: jvm/the-class-loader-subsystem/initialization
+
+- id: static-initializer
+  term: Static initializer
+  definition: The code that initializes a class, the static field initializers and static blocks in source order, which javac compiles into one method named <clinit>.
+  aliases: [<clinit>, static block]
+  introducedIn: jvm/the-class-loader-subsystem/initialization
+
+- id: constant-variable
+  term: Constant variable
+  definition: A final variable of primitive or String type initialized with a constant expression, such as static final int MAX = 10. javac copies its value into every class that uses it.
+  aliases: [compile-time constant]
+  introducedIn: jvm/bytecode-and-class-files/class-file-structure
+
+- id: defining-loader
+  term: Defining loader
+  definition: The class loader that actually created a class (by calling defineClass). At run time a class is identified by its name together with its defining loader, so the same name from two loaders means two different classes.
+  introducedIn: jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+
+- id: initiating-loader
+  term: Initiating loader
+  definition: A class loader that was asked for a class and returned it, either by defining it itself or by delegating to another loader. The defining loader is always also an initiating loader; with delegation, a class can have several initiating loaders (JVMS §5.3).
+  introducedIn: jvm/the-class-loader-subsystem/the-class-loader-hierarchy
+
+- id: context-class-loader
+  term: Thread context class loader
+  definition: A class loader attached to each thread (Thread.getContextClassLoader). Frameworks and libraries use it to load the application's classes when their own loader can't see them.
+  aliases: [TCCL]
+  introducedIn: jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need
+
+- id: current-frame
+  term: Current frame
+  definition: The frame of the method a thread is executing right now; it is always the top frame of that thread's JVM stack. Only one frame per thread is current at a time. Calling a method makes the new frame current; returning makes the caller's frame current again.
+  aliases: [current method]
+  introducedIn: jvm/runtime-data-areas/the-java-stack-and-stack-frames
+
+- id: stack-overflow-error
+  term: StackOverflowError
+  definition: The error the JVM throws when a thread needs a deeper JVM stack than it is allowed, almost always because of recursion that goes too deep or never stops. It affects only the thread that overflowed. On HotSpot the limit is the thread's stack size (-Xss), and how many calls fit depends on the size of each frame.
+  introducedIn: jvm/runtime-data-areas/the-java-stack-and-stack-frames
+
+- id: stack-trace
+  term: Stack trace
+  definition: A snapshot of the frames that were on a thread's JVM stack when an exception was created, newest (top) frame first, each shown as class.method(File.java:line). HotSpot records at most 1024 frames by default (-XX:MaxJavaStackTraceDepth).
+  introducedIn: jvm/runtime-data-areas/the-java-stack-and-stack-frames
+
+- id: out-of-memory-error
+  term: OutOfMemoryError
+  definition: The error the JVM throws when it cannot get the memory a request needs, even after garbage collection. Its message names the area that ran out, for example "Java heap space" for the heap or "Metaspace" for class metadata.
+  aliases: [OOM, OOME]
+  introducedIn: jvm/runtime-data-areas/the-heap
+
+- id: heap-region
+  term: Heap region (G1)
+  definition: One of the equally sized blocks (1 MB to 32 MB when HotSpot chooses it from the heap size; up to 512 MB if set with -XX:G1HeapRegionSize) into which the G1 collector divides the heap. Each region is used as eden, survivor, old or humongous space at a given time. An implementation detail of G1, not part of the JVM specification.
+  introducedIn: jvm/runtime-data-areas/the-heap
+
+- id: humongous-object
+  term: Humongous object (G1)
+  definition: In HotSpot's G1 collector, an object bigger than half a heap region. It gets its own run of contiguous regions in the old generation, and the unused rest of its last region stays empty until the object is collected.
+  introducedIn: jvm/runtime-data-areas/the-heap
+
+- id: pc-register
+  term: pc register
+  definition: The per-thread program counter of the JVM. It holds the address of the JVM instruction the thread is executing in its current method, and is undefined while the thread runs a native method (JVMS §2.5.1). How it is stored is up to the implementation.
+  aliases: [program counter, PC register]
+  introducedIn: jvm/runtime-data-areas/pc-register-and-native-method-stack
+
+- id: native-method
+  term: Native method
+  definition: A method declared in Java with the native modifier and no body, implemented in another language (usually C or C++) and bound at run time, typically through JNI. It has no bytecode, so stack traces show it as (Native Method).
+  introducedIn: jvm/runtime-data-areas/pc-register-and-native-method-stack
+
+- id: native-method-stack
+  term: Native method stack
+  definition: An optional, per-thread conventional "C stack" used by native code (JVMS §2.5.6). HotSpot puts native and Java frames on the same thread stack, sized with -Xss.
+  aliases: [C stack]
+  introducedIn: jvm/runtime-data-areas/pc-register-and-native-method-stack
+
+- id: jni
+  term: JNI (Java Native Interface)
+  definition: The standard interface between Java and native code. It maps each native method to a C function by name (Java_ + class + _ + method) and gives native code a C API to work with Java objects.
+  aliases: [Java Native Interface]
+  introducedIn: jvm/runtime-data-areas/pc-register-and-native-method-stack
+
+- id: method-area
+  term: Method area
+  definition: The run-time data area, shared by all threads, that holds per-class structures such as the run-time constant pool, field and method data and the code of methods (JVMS §2.5.4). HotSpot implements it as Metaspace.
+  introducedIn: jvm/runtime-data-areas/method-area-and-metaspace
+
+- id: run-time-constant-pool
+  term: Run-time constant pool
+  definition: The per-class run-time version of a class file's constant pool, built when the class is created and allocated in the method area (JVMS §2.5.5). It holds constants and symbolic references that are resolved on first use.
+  introducedIn: jvm/runtime-data-areas/method-area-and-metaspace
+
+- id: metaspace
+  term: Metaspace
+  definition: HotSpot's implementation of the method area since JDK 8 (JEP 122). Class metadata is allocated in native memory outside the Java heap, per class loader, and freed when the loader is unloaded. Unlimited by default; capped with -XX:MaxMetaspaceSize.
+  introducedIn: jvm/runtime-data-areas/method-area-and-metaspace
+
+- id: compressed-class-space
+  term: Compressed class space
+  definition: The part of HotSpot's Metaspace that holds the Klass structures objects point to with 32-bit compressed class pointers. 1 GB reserved by default (-XX:CompressedClassSpaceSize); when it is full, HotSpot throws an OutOfMemoryError whose message is "Compressed class space".
+  introducedIn: jvm/runtime-data-areas/method-area-and-metaspace
+
+- id: permgen
+  term: Permanent generation (PermGen)
+  definition: HotSpot's fixed-size area for class metadata before JDK 8 (up to JDK 6 it also held interned strings, and through JDK 7 static fields). Removed in JDK 8 and replaced by Metaspace; -XX:MaxPermSize is rejected by JDK 17 and later.
+  aliases: [PermGen, permanent generation]
+  introducedIn: jvm/runtime-data-areas/method-area-and-metaspace
+
+- id: code-cache
+  term: Code cache
+  definition: HotSpot's native, executable memory for machine code generated at run time, mainly JIT-compiled methods, plus the interpreter, stubs and adapters. Default maximum 240 MB with tiered compilation; split into three CodeHeaps since JDK 9 (JEP 197).
+  introducedIn: jvm/runtime-data-areas/code-cache-and-direct-memory
+
+- id: direct-buffer
+  term: Direct buffer
+  definition: A java.nio ByteBuffer (from allocateDirect or FileChannel.map) whose contents live in native memory outside the heap, so the JVM can do native I/O on it without copying. Limited by -XX:MaxDirectMemorySize (default the max heap size) and freed by a Cleaner after the buffer object is garbage collected.
+  aliases: [direct ByteBuffer, direct memory]
+  introducedIn: jvm/runtime-data-areas/code-cache-and-direct-memory
+
+- id: instance-initialization-method
+  term: Instance initialization method (<init>)
+  definition: The bytecode form of a constructor. javac compiles each constructor into a void method named <init> that first calls another <init> (this(...) or the superclass's), then, if it called the superclass, runs the field initializers and instance initializer blocks, then the rest of the body. It may only be invoked by invokespecial on an object that new has just created (JVMS §2.9.1).
+  aliases: ["<init>", constructor method]
+  introducedIn: jvm/objects-inside-the-jvm/what-new-really-does
+
+- id: instance-initializer
+  term: Instance initializer
+  definition: A { ... } block written directly in a class body (JLS §8.6). A field's = value (int pages = 100;) is the related instance variable initializer (JLS §8.3.2). javac treats both the same way - it copies them, in source order, into every constructor that calls super(...) - so they run after the superclass constructor returns and before the rest of the constructor body (JLS §12.5).
+  aliases: [instance initializer block, initializer block]
+  introducedIn: jvm/objects-inside-the-jvm/what-new-really-does
+
+- id: default-value
+  term: Default value
+  definition: The value a field or array element has before any code assigns it - 0 for numeric types, '\u0000' for char, false for boolean, null for references (JLS §4.12.5). new gives every instance field its default value before any constructor runs.
+  aliases: [default initial value, zero value]
+  introducedIn: jvm/objects-inside-the-jvm/what-new-really-does
+
+- id: constructor-chaining
+  term: Constructor chaining
+  definition: The rule that every constructor starts by calling another constructor - one of its own class with this(...), or its superclass's with super(...), written or inserted by javac - so creating an object always runs at least one constructor per class from the object's class up to Object, and the superclass parts finish first.
+  aliases: [constructor chain]
+  introducedIn: jvm/objects-inside-the-jvm/what-new-really-does
+
+- id: this-escape
+  term: this-escape
+  definition: Letting a reference to an object leave its constructor (storing this somewhere, passing it to another object or calling an overridable method) before construction has finished, so other code can see the object with fields still at their default values. javac 21 can warn about it with -Xlint:this-escape.
+  aliases: [escaping this, leaking this]
+  introducedIn: jvm/objects-inside-the-jvm/what-new-really-does
+
+- id: object-header
+  term: Object header
+  definition: The JVM's own bookkeeping at the start of every object, before its fields. The Java specifications don't define it; in 64-bit HotSpot 21 it is a mark word (8 bytes) plus a class word (4 bytes with compressed class pointers, the default, or 8 without), so 12 bytes by default; arrays add a 4-byte length.
+  aliases: [header]
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: mark-word
+  term: Mark word
+  definition: The first word of every HotSpot object header (8 bytes on 64-bit). In an unlocked object it holds the identity hash code once one is computed, the GC age (how many collections the object has survived) and two lock bits; while the object is locked or being moved by the GC, HotSpot can temporarily replace it with a pointer (markWord.hpp).
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: class-word
+  term: Class word (class pointer)
+  definition: The second part of a HotSpot object header, pointing to the class's Klass metadata, so the JVM always knows an object's exact class (for method dispatch, casts, instanceof, getClass()). Stored as a 32-bit compressed class pointer by default on 64-bit HotSpot, or as a full 64-bit pointer with -XX:-UseCompressedClassPointers.
+  aliases: [class pointer, klass pointer, compressed class pointer]
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: compressed-oops
+  term: Compressed oops
+  definition: HotSpot's 64-bit mode in which object references ("oops", ordinary object pointers) are stored as 32-bit offsets, scaled by the object alignment, instead of 64-bit addresses. Enabled automatically when the maximum heap is small enough to be covered (about 32 GB with 8-byte alignment); turned off with -XX:-UseCompressedOops or by a larger -Xmx.
+  aliases: [compressed references, compressed object pointers, UseCompressedOops]
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: object-alignment
+  term: Object alignment
+  definition: The rule that every object starts at an address that is a multiple of a fixed number of bytes (8 by default in HotSpot, set with -XX:ObjectAlignmentInBytes). Each object's size is rounded up to that multiple, so the unused bytes at its end (padding) are wasted.
+  aliases: [alignment, padding, ObjectAlignmentInBytes]
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: identity-hash-code
+  term: Identity hash code
+  definition: The hash code Object.hashCode() returns when a class doesn't override it, also available for any object through System.identityHashCode. HotSpot picks it the first time it is asked for and stores it in the object's mark word, so it never changes for that object.
+  aliases: [identityHashCode, System.identityHashCode]
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: shallow-size
+  term: Shallow size
+  definition: The memory taken by one object itself (header, fields and padding), not counting the objects its reference fields point to. A Book with a String title has the same shallow size whatever the title's length.
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: retained-size
+  term: Retained size
+  definition: The memory that would be freed if one object became unreachable - the object plus everything reachable only through it. Heap-dump analyzers sort by it to find what keeps memory alive. It is never smaller than the object's shallow size.
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: compact-object-headers
+  term: Compact object headers
+  definition: An alternative HotSpot header layout that merges the class pointer (shrunk to 22 bits) into the mark word, making headers 8 bytes instead of 12 on 64-bit platforms. Experimental in JDK 24 (JEP 450), a product option in JDK 25 (JEP 519, -XX:+UseCompactObjectHeaders), the default layout since JDK 27 (JEP 534); not available in upstream OpenJDK 21.
+  aliases: [UseCompactObjectHeaders, Project Lilliput]
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: jol
+  term: JOL (Java Object Layout)
+  definition: An OpenJDK tool and library (org.openjdk.jol:jol-core) that prints how the running JVM really lays out objects - header, field offsets, padding - and measures object graphs (ClassLayout, GraphLayout).
+  aliases: [Java Object Layout]
+  introducedIn: jvm/objects-inside-the-jvm/object-memory-layout
+
+- id: array-covariance
+  term: Array covariance
+  definition: The Java rule that if Book is a subtype of Object, then Book[] is a subtype of Object[]. It lets code treat any reference array as an Object[], so the JVM must check every store into a reference array at run time and throws ArrayStoreException when the element doesn't fit the array's real component type (JLS §10.5).
+  aliases: [covariant arrays, ArrayStoreException]
+  introducedIn: jvm/objects-inside-the-jvm/arrays-in-memory
+
+- id: jagged-array
+  term: Jagged array
+  definition: A multidimensional array whose rows have different lengths (or are still null). Possible because Java has no true 2-D arrays - an int[][] is an array of references to separate int[] objects, and each row can be any length (JLS §15.10.2).
+  aliases: [ragged array, array of arrays]
+  introducedIn: jvm/objects-inside-the-jvm/arrays-in-memory
+
+- id: bump-the-pointer
+  term: Bump-the-pointer allocation
+  definition: Allocating in a contiguous block of free memory by keeping one pointer (top) to the start of the free space; a new object goes at top and top moves forward by the object's size. The cheapest possible allocation, used by HotSpot inside TLABs and heap regions.
+  aliases: [pointer-bump allocation, bump allocation]
+  introducedIn: jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+
+- id: tlab
+  term: TLAB (thread-local allocation buffer)
+  definition: In HotSpot, a stretch of the heap (in G1, part of an eden region) that one thread allocates into privately with bump-the-pointer, without locks or atomic operations. When it runs out, the thread gets a new one (a refill); objects that don't fit may be allocated outside it. An implementation detail, not part of the JVM specification.
+  aliases: [thread-local allocation buffer, TLABs]
+  introducedIn: jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+
+- id: compare-and-swap
+  term: Compare-and-swap (CAS)
+  definition: An atomic CPU instruction that sets a memory location to a new value only if it still holds an expected old value, and reports whether it did. Used to update shared data without locks; under contention, failed attempts are retried.
+  aliases: [CAS, compare-and-set, cmpxchg]
+  introducedIn: jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+
+- id: escape-analysis
+  term: Escape analysis
+  definition: A JIT compiler analysis that decides whether a new object can be seen outside the method (or thread) that creates it. In HotSpot, C2 can scalar-replace objects that don't escape, keeping their fields as local values and removing the heap allocation; it does not allocate them on the stack.
+  aliases: [scalar replacement]
+  introducedIn: jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+
+- id: strong-reference
+  term: Strong reference
+  definition: An ordinary reference, held in a variable, field or array element. As long as a path of strong references leads to an object from a live thread or a static field, the garbage collector must keep it. The word contrasts with the soft, weak and phantom reference objects of java.lang.ref.
+  introducedIn: jvm/objects-inside-the-jvm/references-and-reachability
+
+- id: object-graph
+  term: Object graph
+  definition: The objects on the heap seen as nodes, with each reference as a one-way arrow from the object (or variable) that holds it to the object it refers to. Reachability is defined by paths in this graph.
+  introducedIn: jvm/objects-inside-the-jvm/references-and-reachability
+
+- id: reachability
+  term: Reachability
+  definition: Whether an object can still be accessed by the program. JLS §12.6.1 defines a reachable object as one that "can be accessed in any potential continuing computation from any live thread"; collectors approximate it by tracing references from roots. Unreachable objects may be reclaimed. java.lang.ref refines it into strongly, softly, weakly and phantom reachable.
+  aliases: [reachable, unreachable, reachable object]
+  introducedIn: jvm/objects-inside-the-jvm/references-and-reachability
+
+- id: garbage-collector
+  term: Garbage collector (GC)
+  definition: The part of a runtime that reclaims memory automatically. It finds objects the program can no longer reach and makes their memory reusable, so the program never frees memory explicitly (JVMS §2.5.3 "objects are never explicitly deallocated"). The specification leaves the algorithm to the JVM; HotSpot 21 offers Serial, Parallel, G1 (the usual default) and ZGC.
+  aliases: [GC, garbage collection, automatic memory management, automatic storage management]
+  introducedIn: jvm/garbage-collection/why-automatic-memory-management
+
+- id: memory-leak
+  term: Memory leak
+  definition: Memory that stays allocated although the program will never use it again. With manual memory management, a forgotten free(). In Java, an object that is still reachable (for example from a static collection or an unremoved listener) but will never be used - the collector must keep it.
+  aliases: [leak, leaks]
+  introducedIn: jvm/garbage-collection/why-automatic-memory-management
+
+- id: dangling-pointer
+  term: Dangling pointer
+  definition: A pointer that still exists after the memory it points to has been freed. Using it (use-after-free) is undefined behavior in C and may read another object that now occupies that memory. Java can't have them, because objects are never freed while a reference to them exists.
+  aliases: [use-after-free, dangling reference]
+  introducedIn: jvm/garbage-collection/why-automatic-memory-management
+
+- id: double-free
+  term: Double free
+  definition: Freeing the same block of memory twice with manual memory management. Undefined behavior in C; it can corrupt the allocator's free lists so that one block is handed out twice. Impossible in Java, which has no explicit deallocation.
+  introducedIn: jvm/garbage-collection/why-automatic-memory-management
+
+- id: gc-root
+  term: GC root
+  definition: A reference a tracing collector starts from, because the program or the JVM can use it without following another heap reference first. In HotSpot 21 - live threads' stack frames (locals, operand-stack values, compiled frames' oop-map slots) and JNI local references; static fields and resolved constants of classes whose loader is reachable (the class loader data graph); and strong OopStorage handles (VM-internal objects, running Thread objects, JVMTI, JNI global references).
+  aliases: [GC roots, roots, root set]
+  introducedIn: jvm/garbage-collection/gc-roots-and-reachability-analysis
+
+- id: tracing-collection
+  term: Tracing garbage collection
+  definition: Deciding which objects are alive by starting from the GC roots and following every reference; whatever is never reached is garbage. Cycles without a path from a root are never visited. Its cost grows with the live objects and references found, not with the amount of garbage. All of HotSpot's collectors trace.
+  aliases: [tracing, tracing collector, reachability analysis]
+  introducedIn: jvm/garbage-collection/gc-roots-and-reachability-analysis
+
+- id: tri-color-marking
+  term: Tri-colour marking
+  definition: The standard model of a tracing collector's mark phase. White - not reached yet; grey - reached, fields not yet scanned (on the mark stack); black - reached and scanned. Marking repeatedly scans a grey object, greys its white targets and blackens it, until no grey object is left; white objects are garbage. Invariant - no black object refers to a white one. Concurrent marking needs write barriers to keep it.
+  aliases: [tricolor marking, tri-colour, mark phase, marking]
+  introducedIn: jvm/garbage-collection/gc-roots-and-reachability-analysis
+
+- id: reference-counting
+  term: Reference counting
+  definition: A memory-management technique (not used by HotSpot) in which each object counts the references pointing at it and is freed when the count drops to zero. It frees memory promptly but pays on every reference write, and objects that refer to each other in a cycle never reach zero without an extra cycle detector.
+  aliases: [refcount, reference count]
+  introducedIn: jvm/garbage-collection/gc-roots-and-reachability-analysis
+
+- id: mark-sweep
+  term: Mark-sweep
+  definition: A collection algorithm that marks the live objects, then sweeps the heap and puts each dead object's memory on a free list. Objects never move, so no references change, but free memory fragments and allocation must search the list. No HotSpot 21 collector uses it for the Java heap; CMS, which did, was removed in JDK 14 (JEP 363).
+  aliases: [mark and sweep, sweeping, sweep]
+  introducedIn: jvm/garbage-collection/core-algorithms
+
+- id: free-list
+  term: Free list
+  definition: The list of free memory chunks (address and size) that a non-moving allocator hands allocations from, for example with first fit. Searching it is slower than bumping a pointer, and a request fails when no single chunk is big enough.
+  aliases: [free lists]
+  introducedIn: jvm/garbage-collection/core-algorithms
+
+- id: fragmentation
+  term: Fragmentation
+  definition: Free memory split into pieces that are each too small for the allocation at hand, although together they would be big enough. A non-moving collector causes it; compaction and copying remove it. In HotSpot it still appears in smaller forms, such as G1 humongous regions and parallel promotion buffers.
+  aliases: [heap fragmentation, fragmented]
+  introducedIn: jvm/garbage-collection/core-algorithms
+
+- id: mark-compact
+  term: Mark-compact
+  definition: A collection algorithm that marks the live objects, then slides them together so free memory becomes one contiguous block. The sliding (Lisp-2) form computes a forwarding address for each live object, rewrites every reference, then moves the objects in address order. HotSpot 21's full collections are mark-compact (Serial's four phases in GenMarkSweep, Parallel, G1).
+  aliases: [compaction, compacting, sliding compaction]
+  introducedIn: jvm/garbage-collection/core-algorithms
+
+- id: forwarding-pointer
+  term: Forwarding pointer
+  definition: An object's new address, recorded with the object while a collector moves it, so that every reference to the old location can be redirected. HotSpot writes it into the object's mark word (oopDesc::forward_to); mark words that hold an identity hash or lock state are saved first and restored afterwards.
+  aliases: [forwarding address, forwardee]
+  introducedIn: jvm/garbage-collection/core-algorithms
+
+- id: copying-collection
+  term: Copying collection
+  definition: A collection algorithm that copies every reachable object from the space being collected into an empty space, then treats the whole old space as free. Cheney's version scans the copies breadth-first with two pointers (scan and free) and leaves forwarding pointers in the old copies. Cost grows with live data only, but a reserve space is needed. HotSpot's young collections copy.
+  aliases: [copying collector, copying GC, Cheney's algorithm, semispace copying, evacuation]
+  introducedIn: jvm/garbage-collection/core-algorithms
+
+- id: concurrent-compaction
+  term: Concurrent compaction
+  definition: Moving live objects together to free whole blocks of memory while the application's threads keep running, instead of during a stop-the-world pause. It requires a way to stop threads from using an object's old address, such as HotSpot ZGC's colored pointers and load barriers or Shenandoah's forwarding pointers. Also called concurrent relocation or evacuation.
+  aliases: [concurrent relocation, concurrent evacuation]
+  introducedIn: jvm/garbage-collection/zgc-and-low-latency-collection
+
+- id: colored-pointer
+  term: Colored pointer
+  definition: In HotSpot's ZGC, a heap reference that carries metadata bits next to the object's address, describing what the collector already knows about it (for example whether the address is current, or whether the object is marked). In JDK 21's Generational ZGC the metadata is the low 16 bits; references in CPU registers and on thread stacks are uncolored plain addresses. An implementation detail of ZGC, not part of the JVM specification.
+  aliases: [colored pointers, colored oop, zpointer]
+  introducedIn: jvm/garbage-collection/zgc-and-low-latency-collection
+
+- id: load-barrier
+  term: Load barrier
+  definition: A few machine instructions a garbage collector inserts wherever the program loads a reference from the heap. In HotSpot's ZGC the fast path tests the reference's color bits; if they are stale, a slow path finds (or creates) the object's current copy and writes the corrected reference back into the field ("self-healing") before the program uses it. Unrelated to the memory barriers of the Java Memory Model.
+  aliases: [load barriers, GC barrier, read barrier]
+  introducedIn: jvm/garbage-collection/zgc-and-low-latency-collection
+
+- id: allocation-stall
+  term: Allocation stall
+  definition: A wait imposed on one application thread by a concurrent collector (HotSpot ZGC logs it as "Allocation Stall") when the thread needs memory but the heap is full and the running collection hasn't freed enough yet. It is not a GC pause, so pause metrics don't show it; the usual cure is more heap headroom.
+  aliases: [allocation stalls]
+  introducedIn: jvm/garbage-collection/zgc-and-low-latency-collection
+
+- id: unified-logging
+  term: Unified JVM logging
+  definition: HotSpot's single logging framework since JDK 9 (JEP 158; GC logging moved onto it by JEP 271), configured with -Xlog:what:output:decorators:output-options. Every message has a level (trace, debug, info, warning, error) and a set of tags such as gc,heap; outputs choose which messages to show, where (stdout, stderr, rotated files) and with which decorations (uptime, level, tags, pid, …).
+  aliases: [-Xlog, Xlog, unified logging]
+  introducedIn: jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+
+- id: gc-ergonomics
+  term: Ergonomics
+  definition: HotSpot's automatic choice of defaults from the machine it starts on, such as the garbage collector, initial and maximum heap size and the number of GC threads. In JDK 21 the max heap defaults to 25% (MaxRAMPercentage) of the memory the JVM sees and the initial heap to 1/64; on Linux, container limits count as the machine's limits. Values chosen this way are reported with origin "ergonomic".
+  aliases: [JVM ergonomics, GC ergonomics]
+  introducedIn: jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+
+- id: server-class-machine
+  term: Server-class machine
+  definition: In HotSpot (up to JDK 26), a machine with at least two active processors and at least 1,792 MB of physical memory (os::is_server_class_machine). On such a machine ergonomics selects G1 by default; otherwise it selects Serial. JEP 523 (JDK 27) makes G1 the default everywhere.
+  aliases: [server class machine]
+  introducedIn: jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+
+- id: generational-hypothesis
+  term: Generational hypothesis (weak)
+  definition: The empirical observation that most objects die young, shortly after they are allocated, while the few survivors tend to live long. Not a Java rule but a bet that generational collectors (HotSpot's Serial, Parallel, G1 and generational ZGC) are built on.
+  aliases: [weak generational hypothesis]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: young-generation
+  term: Young generation
+  definition: The part of a generational heap where new objects are allocated and collected often. In HotSpot's Serial and Parallel collectors it is eden plus two survivor spaces; in G1 it is the set of eden and survivor regions. An implementation detail, not part of the JVM specification.
+  aliases: [young gen, new generation, nursery]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: old-generation
+  term: Old generation
+  definition: The part of a generational heap that holds objects which survived several young collections (or, in G1, humongous objects). Collected rarely, by a full GC or, in G1, by mixed collections after concurrent marking. Serial calls it the tenured generation.
+  aliases: [old gen, tenured generation]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: eden
+  term: Eden
+  definition: The space (Serial, Parallel) or set of regions (G1) of the young generation where new objects are allocated, normally through TLABs. Every young collection empties it completely, which keeps bump-the-pointer allocation possible.
+  aliases: [eden space]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: survivor-space
+  term: Survivor space
+  definition: In HotSpot's young generation, where objects that survived a young collection are copied. Serial and Parallel have two equal survivor spaces; at any time one ("from") holds survivors and the other ("to") is empty, and they swap roles after every young GC. G1 uses survivor regions instead.
+  aliases: [survivor, from-space, to-space, S0, S1]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: minor-gc
+  term: Minor GC (young collection)
+  definition: A collection of the young generation only. It copies the live young objects into a survivor space (or promotes them) and reclaims eden and the other survivor space wholesale, so its cost is roughly proportional to what survives. Old→young references are found through the card table or remembered sets.
+  aliases: [young GC, young collection, minor collection, scavenge]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: full-gc
+  term: Full GC (major collection)
+  definition: A collection of the entire heap, young and old generations together, in HotSpot typically a stop-the-world mark-compact. Much more expensive than a young GC because it works on all live data. Logged by HotSpot as "Pause Full".
+  aliases: [major GC, major collection, full collection]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: promotion
+  term: Promotion (tenuring)
+  definition: Moving an object from the young generation to the old generation during a young collection, because its age reached the tenuring threshold or because the survivor space was full.
+  aliases: [tenuring, promote, promoted]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: premature-promotion
+  term: Premature promotion
+  definition: Promotion of an object to the old generation before it reached the tenuring threshold, because the survivor space overflowed. Medium-lived objects promoted this way die in the old generation, where only a full GC (or G1 mixed collection) can reclaim them.
+  aliases: [survivor overflow]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: tenuring-threshold
+  term: Tenuring threshold
+  definition: In HotSpot, the age (number of young collections survived in a survivor space, kept in 4 bits of the mark word) at which an object is promoted. Recomputed after every young GC so that survivors fill at most about TargetSurvivorRatio (50%) of a survivor space, and never above -XX:MaxTenuringThreshold (default 15).
+  aliases: [MaxTenuringThreshold, tenuring age]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: card-table
+  term: Card table
+  definition: A byte array with one entry per "card" of the heap (512 bytes by default in HotSpot, GCCardSizeInBytes). A write barrier marks a card dirty when a reference is stored into it, so a young collection can find old→young references by scanning only dirty cards instead of the whole old generation.
+  aliases: [card marking, dirty card, card]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: write-barrier
+  term: Write barrier
+  definition: "A few instructions the JVM runs together with every reference store, so the garbage collector learns about it: Serial and Parallel mark the card dirty; G1 filters out same-region, null and young stores, dirties the card and queues it for its remembered sets. Not to be confused with memory barriers of the Java memory model."
+  aliases: [post-write barrier, store barrier, GC barrier]
+  introducedIn: jvm/garbage-collection/generational-hypothesis-and-the-youngold-split
+
+- id: stop-the-world
+  term: Stop-the-world (STW) pause
+  definition: A period during which every application (Java) thread is stopped so the JVM can do work that needs a consistent heap, such as moving objects and updating references. In HotSpot, threads are stopped at safepoints; the pause is time to safepoint plus the work plus leaving.
+  aliases: [STW, GC pause, pause]
+  introducedIn: jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+
+- id: safepoint
+  term: Safepoint
+  definition: In HotSpot, a state in which all Java threads are stopped at points in their code where the JVM knows where every object reference is (e.g. via oop maps). The VM thread arms a per-thread poll; interpreted code checks it at branches and returns, compiled code at method returns and loop back-edges. GC pauses and other VM operations (such as thread dumps) run at safepoints.
+  aliases: [safepoint poll, global safepoint]
+  introducedIn: jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+
+- id: time-to-safepoint
+  term: Time to safepoint (TTSP)
+  definition: The time from the moment the JVM asks all threads to stop until the last running thread has reached a safepoint poll. Logged by -Xlog:safepoint as "Reaching safepoint". Long values usually mean a thread ran a long stretch of compiled code without a poll, such as a counted loop with UseCountedLoopSafepoints off.
+  aliases: [TTSP, reaching safepoint]
+  introducedIn: jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+
+- id: tail-latency
+  term: Tail latency
+  definition: The latency of the slowest requests, described by high percentiles (p99, p99.9) and the maximum. "p99 = 20 ms" means 99% of requests took at most 20 ms. GC pauses barely move the median but dominate the tail, because every request in flight during a pause waits for all of it.
+  aliases: [latency percentile, p99, p99.9]
+  introducedIn: jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+
+- id: collection-set
+  term: Collection set (G1)
+  definition: "The set of regions a G1 pause evacuates: the young regions (and possibly reclaimable humongous regions) in every pause, plus some candidate old regions in mixed collections. Live objects are copied out and the regions become free."
+  aliases: [CSet]
+  introducedIn: jvm/garbage-collection/g1
+
+- id: remembered-set
+  term: Remembered set
+  definition: A per-region record of the places (cards) outside the region that may contain references into it, so a collector can move the region's objects without scanning the whole heap. G1 maintains them with a filtering post-write barrier and refinement threads; generational ZGC has its own.
+  aliases: [RSet, remset]
+  introducedIn: jvm/garbage-collection/g1
+
+- id: concurrent-marking
+  term: Concurrent marking (G1)
+  definition: "G1's marking of live objects in the whole heap while the application runs, started by a Concurrent Start young pause and finished by short Remark and Cleanup pauses. Uses snapshot-at-the-beginning (SATB): objects live when marking started are treated as live until it ends."
+  aliases: [concurrent mark cycle, SATB marking, concurrent cycle]
+  introducedIn: jvm/garbage-collection/g1
+
+- id: ihop
+  term: IHOP (initiating heap occupancy)
+  definition: The old-generation occupancy at which G1 starts a concurrent marking cycle. -XX:InitiatingHeapOccupancyPercent (default 45) sets its initial value as a percentage of the heap's capacity; with G1UseAdaptiveIHOP (default on) G1 then predicts it from measured marking times and promotion rates.
+  aliases: [InitiatingHeapOccupancyPercent, adaptive IHOP]
+  introducedIn: jvm/garbage-collection/g1
+
+- id: mixed-collection
+  term: Mixed collection (G1)
+  definition: A G1 young pause whose collection set also includes candidate old regions chosen after concurrent marking, so old-generation space is reclaimed a few regions at a time instead of in one full GC. Logged as "Pause Young (Mixed)".
+  aliases: [mixed GC, mixed pause, space-reclamation phase]
+  introducedIn: jvm/garbage-collection/g1
+
+- id: evacuation-failure
+  term: Evacuation failure (G1)
+  definition: A G1 pause that runs out of free regions to copy live objects into. Objects not yet copied stay in place and their regions become old; if space doesn't recover, a full GC follows. JDK 21 marks the pause "(Evacuation Failure)"; JDK 17 logs "To-space exhausted".
+  aliases: [to-space exhausted, evacuation failed]
+  introducedIn: jvm/garbage-collection/g1
+
+- id: pause-time-goal
+  term: Pause-time goal
+  definition: The maximum pause a collector aims for, set with -XX:MaxGCPauseMillis (G1 default 200 ms). G1 meets it mainly by sizing the young generation and choosing how many old regions to collect per pause, based on predictions; it is a goal, not a guarantee.
+  aliases: [MaxGCPauseMillis, pause target]
+  introducedIn: jvm/garbage-collection/g1

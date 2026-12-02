@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/stack-vs-heap-with-real-code/HowDeep.java",
+  "command": "java HowDeep.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:31.968Z",
+  "exitCode": 0,
+  "stdout": "StackOverflowError after 57545 nested calls\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "The depth depends on the thread's stack size (-Xss), the size of each frame, and whether the JIT has compiled the method yet. It changes between JVMs, machines and even runs."
+}

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/invokedynamic/LambdaTrace.java",
+  "command": "javac -g LambdaTrace.java   (JDK 21.0.11)\n$ java -cp <classes> LambdaTrace   (JDK 21.0.11)",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:41:32.632Z",
+  "exitCode": 0,
+  "stdout": "Default (java LambdaTrace):\n  at LambdaTrace.lambda$printTrace$0\n  at LambdaTrace.printTrace\n  at LambdaTrace.main\nWith -XX:+ShowHiddenFrames:\n  at LambdaTrace.lambda$printTrace$0\n  at LambdaTrace$$Lambda/0x….get\n  at LambdaTrace.printTrace\n  at LambdaTrace.main\n",
+  "stderr": "",
+  "nondeterministic": false
+}

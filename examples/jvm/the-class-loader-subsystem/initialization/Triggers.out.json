@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization/Triggers.java",
+  "command": "java Triggers.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:45.861Z",
+  "exitCode": 0,
+  "stdout": "1. Book.class (class literal)\n2. new Book[3] (array of Books)\n3. Book.MAX_PAGES (constant)\n4. Class.forName(name, false, loader)\n5. Book.printed (static field read)\n    -> Book initialized\n6. Book.reprint() (Book is already initialized)\n7. new Shelf() (a subclass)\n    -> Furniture initialized\n    -> Shelf initialized\n8. Manga.stock (field declared in Comic)\n    -> Comic initialized\n9. Class.forName(\"Triggers$Magazine\")\n    -> Magazine initialized\n10. new Manga()\n    -> Manga initialized\n",
+  "stderr": "",
+  "nondeterministic": false
+}

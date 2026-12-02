@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/WaitingThread.java",
+  "command": "java WaitingThread.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:18.759Z",
+  "exitCode": 0,
+  "stdout": "http-acceptor state while waiting in accept(): RUNNABLE\nits stack, from the top down to ServerSocket.accept():\n  at java.base/sun.nio.ch.Net.accept(Native Method)\n  at java.base/sun.nio.ch.NioSocketImpl.accept(NioSocketImpl.java:748)\n  at java.base/java.net.ServerSocket.implAccept(ServerSocket.java:698)\n  at java.base/java.net.ServerSocket.platformImplAccept(ServerSocket.java:663)\n  at java.base/java.net.ServerSocket.implAccept(ServerSocket.java:639)\n  at java.base/java.net.ServerSocket.implAccept(ServerSocket.java:585)\n  at java.base/java.net.ServerSocket.accept(ServerSocket.java:543)\naccept() ended with: java.net.SocketException: Socket closed\n",
+  "stderr": "",
+  "nondeterministic": false
+}

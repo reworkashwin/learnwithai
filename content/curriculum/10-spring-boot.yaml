@@ -1,0 +1,270 @@
+code: M10
+slug: spring-boot
+order: 10
+title: Spring Boot & REST APIs
+shortTitle: Spring Boot & REST APIs
+evolutionStage: 5
+why: Spring removed coupling, but configuration, server setup and dependency alignment remained. Boot automates them with "opinionated defaults you can override". Here the learner sees exactly how.
+requires: M09
+chapters:
+  - code: C1
+    slug: life-before-spring-boot
+    title: Life before Spring Boot
+    lessons:
+      - code: L1
+        slug: setting-up-a-spring-mvc-app-by
+        title: Setting up a Spring MVC app by hand
+        status: planned
+        outline:
+          - The XML/Java config, external Tomcat, WAR deploy, version matrix pain
+      - code: L2
+        slug: boots-ideas
+        title: Boot's ideas
+        status: planned
+        outline:
+          - starters, auto-configuration, embedded server, externalized config, production-ready features. Spring vs Spring Boot
+  - code: C2
+    slug: project-anatomy
+    title: Project anatomy
+    lessons:
+      - code: L1
+        slug: project-structure-and-the-build
+        title: Project structure and the build
+        status: planned
+        outline:
+          - Spring Initializr
+          - Parent POM / BOM dependency management
+        prerequisites:
+          - orientation/your-java-toolchain/maven-essentials
+      - code: L2
+        slug: starters
+        title: Starters
+        status: planned
+        outline:
+          - What a starter is (a POM of dependencies)
+          - Transitive dependency tree
+      - code: L3
+        slug: the-executable-fat-jar
+        title: The executable fat JAR
+        status: planned
+        outline:
+          - Nested JAR layout and the launcher class loader
+        prerequisites:
+          - jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need
+  - code: C3
+    slug: startup-internals
+    title: Startup internals
+    lessons:
+      - code: L1
+        slug: springbootapplication-decomposed
+        title: "@SpringBootApplication decomposed"
+        status: planned
+        outline:
+          - "@SpringBootConfiguration, @EnableAutoConfiguration, @ComponentScan"
+      - code: L2
+        slug: what-springapplicationrun-does
+        title: What SpringApplication.run() does
+        status: planned
+        outline:
+          - Deduce app type, bootstrap context, environment prep, banner, context creation, refresh, embedded server start, runners, ready events
+        visualizations:
+          - boot-startup
+      - code: L3
+        slug: embedded-tomcat
+        title: Embedded Tomcat
+        status: planned
+        outline:
+          - How the server is created as a bean and started during refresh
+          - ServletWebServerFactory
+      - code: L4
+        slug: startup-runners-and-application-events
+        title: Startup runners and application events
+        status: planned
+      - code: L5
+        slug: graceful-shutdown
+        title: Graceful shutdown
+        status: planned
+  - code: C4
+    slug: auto-configuration
+    title: Auto-configuration
+    lessons:
+      - code: L1
+        slug: how-auto-configuration-is-discovered
+        title: How auto-configuration is discovered
+        status: planned
+        outline:
+          - AutoConfiguration.imports
+          - Boot 4's modular auto-configure jars
+      - code: L2
+        slug: conditional-annotations
+        title: Conditional annotations
+        status: planned
+        outline:
+          - "@ConditionalOnClass, @ConditionalOnMissingBean, @ConditionalOnProperty"
+          - Evaluation order
+        visualizations:
+          - auto-config-conditions
+      - code: L3
+        slug: debugging-auto-configuration
+        title: Debugging auto-configuration
+        status: planned
+        outline:
+          - --debug condition evaluation report
+          - Actuator conditions endpoint
+      - code: L4
+        slug: writing-your-own-auto-configuration-and-starter
+        title: Writing your own auto-configuration and starter
+        status: planned
+  - code: C5
+    slug: configuration
+    title: Configuration
+    lessons:
+      - code: L1
+        slug: applicationproperties-vs-applicationyml
+        title: application.properties vs application.yml
+        status: planned
+      - code: L2
+        slug: externalized-configuration-order
+        title: Externalized configuration order
+        status: planned
+        outline:
+          - Command line, env vars, files, profiles
+      - code: L3
+        slug: configurationproperties
+        title: "@ConfigurationProperties"
+        status: planned
+        outline:
+          - type-safe binding, validation
+          - Vs @Value
+      - code: L4
+        slug: profiles-in-boot
+        title: Profiles in Boot
+        status: planned
+      - code: L5
+        slug: logging-in-boot
+        title: Logging in Boot
+        status: planned
+        outline:
+          - SLF4J + Logback defaults
+          - Levels
+          - (depth in M13)
+  - code: C6
+    slug: building-rest-apis
+    title: Building REST APIs
+    lessons:
+      - code: L1
+        slug: restcontroller-and-requestmapping
+        title: "@RestController and @RequestMapping"
+        status: planned
+        outline:
+          - "@ResponseBody + message converters (Jackson 3 in Boot 4)"
+      - code: L2
+        slug: request-data
+        title: Request data
+        status: planned
+        outline:
+          - "@PathVariable, @RequestParam, @RequestBody, headers"
+      - code: L3
+        slug: responseentity-status-codes-and-headers
+        title: ResponseEntity, status codes and headers
+        status: planned
+      - code: L4
+        slug: the-rest-request-flow-end-to-end
+        title: The REST request flow end to end
+        status: planned
+        outline:
+          - Tomcat → filters → DispatcherServlet → argument resolution → controller → service → repository → JSON
+        visualizations:
+          - rest-request-flow
+      - code: L5
+        slug: validation-of-request-bodies
+        title: Validation of request bodies
+        status: planned
+      - code: L6
+        slug: error-handling-and-problemdetail
+        title: Error handling and ProblemDetail (RFC 9457)
+        status: planned
+      - code: L7
+        slug: content-negotiation
+        title: Content negotiation
+        status: planned
+      - code: L8
+        slug: filters-and-interceptors-in-boot
+        title: Filters and interceptors in Boot
+        status: planned
+  - code: C7
+    slug: api-design
+    title: API design (added)
+    lessons:
+      - code: L1
+        slug: resource-modeling-and-url-design
+        title: Resource modeling and URL design
+        status: planned
+      - code: L2
+        slug: pagination-sorting-and-filtering
+        title: Pagination, sorting and filtering
+        status: planned
+      - code: L3
+        slug: idempotency-and-safe-retries
+        title: Idempotency and safe retries
+        status: planned
+        outline:
+          - Idempotency keys
+        related:
+          - distributed
+      - code: L4
+        slug: api-versioning
+        title: API versioning
+        status: planned
+        outline:
+          - Strategies
+          - Spring Framework 7's built-in versioning support
+      - code: L5
+        slug: documenting-apis-with-openapi
+        title: Documenting APIs with OpenAPI
+        status: planned
+      - code: L6
+        slug: calling-other-apis
+        title: Calling other APIs
+        status: planned
+        outline:
+          - RestClient, HTTP interface clients
+          - Timeouts
+        prerequisites:
+          - networking/networking-in-java/timeouts-and-failure-modes
+  - code: C8
+    slug: production-ready-features
+    title: Production-ready features
+    lessons:
+      - code: L1
+        slug: actuator
+        title: Actuator
+        status: planned
+        outline:
+          - endpoints, exposure, security
+      - code: L2
+        slug: health-checks
+        title: Health checks
+        status: planned
+        outline:
+          - Liveness vs readiness
+      - code: L3
+        slug: metrics-with-micrometer
+        title: Metrics with Micrometer
+        status: planned
+        related:
+          - production
+      - code: L4
+        slug: embedded-server-configuration
+        title: Embedded server configuration
+        status: planned
+        outline:
+          - ports, TLS, thread pools, virtual threads (spring.threads.virtual.enabled)
+      - code: L5
+        slug: bookshelf-as-a-boot-rest-api
+        title: Bookshelf as a Boot REST API (evolution checkpoint)
+        status: planned
+      - code: L6
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

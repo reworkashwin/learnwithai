@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/gc-roots-and-reachability-analysis/MarkCost.java",
+  "command": "javac MarkCost.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xms512m -Xmx512m -Xlog:gc+phases -cp <classes> MarkCost | grep -E '^--|GC\\([1-3]\\) Phase 1'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:45.553Z",
+  "exitCode": 0,
+  "stdout": "-- almost nothing in the heap:\n[0.017s][info][gc,phases] GC(1) Phase 1: Mark live objects 0.333ms\n-- 2 million dead objects:\n[0.027s][info][gc,phases] GC(2) Phase 1: Mark live objects 0.661ms\n-- 2 million live objects:\n[0.053s][info][gc,phases] GC(3) Phase 1: Mark live objects 13.902ms\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "timings differ on every run and machine; compare their sizes, not the exact numbers"
+}

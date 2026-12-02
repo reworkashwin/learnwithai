@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/method-area-and-metaspace/ClassSpaceFull.java",
+  "command": "javac ClassSpaceFull.java   (JDK 21.0.11)\n$ java -XX:CompressedClassSpaceSize=4m -cp <classes> ClassSpaceFull   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:08:37.961Z",
+  "exitCode": 0,
+  "stdout": "caught: java.lang.OutOfMemoryError: Compressed class space\n",
+  "stderr": "",
+  "nondeterministic": false
+}

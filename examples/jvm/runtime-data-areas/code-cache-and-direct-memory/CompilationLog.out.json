@@ -1,0 +1,15 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/CompilationLog.java",
+  "command": "javac CompilationLog.java   (JDK 21.0.11)\n$ java -XX:+PrintCompilation -cp <classes> CompilationLog | grep -E 'CompilationLog::restock|^total'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:42.712Z",
+  "exitCode": 0,
+  "stdout": "14    5 %     3       CompilationLog::restock @ 4 (25 bytes)\n14    6       3       CompilationLog::restock (25 bytes)\n14    7 %     4       CompilationLog::restock @ 4 (25 bytes)\n15    5 %     3       CompilationLog::restock @ 4 (25 bytes)   made not entrant\n15    8       4       CompilationLog::restock (25 bytes)\n16    6       3       CompilationLog::restock (25 bytes)   made not entrant\ntotal: 59940000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "compilation timing and IDs vary; the tier sequence (3, then 4) is typical but not guaranteed",
+  "javap": {
+    "CompilationLog": "public class CompilationLog {\n  public CompilationLog();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 1: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LCompilationLog;\n\n  static long restock(int);\n    Code:\n       0: lconst_0\n       1: lstore_1\n       2: iconst_0\n       3: istore_3\n       4: iload_3\n       5: iload_0\n       6: if_icmpge     23\n       9: lload_1\n      10: iload_3\n      11: bipush        7\n      13: irem\n      14: i2l\n      15: ladd\n      16: lstore_1\n      17: iinc          3, 1\n      20: goto          4\n      23: lload_1\n      24: lreturn\n    LineNumberTable:\n      line 4: 0\n      line 5: 2\n      line 6: 23\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          4      19     3     i   I\n          0      25     0 shelves   I\n          2      23     1 books   J\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: lconst_0\n       1: lstore_1\n       2: iconst_0\n       3: istore_3\n       4: iload_3\n       5: sipush        20000\n       8: if_icmpge     26\n      11: lload_1\n      12: sipush        1000\n      15: invokestatic  #7                  // Method restock:(I)J\n      18: ladd\n      19: lstore_1\n      20: iinc          3, 1\n      23: goto          4\n      26: getstatic     #13                 // Field java/lang/System.out:Ljava/io/PrintStream;\n      29: lload_1\n      30: invokedynamic #19,  0             // InvokeDynamic #0:makeConcatWithConstants:(J)Ljava/lang/String;\n      35: invokevirtual #23                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V\n      38: return\n    LineNumberTable:\n      line 10: 0\n      line 11: 2\n      line 12: 26\n      line 13: 38\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          4      22     3     i   I\n          0      39     0  args   [Ljava/lang/String;\n          2      37     1 total   J\n}\n"
+  }
+}

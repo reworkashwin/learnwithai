@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/TlabFlags.java",
+  "command": "javac TlabFlags.java   (JDK 21.0.11)\n$ java -Xmx64m -XX:+PrintFlagsFinal -cp <classes> TlabFlags | grep -E 'TLAB|AllocatePrefetch(Distance|StepSize|Lines)|AllocateInstancePrefetchLines'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:40:06.577Z",
+  "exitCode": 0,
+  "stdout": "     intx AllocateInstancePrefetchLines            = 1                                         {product} {default}\n     intx AllocatePrefetchDistance                 = 384                                       {product} {default}\n     intx AllocatePrefetchLines                    = 3                                         {product} {default}\n     intx AllocatePrefetchStepSize                 = 128                                       {product} {default}\n   size_t MinTLABSize                              = 2048                                      {product} {default}\n     bool ResizeTLAB                               = true                                      {product} {default}\n    uintx TLABAllocationWeight                     = 35                                        {product} {default}\n    uintx TLABRefillWasteFraction                  = 64                                        {product} {default}\n   size_t TLABSize                                 = 0                                         {product} {default}\n     bool TLABStats                                = true                                      {product} {default}\n    uintx TLABWasteIncrement                       = 4                                         {product} {default}\n    uintx TLABWasteTargetPercent                   = 1                                         {product} {default}\n     bool UseTLAB                                  = true                                      {product} {default}\n     bool ZeroTLAB                                 = false                                     {product} {default}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

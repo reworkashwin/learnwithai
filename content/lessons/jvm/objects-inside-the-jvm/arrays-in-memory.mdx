@@ -1,0 +1,839 @@
+<Layer n={1} title="Same numbers, five times the memory">
+
+<Scenario title="Priya's page-count report">
+
+Priya writes a nightly job for **Bookshelf** that loads the page count of every book in the catalog, one million numbers, and computes statistics: average length, longest books, a histogram. Her first version reads them into a `List<Integer>`, because that's what she always uses.
+
+Gowtham suggests a plain `int[]` instead. Priya isn't convinced: *"A million numbers is a million numbers. An `int` is 4 bytes either way, so both should be about 4 MB."*
+
+They measure both on the same JVM. The `int[]` takes **4,000,016 bytes**. The `List<Integer>` takes **20,364,264 bytes**, and contains **968,894 objects**.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+An <code>int[]</code> is <strong>one</strong> object: a small header followed by a million 4-byte values packed side by side. A <code>List&lt;Integer&gt;</code> can't hold <code>int</code>s at all; it holds <strong>references</strong>, each pointing to a separate <code>Integer</code> object that has its own 12-byte header and padding (16 bytes per <code>Integer</code> on HotSpot 21). So each number costs a 4-byte reference plus a 16-byte object: about 20 bytes instead of 4. The object count is a little under a million because small values (here 100 to 127) are shared from a built-in cache instead of being created again. This lesson measures each of those pieces.
+</>}>
+
+Both hold the same million numbers. Why would the list be five times bigger, and why would it contain almost a million objects instead of one?
+
+</ThinkFirst>
+
+### The questions this lesson answers
+
+The <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout">object layout lesson</LessonLink> measured ordinary objects: a header, then fields. Arrays are objects too, but they have no fields you declare, and their size is chosen at run time. This lesson asks:
+
+- What does an array look like in memory? Where is its `length` kept?
+- Why is `int[]` so much smaller than `Integer[]` for the same numbers?
+- What is a two-dimensional array, really?
+- Which bytecode instructions create and access arrays, and what do they check on every access?
+- How long can an array be?
+
+As before, the layouts are **HotSpot 21, 64-bit, default settings**, measured with JOL on this course's machine (macOS on AArch64). The rules about what arrays *are* come from the Java specifications and hold on every JVM.
+
+</Layer>
+
+<Layer n={2} title="The idea: one long box with numbered slots">
+
+<Analogy
+  title="The parts tray and the claim-ticket rack"
+  breaks={<>Real trays can be extended; a Java array's length is fixed the moment it's created. And real claim tickets show a locker number you could write down; a Java reference never shows you an address. Also, in the warehouse you could peek into slot −1 or slot 10 of a 10-slot tray and find whatever is next to it; the JVM checks every index and refuses with an exception.</>}
+>
+
+An **`int[]`** is like a **parts tray**: one long box, with the same ID card as every other box (the header), plus a sticker saying **how many slots** it has. The numbers sit directly in the slots, side by side, with nothing in between.
+
+An **`Integer[]`** is like a **claim-ticket rack**: the same long box with an ID card and a slot count, but each slot holds a **claim ticket** (a reference). The numbers themselves are in separate little boxes elsewhere in the warehouse, each with its own ID card.
+
+</Analogy>
+
+<Figure caption="An int[3] and an Integer[3] holding the same values on 64-bit HotSpot 21. The int[] is one 32-byte object with the values inside. The Integer[] is a 32-byte object of references, plus one 16-byte Integer object per value. Teaching picture of the layouts measured with JOL in Layer 3 and Layer 7; arrows stand for 4-byte compressed references.">
+
+```text
+ int[] pages = {412, 474, 188};                    one object, 32 bytes
+ ┌────────────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬─────────┐
+ │ mark word (8)      │ class (4)│length = 3│   412    │   474    │   188    │ padding │
+ └────────────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴─────────┘
+   0                    8          12         16         20         24         28    32
+
+ Integer[] boxed = {412, 474, 188};                 four objects, 32 + 3 × 16 = 80 bytes
+ ┌────────────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬─────────┐
+ │ mark word (8)      │ class (4)│length = 3│    ●     │    ●     │    ●     │ padding │
+ └────────────────────┴──────────┴──────────┴────┼─────┴────┼─────┴────┼─────┴─────────┘
+                                                 ▼          ▼          ▼
+                                        ┌───────────┐ ┌───────────┐ ┌───────────┐
+                                        │header│412 │ │header│474 │ │header│188 │   Integer, 16 bytes each
+                                        └───────────┘ └───────────┘ └───────────┘
+```
+
+</Figure>
+
+Three ideas carry the whole lesson:
+
+1. **An array is an object** with a header, like any other, plus a **length**.
+2. **The elements are stored one after another** (contiguously) inside that one object. For `int[]`, the elements are the numbers; for any array of a class type, the elements are references.
+3. **An array of objects is an array of references.** The objects themselves are elsewhere, each paying its own header.
+
+<Recap>
+
+- An array = header + length + elements packed side by side, all in **one** heap object.
+- Primitive arrays (`int[]`, `byte[]`, `long[]`…) hold the values themselves.
+- Reference arrays (`Integer[]`, `String[]`, `Book[]`) hold references to separate objects.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write, and what JOL measures">
+
+### Arrays are objects, by the language rules
+
+<Spec source={{ label: "JLS (Java SE 21) Chapter 10 Arrays", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-10.html" }}>
+
+*"In the Java programming language, arrays are objects (§4.3.1), are dynamically created, and may be assigned to variables of type Object (§4.3.2). All methods of class Object may be invoked on an array."*
+
+And from §10.2: *"A variable of array type holds a reference to an object. Declaring a variable of array type does not create an array object or allocate any space for array components."*
+
+</Spec>
+
+| You write | What happens |
+|---|---|
+| `int[] pages;` | A variable that can hold a reference to an `int[]`. No array exists yet. |
+| `pages = new int[3];` | A new array object on the heap, 3 elements, each `0` (the default value). |
+| `int[] pages = {412, 474, 188};` | Creates the array and fills it (an *array initializer*). |
+| `pages.length` | Reads the array's length: a `final` value fixed at creation. |
+| `pages[1] = 474;` | Writes element 1. The index is checked first. |
+| `Object o = pages;` | Legal: every array is an `Object`. |
+
+### Example 1: what's inside an array
+
+<ThinkFirst answer={<>
+<code>new int[]{412, 474, 188}</code> is <strong>32 bytes</strong>: a 16-byte header (12 bytes of ordinary header plus a 4-byte length) and 12 bytes of elements, padded to 32. An empty <code>int[0]</code> still costs <strong>16 bytes</strong>, the header alone. A <code>long[1]</code> is 16 + 8 = 24 bytes, and a <code>String[2]</code> is 16 + 2 × 4 = 24 bytes, because it holds two 4-byte references, not two strings.
+</>}>
+
+An ordinary object's header is 12 bytes on HotSpot 21. An array also has to remember its length. Predict the sizes of `new int[]{412, 474, 188}`, `new int[0]`, `new long[1]` and `new String[2]`.
+
+</ThinkFirst>
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayHeaders.java" output />
+
+(As in the previous lesson, the two `-Djol.skip…` options stop JOL from attaching diagnostic agents the sandbox doesn't allow, and the `grep -E` filter only removes JOL's `# WARNING` lines about that.)
+
+Read the first table, `[I` (JOL uses the JVM's name for `int[]`; Layer 6 explains these names):
+
+- **`0  8  (object header: mark)`** and **`8  4  (object header: class)`**: exactly the 12-byte header of an ordinary object. The class word points to HotSpot's description of the class `int[]`.
+- **`12  4  (array length)  3`**: the length, a 4-byte `int`, stored right in the header, in the 4 bytes that follow the compressed class word.
+- **`16  12  int [I.<elements>`**: the three `int`s, 12 bytes, starting at offset 16, one right after another.
+- **`28  4  (object alignment gap)`**, **`Instance size: 32 bytes`**: rounded up to a multiple of 8.
+
+The other tables follow the same pattern:
+
+| Array | Header + length | Elements | Padding | Size |
+|---|---|---|---|---|
+| `int[3]` | 16 | 3 × 4 = 12 | 4 | **32** |
+| `int[0]` | 16 | 0 | 0 | **16** |
+| `byte[5]` | 16 | 5 × 1 = 5 | 3 | **24** |
+| `long[1]` | 16 | 1 × 8 = 8 | 0 | **24** |
+| `String[2]` | 16 | 2 × 4 = 8 (references) | 0 | **24** |
+
+So with default settings: **size = 16 + length × element size, rounded up to a multiple of 8**. The `String[2]` row is the key one: its 8 bytes of elements are two references. The strings "Dune" and "Emma" are separate objects, not counted here.
+
+### Example 2: arrays have classes, and rules
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayRules.java" output />
+
+- **`[I | [Ljava.lang.String; | [[I`**: every array has a runtime class with a special name. `[` means "array of", `I` means `int`, `L…;` wraps a class name. `[[I` is an array of `int[]`.
+- **`superclass: java.lang.Object`** and **`interfaces: [Cloneable, Serializable]`**: what the JLS promises for every array type.
+- **`component type of int[][]: [I`**: an `int[][]` is an array whose elements are `int[]`s. Hold that thought for Layer 7.
+- **`Index 3 out of bounds for length 3`**: index 3 doesn't exist in a 3-element array (indexes are 0, 1, 2), and the JVM checked.
+- **`ArrayStoreException: java.lang.Integer`**: putting an `Integer` into a `String[]`, through an `Object[]` variable, compiled fine but failed at run time (Layer 6).
+- **`grid[0][0] after changing copy: 99, same row object? true`**: cloning a 2-D array copied only the outer array.
+
+<Recap>
+
+- Arrays are objects (JLS ch. 10): they live on the heap, have a class, and inherit from `Object`.
+- In HotSpot 21 (default flags), an array's header is 16 bytes: mark word, compressed class word, and a 4-byte length.
+- Size = 16 + length × element size, rounded up to 8. A reference array's elements are 4-byte references.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside an array: the rules and HotSpot's layout">
+
+### What the specifications fix, and what they leave open
+
+<SpecVsImpl>
+<Spec source={{ label: "JLS (Java SE 21) §10.3, §10.4, §10.7", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-10.html#jls-10.7" }}>
+
+- The length is fixed at creation: *"The array's length is available as a final instance variable length."* (§10.3)
+- Indexes start at 0: *"All arrays are 0-origin. An array with length n can be indexed by the integers 0 to n-1."* (§10.4)
+- Every access is checked: *"All array accesses are checked at run time; an attempt to use an index that is less than zero or greater than or equal to the length of the array causes an ArrayIndexOutOfBoundsException to be thrown"* (§10.4)
+- New elements start at their default value (`0`, `false`, `null`): *"Each class variable, instance variable, or array component is initialized with a default value when it is created"* ([§4.12.5](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.5)).
+
+The JVMS's rule for objects applies to arrays too: *"The Java Virtual Machine does not mandate any particular internal structure for objects"* ([JVMS §2.7](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.7)). Neither specification says where the length is stored, or that elements are contiguous.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21, 64-bit)" source={{ label: "HotSpot (jdk-21.0.11-ga): arrayOop.hpp", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L35-L39" }}>
+
+An array is an ordinary object header (mark word + class word) followed by a 32-bit length, then all elements stored contiguously from a fixed base offset (16 bytes by default), each element taking its natural size: 1 byte for `boolean` and `byte`, 2 for `char` and `short`, 4 for `int`, `float` and compressed references, 8 for `long` and `double`.
+
+</Impl>
+</SpecVsImpl>
+
+### Where the length lives
+
+The layout comment in [arrayOop.hpp, lines 35–39 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L35-L39), actual source:
+
+```cpp
+// The layout of array Oops is:
+//
+//  markWord
+//  Klass*    // 32 bits if compressed but declared 64 in LP64.
+//  length    // shares klass memory or allocated after declared fields.
+```
+
+and the code that decides the length's offset, [lines 78–84](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L78-L84):
+
+```cpp
+  // The _length field is not declared in C++.  It is allocated after the
+  // declared nonstatic fields in arrayOopDesc if not compressed, otherwise
+  // it occupies the second half of the _klass field in oopDesc.
+  static int length_offset_in_bytes() {
+    return UseCompressedClassPointers ? klass_gap_offset_in_bytes() :
+                               sizeof(arrayOopDesc);
+  }
+```
+
+"The second half of the `_klass` field" is the clever part. In C++, the class word is declared as a 64-bit slot. With compressed class pointers only the first 4 bytes of it are needed; the other 4 (the "klass gap", offset 12) would be wasted. For an ordinary object, HotSpot gives that gap to a field (that's where `Book.pages` went in the previous lesson). For an array, the gap holds the **length**. So an array's header costs only 4 bytes more than an ordinary object's. Side by side, under one ruler:
+
+```text
+ offset:        0               8       12      16      20      24      28      32
+                ├───────────────┼───────┼───────┼───────┼───────┼───────┼───────┤
+ Book           │  mark word    │ class │ pages │ title │  pad  │                    24 bytes
+ int[3]         │  mark word    │ class │length │ [0]   │ [1]   │ [2]   │  pad  │    32 bytes
+```
+
+The klass gap at offset 12 holds a field (`pages`) in an ordinary object and the length in an array.
+
+### Seeing the other case
+
+With `-XX:-UseCompressedClassPointers`, the class word is a full 8 bytes, so there's no gap and the length must go **after** it:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayHeadersNoCompressedClassPointers.java" output />
+
+- **`8  8  (object header: class)`**: an 8-byte class word, holding a real 64-bit address (which is why this output can differ between runs).
+- **`16  4  (array length)`**: the length moved to 16.
+- **`20  4  (alignment/padding gap)`** and elements at **24**: in HotSpot 21, the element area starts at a multiple of 8. The header plus length end at 20, so 4 bytes are skipped. HotSpot computes this in `header_size_in_bytes()`, which rounds `length_offset_in_bytes() + sizeof(int)` up to `HeapWordSize` (8 bytes) ([arrayOop.hpp, lines 52–54](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L52-L54)).
+- Every array is **8 bytes bigger**: `int[3]` is 40 bytes instead of 32, and even an empty `int[0]` is 24.
+
+### Element sizes, and the boolean surprise
+
+JOL's VM summary in the previous lesson printed `Array element sizes: 4, 1, 1, 2, 2, 4, 4, 8, 8` for `ref, bool, byte, char, shrt, int, flt, lng, dbl`. Note `bool = 1`: a `boolean[]` uses a whole byte per element. The JVMS says this outright about Oracle's implementation:
+
+<Spec source={{ label: "JVMS (Java SE 21) §6.5 newarray, Notes", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.newarray" }}>
+
+*"In Oracle's Java Virtual Machine implementation, arrays of type boolean (atype is T_BOOLEAN) are stored as arrays of 8-bit values and are manipulated using the baload and bastore instructions (§baload, §bastore) which also access arrays of type byte. Other implementations may implement packed boolean arrays"*
+
+</Spec>
+
+<Recap>
+
+- The JLS fixes the behavior (fixed length, 0-based, checked indexes, default values); the layout is HotSpot's choice.
+- With compressed class pointers, HotSpot stores the 4-byte length in the "klass gap" at offset 12, so the array header is 16 bytes and elements start at 16.
+- Without them, the length moves to 16 and elements to 24, making every array 8 bytes bigger.
+- A `boolean[]` element takes one byte in HotSpot.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: creating and reading an array in bytecode">
+
+Arrays have their own bytecode instructions. Here's a small class that creates a few arrays and reads one:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayBytecode.java" output />
+
+<Steps>
+
+<Step title="1. new int[3]: iconst_3, then newarray int">
+
+<Bytecode src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayBytecode.java" method="int[] pageCounts(" highlight="3-5" />
+
+**What happens:** `iconst_3` pushes the length 3 onto the operand stack. `newarray int` pops it, allocates a new `int[3]` on the heap and pushes a reference to it. `astore_0` stores that reference in local variable 0 (`pages`).
+
+**Why:** `newarray` is the instruction for arrays of primitives; its operand (`int`) says which primitive. The JVMS: *"A new array whose components are of type atype and of length count is allocated from the garbage-collected heap. … Each of the elements of the new array is initialized to the default initial value (§2.3, §2.4) for the element type of the array type."*
+
+**What changed:** heap: a 32-byte `int[]` with header, length 3 and elements `0, 0, 0`. Frame: slot 0 holds a reference to it.
+
+**Notice:** the length comes from the operand stack, so it can be any `int` computed at run time. That's why array size isn't part of the type: `int[3]` and `int[1000]` are both just `int[]`.
+
+</Step>
+
+<Step title="2. pages[0] = 412: aload_0, iconst_0, sipush 412, iastore">
+
+**What happens:** three values are pushed: the array reference, the index `0`, the value `412` (offsets 4–6 in the listing above), then `iastore` (offset 9) runs:
+
+| Offset | Instruction | Operand stack after it (top on the right) |
+|---|---|---|
+| 4 | `aload_0` | `ref` |
+| 5 | `iconst_0` | `ref, 0` |
+| 6 | `sipush 412` | `ref, 0, 412` |
+| 9 | `iastore` | (empty) |
+
+`iastore` pops all three, checks that the reference isn't `null` and that `0` is within bounds, then writes 412 into element 0.
+
+**Why:** each primitive type has its own store and load instructions (`iastore`/`iaload` for `int`, `bastore`/`baload` for `byte` and `boolean`, `lastore` for `long`, …) so the JVM knows how many bytes to write.
+
+**What changed:** element 0 (at offset 16 in HotSpot's layout) now holds 412.
+
+**Notice:** in HotSpot's layout, element `i` of an `int[]` is at address *array start + 16 + 4 × i*. Finding any element is one multiplication and one addition, whatever the index: that's what "contiguous" buys you.
+
+</Step>
+
+<Step title="3. new String[2]: anewarray, then aastore">
+
+<Bytecode src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayBytecode.java" method="String[] titles(" highlight="4,9" />
+
+**What happens:** `anewarray #7` creates an array of references whose component type is `java/lang/String` (constant pool entry #7). Every element starts as `null`. Later `aastore` stores the reference to the string `"Dune"` into element 0.
+
+**Why:** arrays of references use `anewarray` (the JVMS: *"All components of the new array are initialized to null, the default value for reference types"*) and are written with `aastore`.
+
+**What changed:** heap: a 24-byte `String[2]` holding `[ref to "Dune", null]`. `ldc` pushed a reference to the `String` object for the literal `"Dune"` (the JVM creates that object when the constant is first resolved); `aastore` copied only the reference into the array.
+
+**Notice:** `aastore` has one more check than `iastore`: it verifies that the object really fits the array's component type. That's the ArrayStoreException of Layer 6.
+
+</Step>
+
+<Step title="4. Reading in a loop: arraylength and iaload">
+
+<Bytecode src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayBytecode.java" method="int total(" highlight="9,14" />
+
+**What happens:** each loop iteration runs `arraylength` (offset 6) to read `pages.length` for the `i < pages.length` test, and `iaload` (offset 13) to read `pages[i]`.
+
+**Why:** `length` isn't a normal field: there's no `getfield` for it. The JVM has a dedicated instruction that reads the length stored in the array's header.
+
+**What changed:** nothing in memory; values flow onto the operand stack.
+
+**Notice:** the JVMS requires `iaload` to throw `ArrayIndexOutOfBoundsException` *"if index is not within the bounds of the array referenced by arrayref"*. Every access is checked, even in this loop where `i` can never be out of bounds. <Fidelity level="impl" label="HotSpot C2" /> When HotSpot's optimizing JIT compiler (C2) compiles a loop like this, it can often prove the check always passes and remove it, an optimization called **range-check elimination** ([`PhaseIdealLoop::do_range_check`, loopTransform.cpp, lines 2889–2890 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/loopTransform.cpp#L2889-L2890): *"Eliminate range-checks and other trip-counter vs loop-invariant tests."*). The bytecode keeps the check; only the compiled machine code may drop it.
+
+<Preview to="jvm/the-execution-engine/what-the-jit-optimizes">
+
+What the JIT optimizes, including range-check elimination, is covered in the execution-engine chapter.
+
+</Preview>
+
+</Step>
+
+</Steps>
+
+<Recap>
+
+- `newarray` (primitives) and `anewarray` (references) create one-dimensional arrays; the length comes from the operand stack.
+- `iaload`/`iastore`, `aaload`/`aastore` and friends read and write elements; each checks for `null` and checks the index.
+- `arraylength` reads the length from the header. `aastore` also checks the element's type.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Language rules the JVM enforces at run time">
+
+### Covariance and ArrayStoreException
+
+In Java, if `String` is a subtype of `Object`, then `String[]` is a subtype of `Object[]`. That's called <Term id="array-covariance">array covariance</Term>, and it lets a method like `Arrays.sort(Object[] a)` accept any reference array. But it opens a hole:
+
+```java
+Object[] things = new String[2];   // compiles: a String[] is an Object[]
+things[0] = Integer.valueOf(412);  // compiles too: an Integer is an Object
+```
+
+The compiler only sees `Object[]`, so it can't object. The array, though, really is a `String[]`, and storing an `Integer` in it would break every later `String s = titles[0]`. So the JVM checks every store into a reference array:
+
+<Spec source={{ label: "JLS (Java SE 21) §10.5 Array Store Exception", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-10.html#jls-10.5" }}>
+
+*"For an array whose type is A[], where A is a reference type, an assignment to a component of the array is checked at run time to ensure that the value being assigned is assignable to the component. If the type of the value being assigned is not assignment-compatible (§5.2) with the component type, an ArrayStoreException is thrown."*
+
+</Spec>
+
+That's exactly the `java.lang.ArrayStoreException: java.lang.Integer` that `ArrayRules` printed. The `aastore` instruction does the check (JVMS: *"if arrayref is not null and the actual type of the non-null value is not assignment compatible with the actual type of the components of the array, aastore throws an ArrayStoreException"*). To check it, the JVM reads the array's class word to find its component type, and the value's class word to find its class: both headers are used on every reference store.
+
+<WhatIf q="the same thing is tried with generics: List<Object> things = new ArrayList<String>()?">
+
+It doesn't compile. Generic types are **not** covariant, precisely so the compiler can catch this mistake instead of the JVM at run time. And the JVM couldn't check it anyway: a `List<String>` and a `List<Object>` are the same class at run time. The JLS notes that the store check works only because array component types are *reifiable* (known at run time). The <LessonLink to="language/generics/type-erasure">type erasure lesson</LessonLink> explains why, and why you can't create a `new T[]`.
+
+</WhatIf>
+
+<WhatIf q="instead of storing into it, you cast an Object[] to String[]?">
+
+A cast is checked against the array's **real class**, just like a store:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayCast.java" output />
+
+`(String[]) things` works because `things` really refers to a `String[]`. `(String[]) plain` fails with `ClassCastException`, because `new Object[2]` created an `Object[]`, and no cast can turn it into a `String[]`. The cast check happens once, at the cast (`checkcast` in bytecode); the store check happens on every `aastore`.
+
+</WhatIf>
+
+### Bounds checks and their messages
+
+The JLS requires `ArrayIndexOutOfBoundsException` for a bad index; the **message** is HotSpot's own. On HotSpot 21 it names both numbers: `Index 3 out of bounds for length 3`. A negative length is caught at creation: `NegativeArraySizeException`, with the length as its message (`MaxArrayLength` in Layer 8 shows `java.lang.NegativeArraySizeException: -1`). Neither failure can ever read or write memory outside the array, which is one of the guarantees that make Java memory-safe.
+
+### Array classes and their names
+
+<Spec source={{ label: "JLS (Java SE 21) §10.8 Class Objects for Arrays", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-10.html#jls-10.8" }}>
+
+*"Every array has an associated Class object, shared with all other arrays with the same component type. Although an array type is not a class, the Class object of every array acts as if: The direct superclass of every array type is Object. Every array type implements the interfaces Cloneable and java.io.Serializable."*
+
+</Spec>
+
+Nobody writes these classes; the JVM creates them when they're first needed. Their names follow the rule in `Class.getName()`: *"one or more '[' characters representing the depth of the array nesting, followed by the element type as encoded using the following table"*, where `Z` is `boolean`, `B` `byte`, `C` `char`, `D` `double`, `F` `float`, `I` `int`, `J` `long`, `S` `short` and `L`*name*`;` a class or interface ([Class API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html#getName())). That's why JOL and stack traces show `[I`, `[B` and `[Ljava.lang.String;`. You've seen the same letters in bytecode descriptors (`[Ljava/lang/String;` in `main`'s signature).
+
+### `clone()` is shallow
+
+<Spec source={{ label: "JLS (Java SE 21) §10.7 Array Members", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-10.html#jls-10.7" }}>
+
+*"A clone of a multidimensional array is shallow, which is to say that it creates only a single new array. Subarrays are shared."*
+
+</Spec>
+
+That's the last line of `ArrayRules`: after `copy = grid.clone()`, `copy[0] == grid[0]` is `true`, so writing `copy[0][0]` changed `grid[0][0]` too. Cloning a `Book[]` likewise copies the references, never the books.
+
+<Recap>
+
+- Array covariance (`String[]` is an `Object[]`) forces a run-time type check on every reference store: `ArrayStoreException`.
+- Every index is checked; HotSpot 21's message is `Index i out of bounds for length n`.
+- Array classes are created by the JVM, extend `Object`, implement `Cloneable` and `Serializable`, and are named like `[I` and `[Ljava.lang.String;`.
+- `clone()` copies one level only.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="int[] vs Integer[], and arrays of arrays">
+
+### Measuring the difference
+
+Back to Priya's question. One reminder first: writing `Integer x = 412;` makes the compiler call `Integer.valueOf(412)` for you, which returns an `Integer` object (more on this just below). This program fills three arrays of 1,000 elements: an `int[]` with the values 1000–1999, an `Integer[]` with the same values, and an `Integer[]` with only the values 0–99, then asks JOL for the footprint of everything each array reaches:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/IntVsInteger.java" output />
+
+(In a header like `[I@4b67cf4dd footprint:`, the part after `@` is the array's identity hash code in hex, and JOL appends a `d` to it; it's a name for the object, not a size.)
+
+- **`int[]`: 1 object, 4,016 bytes.** 16 bytes of header and 1,000 × 4 bytes of values. Nothing else.
+- **`Integer[]` with 1000–1999: 1,001 objects, 20,016 bytes.** The array itself is also 4,016 bytes (1,000 references × 4 bytes), but each reference leads to its own `Integer` object of **16 bytes** (12-byte header + 4-byte `int` value, no padding needed). So each number costs 4 + 16 = **20 bytes**, five times the `int[]`.
+- **`Integer[]` with 0–99: only 101 objects, 5,616 bytes.** 1,000 slots, but only **100 distinct `Integer` objects**. Every slot holding 7 points to the **same** `Integer` object.
+- **`boxedCounts[0] == Integer.valueOf(1000)? false`** but **`smallBoxed[7] == Integer.valueOf(7)? true`**: confirmation that small values are shared objects and big ones aren't.
+
+### Why small values are shared: the Integer cache
+
+When you write `boxedCounts[i] = 1_000 + i`, the compiler turns the `int` into an `Integer` for you by calling `Integer.valueOf(...)`. This automatic conversion is called *boxing*; the language module's <LessonLink to="language/primitives-and-wrappers/autoboxingunboxing-internals">autoboxing lesson</LessonLink> covers it in full. What matters here is what `valueOf` promises:
+
+<Spec source={{ label: "Java SE 21 API: Integer.valueOf(int)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html#valueOf(int)" }}>
+
+*"This method will always cache values in the range -128 to 127, inclusive, and may cache other values outside of this range."*
+
+</Spec>
+
+And here's how JDK 21 does it:
+
+<SourceExcerpt id="integer-valueof" title="java.lang.Integer.valueOf (actual source, trimmed)" />
+
+For values from `IntegerCache.low` (−128) to `IntegerCache.high` (127 unless configured otherwise), `valueOf` returns an object from a pre-built array; for anything else it creates a `new Integer(i)`. So the 0–99 array reached only the 100 cached objects, while the 1000–1999 array needed 1,000 new ones. (The cached `Integer`s exist whether or not you use them. JOL counts them here because they're reachable from the array.)
+
+### Contiguous elements and the CPU
+
+There's a second cost that JOL can't show. The values of an `int[]` sit next to each other in memory, so reading `pages[0]`, `pages[1]`, `pages[2]`… walks through memory in order. Processors fetch memory in small blocks (cache lines, typically 64 bytes on x86 and 128 bytes on Apple-silicon Macs like this course's, where `sysctl hw.cachelinesize` reports 128) and are fast at sequential reads. The values behind an `Integer[]` are wherever each `Integer` was allocated; summing them means following a reference to a different place for every element. <Fidelity level="model" label="Teaching model" /> This is a general hardware effect, simplified here, and how much it matters depends on the processor and on where the allocator happened to put the objects. The Collections module's <LessonLink to="collections/data-structures-primer/memory-reality">Memory reality lesson</LessonLink> returns to it.
+
+### Arrays of arrays
+
+Java has no true two-dimensional arrays. `new int[3][4]` is an array of 3 **references**, each pointing to a separate `int[4]`:
+
+<Spec source={{ label: "JLS (Java SE 21) §15.10.2 Run-Time Evaluation of Array Creation Expressions", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.10.2" }}>
+
+*"Otherwise, if n DimExpr expressions appear, then array creation effectively executes a set of nested loops of depth n-1 to create the implied arrays of arrays. A multidimensional array need not have arrays of the same length at each level."*
+
+</Spec>
+
+In bytecode, one instruction does the whole nested creation:
+
+<Bytecode src="jvm/objects-inside-the-jvm/arrays-in-memory/ArrayBytecode.java" method="int[][] grid(" highlight="3-5" />
+
+`iconst_3` and `iconst_4` push both lengths; `multianewarray #11, 2` (class `[[I`, 2 dimensions) pops them and builds the outer array and all its rows. The JVMS: *"A new multidimensional array of the array type is allocated from the garbage-collected heap. If any count value is zero, no subsequent dimensions are allocated."* Now measure what it built:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/MultiDim.java" output />
+
+- **`int[3][4]`: 4 objects, 128 bytes.** One `[[I` of 3 references (16 + 12 → 32 bytes) and three `[I` of 4 ints (16 + 16 = 32 bytes each).
+- **`int[12]`, the same 12 ints in one flat array: 1 object, 64 bytes**, half as much. The 2-D version pays three extra headers and three references.
+- **The jagged array: 3 objects, 96 bytes.** `new int[3][]` creates only the outer array, with `null` rows; then we created rows of length 1 and 6, and left `jagged[1]` as `null`. A multidimensional array whose rows have different lengths is called a <Term id="jagged-array">jagged array</Term>, and it's possible precisely because rows are separate objects.
+
+<Figure caption="new int[3][4] in HotSpot 21: an outer array of references and three separate row arrays, each with its own header. Teaching picture of the layout measured by MultiDim; the rows can be anywhere on the heap, not necessarily next to each other.">
+
+```text
+ int[][] grid  (32 bytes)
+ ┌──────┬──────┬──────┬──────┬──────┬──────┬──────┐
+ │ mark │ [[I  │len 3 │ [0]● │ [1]● │ [2]● │ pad  │
+ └──────┴──────┴──────┴───┼──┴───┼──┴───┼──┴──────┘
+                          │      │      └───────────────────────────────┐
+                          │      └────────────────┐                     │
+                          ▼                       ▼                     ▼
+ row 0: int[4] (32 bytes)        row 1: int[4] (32 bytes)        row 2: int[4] (32 bytes)
+ ┌──────┬────┬────┬─┬─┬─┬─┐      ┌──────┬────┬────┬─┬─┬─┬─┐      ┌──────┬────┬────┬─┬─┬─┬─┐
+ │ mark │ [I │len4│0│0│0│0│      │ mark │ [I │len4│0│0│0│0│      │ mark │ [I │len4│0│0│0│0│
+ └──────┴────┴────┴─┴─┴─┴─┘      └──────┴────┴────┴─┴─┴─┴─┘      └──────┴────┴────┴─┴─┴─┴─┘
+```
+
+</Figure>
+
+<Recap>
+
+- An `Integer[]` stores references; each non-cached value is a separate 16-byte `Integer`, so a number costs about 20 bytes instead of 4.
+- `Integer.valueOf` shares the objects for −128…127, so arrays of small values have fewer objects.
+- `int[]` values are contiguous; boxed values are scattered (a cache-locality cost, teaching model).
+- `int[3][4]` is four objects (`multianewarray` creates them all); rows can differ in length (jagged).
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: header size, alignment and the maximum length">
+
+### How HotSpot computes the header and element offset
+
+The two functions that decide where elements start, from [arrayOop.hpp, lines 52–54 and 129–134 (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L129-L134), actual source, trimmed:
+
+```cpp
+  static int header_size_in_bytes() {
+    size_t hs = align_up(length_offset_in_bytes() + sizeof(int),
+                              HeapWordSize);
+    // …
+  static int header_size(BasicType type) {
+    size_t typesize_in_bytes = header_size_in_bytes();
+    return (int)(element_type_should_be_aligned(type)
+      ? align_object_offset(typesize_in_bytes/HeapWordSize)
+      : typesize_in_bytes/HeapWordSize);
+  }
+```
+
+- **Default:** the length is at 12, so 12 + 4 = 16, already a multiple of `HeapWordSize` (8): header 16, elements at 16.
+- **No compressed class pointers:** the length is at 16, so 16 + 4 = 20, rounded up to 24: elements at 24, matching `ArrayHeadersNoCompressedClassPointers`.
+- **`long` and `double`** (the types `element_type_should_be_aligned` names, [lines 73–75](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L73-L75)) need their elements on an 8-byte boundary, and `align_object_offset` makes sure of it. With a 16- or 24-byte header that's already true, which is why `long[1]` in `ArrayHeaders` had no gap before its element.
+
+### How long can an array be?
+
+The JLS says an array is indexed by `int`, so the length is at most `Integer.MAX_VALUE` (2,147,483,647). HotSpot sets a slightly lower limit, in [arrayOop.hpp, lines 140–156](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L140-L156), actual source, trimmed:
+
+```cpp
+  static int32_t max_array_length(BasicType type) {
+    // …
+    if ((size_t)max_jint < max_elements_per_size_t) {
+      // It should be ok to return max_jint here, but parts of the code
+      // (CollectedHeap, Klass::oop_oop_iterate(), and more) uses an int for
+      // passing around the size (in words) of an object. So, we need to avoid
+      // overflowing an int when we add the header. See CRs 4718400 and 7110613.
+      return align_down(max_jint - header_size(type), MinObjAlignment);
+    }
+```
+
+`header_size` is in 8-byte words: 16 bytes = 2 words. `MinObjAlignment` is 1 word with 8-byte alignment. So the maximum is 2,147,483,647 − 2 = **2,147,483,645** elements, that is `Integer.MAX_VALUE - 2`. The formula has no element size in it on 64-bit HotSpot, so with default flags the limit is the same for every element type. Let's check `int[]` first, in a 64 MB heap:
+
+<ThinkFirst answer={<>
+<code>new int[Integer.MAX_VALUE]</code> and <code>MAX_VALUE - 1</code> are refused before the heap is even consulted: <em>Requested array size exceeds VM limit</em>. <code>MAX_VALUE - 2</code> is a legal length, so HotSpot tries to allocate it, about 8 GB, and that fails with the ordinary <em>Java heap space</em>. So does <code>new int[100_000_000]</code> (400 MB) in a 64 MB heap. And <code>new int[-1]</code> is not an <code>OutOfMemoryError</code> at all.
+</>}>
+
+With `-Xmx64m`, what happens for `new int[Integer.MAX_VALUE]`, `Integer.MAX_VALUE - 1`, `Integer.MAX_VALUE - 2` and `100_000_000`? Which ones fail with the same message?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/MaxArrayLength.java" output />
+
+Exactly as the source predicts: the boundary is between `MAX_VALUE - 1` (over the VM limit) and `MAX_VALUE - 2` (a legal length that doesn't fit this heap). That's the same `"Requested array size exceeds VM limit"` error you met in the <LessonLink to="jvm/runtime-data-areas/the-heap">heap lesson</LessonLink>, and now you know where its boundary comes from. It's HotSpot behavior: another JVM may set its limit elsewhere. The JDK's own growth code (used by `ArrayList` and others) plays safe with `SOFT_MAX_ARRAY_LENGTH = Integer.MAX_VALUE - 8`, whose comment in [ArraysSupport.java (jdk-21.0.11-ga, lines 680–692)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/jdk/internal/util/ArraysSupport.java#L680-L692) explains: *"Some JVMs (such as HotSpot) have an implementation limit that will cause OutOfMemoryError("Requested array size exceeds VM limit") to be thrown if a request is made to allocate an array of some length near Integer.MAX_VALUE, even if there is sufficient heap available."*
+
+### Big arrays and G1
+
+Every array is one object, so one big array needs one contiguous run of heap. On G1, an array larger than half a region is a **humongous object** that gets whole regions of its own, as the heap lesson measured (`new byte[3 * 1024 * 1024]` needed four 1 MB regions because of its 16-byte header). Everything about array size in this lesson (header 16 bytes, size rounded to 8) is what decides those region counts.
+
+<WhatIf q="the array is a byte[], a long[] or an Object[], or compressed class pointers are off?">
+
+Same limit for every type with default flags; one less without compressed class pointers, because the header grows to 24 bytes = 3 words:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/MaxLengthAllTypes.java" output />
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/MaxLengthNoCompressedClassPointers.java" output />
+
+With defaults, `MAX_VALUE - 1` is over the VM limit and `MAX_VALUE - 2` merely doesn't fit the heap, for `byte[]`, `long[]` and `Object[]` alike. With `-XX:-UseCompressedClassPointers`, `MAX_VALUE - 2` is over the limit too, and `MAX_VALUE - 3` is the largest legal length.
+
+</WhatIf>
+
+<Preview to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer">
+
+How small arrays are allocated so quickly (thread-local allocation buffers) is the subject of the next lesson.
+
+</Preview>
+
+<Recap>
+
+- HotSpot's array header is the length offset + 4 bytes, rounded up to 8: 16 bytes by default, 24 without compressed class pointers.
+- The maximum array length on HotSpot 21 is `Integer.MAX_VALUE - 2` for every element type with default flags (the 2-word header is subtracted to avoid overflow), and `Integer.MAX_VALUE - 3` without compressed class pointers; longer requests fail with *Requested array size exceeds VM limit*.
+- Legal lengths that don't fit the heap fail with *Java heap space*, like any allocation.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, limits and the mistakes they cause">
+
+### Cost per element
+
+| Storage for one number | Bytes per element (HotSpot 21, default) | Objects |
+|---|---|---|
+| `int[]` | 4 | 1 for the whole array |
+| `long[]` | 8 | 1 |
+| `Long[]`, values outside −128…127 | 4 (reference) + 24 (`Long`) = 28 | 1 per element + the array |
+| `Integer[]`, value outside −128…127 | 4 (reference) + 16 (`Integer`) = 20 | 1 per element + the array |
+| `Integer[]`, cached values | 4 | the array + shared cached objects |
+| `List<Integer>` (`ArrayList`) | about 20, plus spare capacity | 1 per element + list + internal array |
+
+The `Long[]` row is measured here: a `Long` is 24 bytes (12-byte header, then the 8-byte value aligned to offset 16), so boxing a `long` costs even more than boxing an `int`:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/LongVsBoxed.java" output />
+
+Priya's measurements put real numbers on the `List<Integer>` row:
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/MillionPages.java" output />
+
+20,364,264 bytes ÷ 1,000,000 ≈ **20.4 bytes per number** in the list, against **4.0** in the `int[]`. The footprint table accounts for every byte:
+
+| Part | Calculation | Bytes |
+|---|---|---|
+| `Integer` objects | 968,892 × 16 | 15,502,272 |
+| the `ArrayList` object | | 24 |
+| its internal `Object[]` | 16 + 4 × 1,215,487, rounded to 8 | 4,861,968 |
+| **total** | | **20,364,264** |
+
+Why 1,215,487 slots for 1,000,000 elements? JDK 21's `ArrayList` starts at 10 and grows by half each time it's full (`oldCapacity >> 1`, [ArrayList.java, line 236](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/ArrayList.java#L236)): 10, 15, 22, … 540,217, 810,325, 1,215,487. So 215,487 slots are spare, about 0.86 bytes per element, while the 31,136 elements that use cached `Integer`s (values 100–127) save about 0.5 bytes per element. That spare capacity is what the Collections module's <LessonLink to="collections/lists/arraylist-internals">ArrayList internals lesson</LessonLink> explains. And 968,894 objects means 968,894 headers for the garbage collector to look at.
+
+### Common mistakes
+
+<Mistake title="Boxed collections for large numeric data">
+
+`List<Integer>`, `List<Long>`, `Map<Integer, Integer>` are fine for hundreds of elements and expensive for millions: each value is a separate object (except small cached ones), five times the memory of a primitive array and many more objects for the GC to trace. For big numeric data, use `int[]`/`long[]`, or a primitive stream (`IntStream`) for one-pass computations.
+
+</Mistake>
+
+<Mistake title="Comparing boxed values with ==">
+
+`smallBoxed[7] == Integer.valueOf(7)` was `true`, `boxedCounts[0] == Integer.valueOf(1000)` was `false`. `==` on `Integer`s compares **references**, and only the cache makes small values look equal. Code that "works in tests" with small numbers breaks with real data. Compare with `equals()`, or unbox to `int`.
+
+</Mistake>
+
+<Mistake title="Many tiny rows in a 2-D array">
+
+`new int[1_000_000][2]` is one million and one objects, each row paying a 16-byte header for 8 bytes of data (24 bytes per row):
+
+<CodeExample src="jvm/objects-inside-the-jvm/arrays-in-memory/TinyRows.java" output />
+
+About 28 MB (24 MB of rows plus a 4 MB outer array of references) for 8 MB of numbers. A flat `new int[2_000_000]` with index arithmetic (`row * 2 + col`) holds the same data in one 8 MB object.
+
+</Mistake>
+
+<Mistake title="Treating a Book[] as if it held the books">
+
+`books.clone()`, `Arrays.copyOf(books, n)` and `System.arraycopy` copy **references**. Changing `copy[0].title` changes the original book, because there is only one. To copy the books, you must create new `Book` objects.
+
+</Mistake>
+
+### When boxed is the right choice
+
+Boxing isn't wrong. Generic collections can only hold references, `null` is sometimes a meaningful "no value", and for small collections the difference is a few kilobytes. The trade-off appears at scale, which is why the Collections module returns to it with real libraries and benchmarks.
+
+<Recap>
+
+- Primitive arrays cost their element size; boxed elements cost a reference plus a 16-byte object (unless cached).
+- `==` on boxed values compares references; the Integer cache hides that for small values.
+- 2-D arrays pay a header and a reference per row; copies of reference arrays share the objects.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Priya's report, version two">
+
+Priya rewrites the nightly job: the page counts go into an `int[]` sized from the catalog's book count, and the histogram into an `int[10]` indexed by `pages / 100`. The data for that step shrinks from about 20 MB to about 4 MB (the two footprints `MillionPages` measured), and with about a million fewer live objects she expects each garbage collection to have far less to trace and copy.
+
+A week later Ashwin asks her to add each book's title to the report. She keeps the `int[]` for the numbers and adds a parallel `String[] titles`: titles are objects anyway, so a reference array is the natural choice, and she now knows that its 4 bytes per slot are only the references.
+
+</Scenario>
+
+Where this knowledge shows up in practice:
+
+- **Heap dumps.** The biggest entries in almost every heap dump are `byte[]` (the contents of `String`s), `Object[]` (inside `ArrayList`s and `HashMap`s) and `int[]`/`long[]`. Reading those names (`[B`, `[Ljava.lang.Object;`) and knowing that a reference array's shallow size excludes the elements is how you interpret them.
+- **Collections.** `ArrayList` is a resizable `Object[]`; `HashMap` is an array of buckets. Their memory cost is the array cost from this lesson plus one object per element. The Collections module builds on this directly.
+- **Large buffers.** Images, files and network data live in `byte[]`. On G1, buffer sizes slightly above half a region become humongous (heap lesson); the 16-byte header is why "exactly 1 MB" isn't exactly 1 MB.
+
+<Preview to="collections/lists/arraylist-internals">
+
+`ArrayList` stores its elements in an `Object[]` that grows by about 50% when full. Its growth rule, its spare capacity and the boxing cost you measured here come together in the ArrayList internals lesson.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="aim-size"
+  options={[
+    { text: "40 bytes: 10 × 4", why: "That counts only the elements. Every array also has a header with its length: 16 bytes on HotSpot 21." },
+    { text: "56 bytes: a 16-byte header plus 40 bytes of elements", correct: true, why: "16 + 10 × 4 = 56, already a multiple of 8, so no padding. ArrayHeaders measured the same formula: 16 + length × element size, rounded up to 8." },
+    { text: "52 bytes: a 12-byte header plus 40 bytes of elements", why: "The length needs 4 more bytes after the 12-byte object header: the array header is 16." },
+    { text: "It depends on the values stored", why: "An int[] stores values in fixed 4-byte slots; the values don't change its size." }
+  ]}
+>
+
+On 64-bit HotSpot 21 with default settings, how big is `new int[10]`?
+
+</Quiz>
+
+<PredictOutput
+  id="aim-clone-variant"
+  src="jvm/objects-inside-the-jvm/arrays-in-memory/CloneVariant.java"
+  options={[
+    { text: "grid[0][0] = 99, grid[1][0] = 7: clone() is shallow, so every write shows up in grid", why: "Shallow means the rows are shared at first. But copy[0] = new int[3] replaced row 0 in the copy only, so the write of 99 went into a new row grid never sees." },
+    { text: "grid[0][0] = 0, grid[1][0] = 7; same row 0? false, same row 1? true", correct: true, why: "After the clone both outer arrays point to the same rows. Replacing copy[0] changes only the copy's outer array; row 1 is still shared, so the 7 is visible through grid." },
+    { text: "grid[0][0] = 0, grid[1][0] = 0: clone() copied every row", why: "JLS §10.7: a clone of a multidimensional array is shallow; subarrays are shared, so the write into copy[1] lands in grid's row 1." },
+    { text: "It throws ArrayStoreException at copy[0] = new int[3]", why: "An int[] is exactly the component type of int[][], so the store is legal." }
+  ]}
+>
+
+A variation on `ArrayRules`: the program clones a 2-D array, **replaces** one row in the copy, then writes into both rows of the copy. What does it print?
+
+</PredictOutput>
+
+<Quiz
+  id="aim-aastore"
+  options={[
+    { text: "1: anewarray #7", why: "anewarray can throw NegativeArraySizeException (or OutOfMemoryError), but it doesn't store any element." },
+    { text: "7: ldc #9 (String Dune)", why: "ldc only pushes a reference to a constant." },
+    { text: "9: aastore", correct: true, why: "aastore is the store into a reference array; the JVMS requires it to throw ArrayStoreException if the value isn't assignment compatible with the array's real component type. Here it never does, because the value is a String." },
+    { text: "None: ArrayStoreException is detected by javac", why: "javac can't know the array's real class in general (covariance), which is why the check is at run time." }
+  ]}
+>
+
+In the bytecode of `titles()` from Layer 5 (`iconst_2`, `anewarray #7`, `astore_0`, `aload_0`, `iconst_0`, `ldc #9`, `aastore`, …), which instruction is the one that **can** throw `ArrayStoreException`, at which offset?
+
+</Quiz>
+
+<Quiz
+  id="aim-max-length"
+  options={[
+    { text: "Both fail with Java heap space", why: "MAX_VALUE - 1 is above HotSpot 21's length limit, so it's refused before the heap is considered." },
+    { text: "MAX_VALUE - 1: Requested array size exceeds VM limit; MAX_VALUE - 2: Java heap space", correct: true, why: "max_array_length is Integer.MAX_VALUE minus the 2-word header with default flags. MAX_VALUE - 2 is a legal length, but about 8 GB of ints doesn't fit in 64 MB. MaxArrayLength showed exactly this." },
+    { text: "Both fail with Requested array size exceeds VM limit", why: "MAX_VALUE - 2 is exactly the largest legal length; it fails only because the heap is too small." },
+    { text: "MAX_VALUE - 2 succeeds, because the heap grows as needed", why: "-Xmx64m caps the heap at 64 MB; it can't grow to 8 GB." }
+  ]}
+>
+
+With `-Xmx64m` on HotSpot 21 (default flags), what happens for `new int[Integer.MAX_VALUE - 1]` and `new int[Integer.MAX_VALUE - 2]`?
+
+</Quiz>
+
+<Quiz
+  id="aim-integer-objects"
+  options={[
+    { text: "1,000: one Integer per slot", why: "Integer.valueOf returns the same cached object for each value between -128 and 127, so the 1,000 slots share 50 objects." },
+    { text: "50", correct: true, why: "Values 0–49 are all in the cache range, so autoboxing returns one shared Integer per distinct value. IntVsInteger showed the same effect: 1,000 slots of 0–99 reached only 100 Integer objects." },
+    { text: "1: all the values are small, so they share one object", why: "Each distinct value has its own cached object; 7 and 8 are different Integers." },
+    { text: "0: Integer[] stores small values inline", why: "Integer[] always holds references. The objects exist; they're just shared from the cache." }
+  ]}
+>
+
+`Integer[] a = new Integer[1000]; for (int i = 0; i < 1000; i++) a[i] = i % 50;` How many distinct `Integer` objects do the slots of `a` refer to?
+
+</Quiz>
+
+<Quiz
+  id="aim-2d"
+  options={[
+    { text: "1: a 2-D array is one block of 100 × 3 ints", why: "Java has no true 2-D arrays; new int[100][3] is an array of 100 references to separate int[3] objects (JLS §15.10.2)." },
+    { text: "100", why: "Don't forget the outer array that holds the 100 row references." },
+    { text: "101: the outer array plus 100 row arrays", correct: true, why: "multianewarray creates the outer int[][] and every int[3] row. MultiDim measured new int[3][4] as 4 objects; with 100 rows it's 101." },
+    { text: "300: one object per int", why: "ints are stored inside the row arrays, not as objects." }
+  ]}
+>
+
+How many objects does `new int[100][3]` create on the heap?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Why does a List<Integer> of a million numbers use so much more memory than an int[]?" level="Mid" followUp="Would an Integer[] instead of the List fix it?">
+
+An `int[]` is one object: a header (16 bytes on 64-bit HotSpot 21, including the length) and the values packed contiguously, 4 bytes each, about 4 MB for a million. A `List<Integer>` can only hold references, so each number is a separate `Integer` object, 16 bytes with its header, plus a 4-byte reference in the list's internal `Object[]`, plus the list's spare capacity: about 20 bytes per number, five times as much, and about a million objects for the GC to trace. `Integer.valueOf` caches −128…127, so small values are shared, but in general each value is its own object. Contiguous primitives are also friendlier to CPU caches than references to scattered objects.
+
+For the follow-up: only a little. An `Integer[]` drops the list's spare capacity but keeps the reference-plus-object cost for every value. The fix is primitives: `int[]`, or a primitive-specialized collection.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is an ArrayStoreException and why does Java need it?" level="Junior" followUp="Why don't generic lists need a run-time check like that?">
+
+Arrays are covariant: `String[]` is a subtype of `Object[]`, so a `String[]` can be passed where an `Object[]` is expected. Through the `Object[]` view, the compiler would let you store any object, for example an `Integer`, which would corrupt the `String[]`. So the JVM checks every store into a reference array at run time (JLS §10.5; the `aastore` instruction) and throws `ArrayStoreException` if the value's class isn't compatible with the array's real component type, which it knows from the array's class.
+
+For the follow-up: generics are invariant (`List<String>` is not a `List<Object>`), so the compiler rejects the unsafe assignment at compile time, and the element type is erased at run time, so no such check would even be possible.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How is a Java array laid out in memory on HotSpot, and what is the maximum length?" level="Senior" followUp="What's the difference between 'Requested array size exceeds VM limit' and 'Java heap space'?">
+
+The JVMS doesn't specify a layout. On 64-bit HotSpot 21 an array has the normal mark word and class word, and a 32-bit length; with compressed class pointers the length sits in the second half of the 8-byte class slot (the klass gap, offset 12), so the header is 16 bytes, and elements follow contiguously from offset 16 at their natural sizes (4 bytes per compressed reference). Without compressed class pointers the length moves to 16 and the elements to 24. The total is rounded up to 8 bytes. A multidimensional array is an array of references to separate row arrays. The maximum length is `Integer.MAX_VALUE` minus the header size in words, aligned (`arrayOop::max_array_length`): `Integer.MAX_VALUE - 2` for every element type by default, `Integer.MAX_VALUE - 3` without compressed class pointers.
+
+For the follow-up: "Requested array size exceeds VM limit" means the length is above HotSpot's maximum, so it's refused without looking at the heap, almost always a size-calculation bug. "Java heap space" means a legal length didn't fit in the heap, even after GC.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Size Priya's report data">
+
+Priya's report needs, for 1,000,000 books: the page count (100–999), the publication year (1900–2025) and a "bestseller" flag. Estimate the memory for two designs on 64-bit HotSpot 21 (default settings), counting only the arrays and boxed objects:
+
+- **Design A:** three arrays: `int[] pages`, `short[] years`, `boolean[] bestseller`.
+- **Design B:** one `Integer[] pages`, one `Integer[] years`, one `Boolean[] bestseller`.
+
+<Hint n={1}>For Design A, use the formula from Layer 3: 16 + length × element size, rounded up to 8. What's the element size of `short` and of `boolean` in HotSpot?</Hint>
+
+<Hint n={2}>For Design B, each array is 16 + 1,000,000 × 4 bytes of references. Then: which values come from a cache? `Integer.valueOf` caches −128…127. `Boolean.valueOf` returns one of the two constants `Boolean.TRUE` / `Boolean.FALSE`. Page counts 100–127 are cached; years never are.</Hint>
+
+<Solution>
+
+**Design A:** `int[]` 16 + 4,000,000 = 4,000,016 bytes; `short[]` 16 + 2,000,000 = 2,000,016; `boolean[]` 16 + 1,000,000 = 1,000,016 (one byte per boolean in HotSpot). Total ≈ **7 MB, 3 objects**.
+
+**Design B:** three reference arrays of 4,000,016 bytes each = 12,000,048. Page counts: values above 127 are new 16-byte `Integer`s. `MillionPages` in Layer 9 measured this case with page counts spread evenly over 100–999: 968,894 objects, of which all but the list and its array, 968,892, are `Integer`s (28 of them the shared cached objects for 100–127). So the pages alone are about 968,892 × 16 ≈ 15.5 MB of `Integer`s. Years (1900–2025) are never cached: 1,000,000 × 16 = 16,000,000 bytes. Booleans boxed by `Boolean.valueOf` are the two shared constants, no new objects. Total ≈ 12 + 15.5 + 16 ≈ **43.5 MB, about 1.97 million objects**.
+
+Design A is about six times smaller and has 3 objects instead of about 1.97 million for the garbage collector. (The `MillionPages` run is the measured basis for the page-count part; the rest follows from the per-object sizes JOL measured in this lesson: 16 bytes per `Integer`, 16-byte array headers.)
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`int[] pages = new int[3];`}>
+
+1. **Developer view:** create an array of three `int`s and keep a reference to it in `pages`. Its length is fixed at 3 forever; its elements start at `0` (JLS §10.3, §4.12.5).
+2. **Bytecode:** `iconst_3` pushes the length; `newarray int` pops it and allocates the array; `astore` stores the reference in a local variable slot.
+3. **Checks:** a negative length would throw `NegativeArraySizeException`; a length above HotSpot's limit (`Integer.MAX_VALUE - 2` for any element type with default flags) would throw `OutOfMemoryError: Requested array size exceeds VM limit`; a legal length that doesn't fit the heap would throw `OutOfMemoryError: Java heap space`.
+4. **Memory (HotSpot 21, 64-bit):** one object of 16 + 3 × 4 = 28 bytes, rounded to **32**: mark word (8), compressed class word pointing to the JVM-created class `[I` (4), length 3 in the klass gap at offset 12 (4), three zeroed `int`s at 16, 20, 24, and 4 bytes of padding. On G1 it goes in an eden region like any small object.
+5. **Spec vs implementation:** that arrays are objects with a fixed length, checked indexes and default values is the JLS. Where the length sits, that elements are contiguous and the 32-byte size are HotSpot's choices.
+6. **Using it:** `pages[i]` compiles to `iaload` (or `iastore`), which checks for `null` and checks `0 ≤ i < 3` on every access, then reads 4 bytes at *start + 16 + 4 × i*. `pages.length` is `arraylength`, reading the header. When `pages` is no longer reachable, the whole 32-byte object is reclaimed at once.
+
+</TraceThisLine>
+
+<Summary>
+
+- Arrays are **objects** (JLS ch. 10): heap-allocated, fixed length, 0-based, every index checked, elements initialized to default values, with JVM-created classes named like `[I` and `[Ljava.lang.String;`.
+- On 64-bit HotSpot 21 an array is a **16-byte header** (mark word, compressed class word, 4-byte length in the klass gap) followed by **contiguous elements** at their natural sizes; size = 16 + n × element size, rounded up to 8. Without compressed class pointers: 24-byte header.
+- Bytecode: `newarray`, `anewarray` and `multianewarray` create arrays; `xaload`/`xastore` access elements; `arraylength` reads the length; `aastore` also performs the **ArrayStoreException** check that array covariance requires.
+- **`int[]` vs `Integer[]`:** 4 bytes per number vs 4 + 16 = 20 bytes (one object per value, except the −128…127 cache). For large numeric data, primitive arrays win on memory, object count and locality.
+- **Multidimensional arrays are arrays of arrays**: separate row objects with their own headers, possibly jagged; a flat array with index arithmetic is smaller.
+- HotSpot 21's maximum array length is **`Integer.MAX_VALUE - 2`** for every element type with default flags (`- 3` without compressed class pointers); above it: *Requested array size exceeds VM limit*.
+
+</Summary>
+
+</Layer>

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/XlogSyntax.java",
+  "command": "javac XlogSyntax.java   (JDK 21.0.11)\n$ java -cp <classes> XlogSyntax   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:14:14.441Z",
+  "exitCode": 0,
+  "stdout": "-- 1. tag selection: how many lines does each option print?\n-Xlog:gc           2 lines\n-Xlog:gc+heap      4 lines\n-Xlog:gc+heap*     9 lines\n-Xlog:gc*         44 lines\n-Xlog:gc*=debug  165 lines\n-- 2. decorators: the same message, decorated four ways\n-Xlog:gc                           [0.016s][info][gc] GC(0) Pause Full (System.gc()) 2M->1M(10M) 0.925ms\n-Xlog:gc:stdout:uptimemillis,tid   [16ms][18435] GC(0) Pause Full (System.gc()) 2M->1M(10M) 1.142ms\n-Xlog:gc:stdout:pid,level,tags     [1995][info][gc] GC(0) Pause Full (System.gc()) 2M->1M(10M) 1.266ms\n-Xlog:gc:stdout:none               GC(0) Pause Full (System.gc()) 2M->1M(10M) 1.284ms\n-- 3. a pre-JDK 9 flag on JDK 21\n[0.001s][warning][gc] -XX:+PrintGCDetails is deprecated. Will use -Xlog:gc* instead.\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "uptimes, the process id, the thread id and the pause time differ between runs; the line counts are usually stable but can change if the JVM logs an extra event"
+}

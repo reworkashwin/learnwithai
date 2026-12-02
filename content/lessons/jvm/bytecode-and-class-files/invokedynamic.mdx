@@ -1,0 +1,366 @@
+<Layer n={1} title="A method call with no method name">
+
+<Scenario title="Priya's missing class file">
+
+Priya remembers that in old Java, every anonymous class like `new Runnable() { ... }` produced its own file: `Checkout$1.class`, `Checkout$2.class`… She rewrites them as lambdas and rebuilds. The `$1` and `$2` files are gone. She runs `javap -c` and finds, where the object used to be created, a single instruction: `invokedynamic #0:run`. *"So where is the class of my lambda object? And what does that instruction call?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The class doesn't exist anywhere on disk. The first time the instruction runs, the JVM calls a <strong>bootstrap method</strong> in the JDK (<code>LambdaMetafactory.metafactory</code>), which <strong>generates the class in memory</strong> and returns a recipe for producing the lambda object. The JVM binds that recipe to the instruction, and every later execution uses it directly. The bytecode says <em>"ask the library how to do this, once"</em> instead of naming a method.
+</>}>
+
+The previous lesson's four invoke instructions all name a method that must already exist. If no lambda class exists in the jar, what could `invokedynamic` possibly be calling?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: a call that's wired up on first use">
+
+<Analogy
+  title="A new phone line that's connected on its first call"
+  breaks={<>A phone operator could connect you to a different person each time; a lambda's or concatenation's call site is connected once and then stays fixed. The JDK class for such a permanently wired line is <code>ConstantCallSite</code>: a call site whose target can never be changed. Mainly dynamic-language runtimes use call sites that can be re-wired.</>}
+>
+
+An office installs a new desk phone labelled *"Accounts"*, without saying whose number it is. The **first** time someone picks it up, the switchboard operator works out who should answer and **permanently wires** the line to them. From then on, picking up the phone connects instantly; the operator is never involved again.
+
+</Analogy>
+
+`invokedynamic` works the same way:
+
+- The instruction carries only a **name** and a **type** (e.g. `apply:()Function`) and points to a **<Term id="bootstrap-method">bootstrap method</Term>**: the "operator".
+- On the **first execution**, the JVM calls the bootstrap method. It returns a `CallSite` holding a **<Term id="method-handle">method handle</Term>**: a typed, directly executable reference to some code.
+- The JVM **binds** that `CallSite` to this one instruction. **Every later execution** just invokes the handle.
+
+So the *library* decides what the call does, at run time, and the decision is made once per call site. That's how the JDK can change how lambdas or string concatenation work **without recompiling your code**.
+
+<Recap>
+
+- The other invokes name a method; `invokedynamic` names a **bootstrap method** that decides.
+- The bootstrap runs **once per call site**, on first execution, and returns a `CallSite` with a method handle.
+- Later executions invoke the bound handle directly.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Two kinds of invokedynamic call site">
+
+<CodeExample src="jvm/bytecode-and-class-files/invokedynamic/Indy.java" output />
+
+The lambda's object is an instance of a **<Term id="hidden-class">hidden class</Term>** named `Indy$$Lambda/…`, which was generated while the program ran. Now the bytecode. The lambda is created by the very first instruction of `main`:
+
+<Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Indy.java" method="void main(" highlight="6" />
+
+And the string concatenation in `label` is a second **kind** of `invokedynamic`:
+
+<Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Indy.java" method="static java.lang.String label(" highlight="8" />
+
+Neither instruction names a class or method to call. Each points at constant-pool entry `#11` or `#7`, of type `InvokeDynamic`, and those point into a class-level table called **BootstrapMethods**. The program actually has **five** `invokedynamic` call sites: the lambda, the concatenation in `label`, and three more concatenations in `main` (the three `println("…" + …)` lines). That's why the table has five entries: 0 is `label`'s recipe, 1 is the lambda, and 2–4 are `main`'s three concatenations, each with its own recipe. Here are the two constant-pool entries, copied exactly from the same `javap -v` snapshot (the full constant pool is 158 lines):
+
+```text
+    #7 = InvokeDynamic      #0:#8         // #0:makeConcatWithConstants:(Ljava/lang/String;I)Ljava/lang/String;
+   #11 = InvokeDynamic      #1:#12        // #1:apply:()Ljava/util/function/Function;
+```
+
+The first number after `InvokeDynamic` is the BootstrapMethods entry; the second points to the name and type. The table itself:
+
+<Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Indy.java" section="bootstrap-methods" title="javap -v Indy: BootstrapMethods attribute" />
+
+<Steps>
+<Step title="#11 = InvokeDynamic #1:apply:()Ljava/util/function/Function;">
+
+**What:** the call site's entry: bootstrap method **number 1**, name `apply`, type `()Function`. **Why:** the type says "takes nothing, returns a `Function`", which is exactly what evaluating `s -> s.length()` does. **Notice:** the name is the interface's method name, `apply`, not a method in your class.
+
+</Step>
+<Step title="BootstrapMethods 1: REF_invokeStatic LambdaMetafactory.metafactory">
+
+**What:** the bootstrap method to call: the static JDK method `LambdaMetafactory.metafactory`. **Why:** the JDK provides the logic for building lambda objects. **Notice:** `REF_invokeStatic` is a method-handle kind: "call this static method".
+
+</Step>
+<Step title="Method arguments: (Object)Object, REF_invokeStatic Indy.lambda$main$0, (String)Integer">
+
+**What:** three static arguments for the bootstrap: the **erased** signature of `Function.apply`, a method handle to the method holding the lambda's **body**, and the specialized signature `(String)Integer`. "Erased" means the generic types are gone: in bytecode, `Function<T, R>`'s `apply` is just `(Object)Object`. The third argument restores what this particular lambda really takes and returns, `(String)Integer`, so the generated class can cast correctly. **Why:** the factory must know which interface method to implement and what code to run. **Notice:** your lambda's body was compiled into a private method in `Indy` (below).
+
+</Step>
+<Step title="BootstrapMethods 0: StringConcatFactory.makeConcatWithConstants, recipe &quot;\u0001 has \u0001 pages&quot;">
+
+**What:** the concatenation call site's bootstrap, with a **recipe**: `\u0001` marks where each argument goes; the rest is constant text. **Why:** the factory can generate the best concatenation code for these argument types (`String`, `int`). **Notice:** the bytecode in `label` only pushes `title` and `pages`; the constant text lives in the recipe.
+
+</Step>
+</Steps>
+
+The lambda's body, as `javac` emitted it, is an ordinary method:
+
+<Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Indy.java" method="lambda$main$0(" />
+
+`ACC_PRIVATE, ACC_STATIC, ACC_SYNTHETIC`: private, static (the lambda uses no instance state) and synthetic (generated by the compiler). Notice the `Integer.valueOf`: `s.length()` returns an `int`, but `Function<String, Integer>` needs an `Integer`, so boxing happens here.
+
+</Layer>
+
+<Layer n={4} title="What happens on the first execution">
+
+<Spec source={{ label: "JVMS (Java SE 21) §6.5 invokedynamic", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.invokedynamic" }}>
+
+*"The symbolic reference is resolved (§5.4.3.6) for this specific invokedynamic instruction to obtain a reference to an instance of `java.lang.invoke.CallSite`. The instance of `java.lang.invoke.CallSite` is considered "bound" to this specific invokedynamic instruction. The instance of `java.lang.invoke.CallSite` indicates a target method handle. The nargs argument values are popped from the operand stack, and the target method handle is invoked."*
+
+</Spec>
+
+Step by step, for `Function<String, Integer> length = s -> s.length();`:
+
+1. **First execution:** the JVM sees `#11` hasn't been resolved *for this instruction* yet.
+2. It invokes the bootstrap method `LambdaMetafactory.metafactory` with:
+   - a **`Lookup`** object carrying `Indy`'s access rights (so the generated code may call the *private* `lambda$main$0`),
+   - the name `"apply"` and the type `()Function`,
+   - the three static arguments from the BootstrapMethods table.
+3. The bootstrap returns a `CallSite`. The JVM **binds** it to this instruction.
+4. The JVM invokes the call site's target. The result, a `Function` object, is pushed on the operand stack.
+5. **Every later execution:** steps 1–3 are skipped. Only step 4 happens.
+
+| | First execution of the instruction | Every later execution |
+|---|---|---|
+| Resolve `#11` for this instruction | Yes: calls the bootstrap method | No: already bound |
+| Generate a class | Yes (OpenJDK: a hidden class) | No |
+| Invoke the call site's target | Yes: returns the `Function` | Yes: returns the `Function` |
+| Cost | Bootstrap + class generation + `java.lang.invoke` setup | One method-handle invocation |
+
+Here is the bootstrap method itself, in the JDK source:
+
+<SourceExcerpt id="lmf-metafactory" title="LambdaMetafactory.java: the bootstrap method javac points to" />
+
+It delegates to `InnerClassLambdaMetafactory`, which builds the call site:
+
+<SourceExcerpt id="lmf-build-call-site" title="InnerClassLambdaMetafactory.java: building the CallSite" />
+
+Notice three things in the real code:
+
+- `spinInnerClass()` **produces the lambda's class**: it first looks in the CDS (class data sharing) archive, a file of classes saved from an earlier run (Layer 7), and otherwise calls `generateInnerClass()`, which builds the bytes of a class that implements `Function` and whose `apply` calls `lambda$main$0`.
+- If the lambda **captures nothing** (`factoryType.parameterCount() == 0`), it creates **one instance** right now and returns a `ConstantCallSite` that always returns that same object (`MethodHandles.constant`). Otherwise the call site calls the class's constructor with the captured values each time.
+- The first `if` checks `disableEagerInitialization`, an internal JDK switch (the system property `jdk.internal.lambda.disableEagerInitialization`, read once when the class is initialized; it's not a supported option). It only matters for a **non-capturing** lambda: when it's set, no instance is created during linking; the call site instead reads a static field of the generated class that holds the instance. Normally it's `false`, so the `else` branch is the one that runs.
+
+</Layer>
+
+<Layer n={5} title="Seeing the linking behavior from Java code">
+
+The JDK code above makes a prediction you can test. This program creates lambdas from three call sites:
+
+<CodeExample src="jvm/bytecode-and-class-files/invokedynamic/Linking.java" />
+
+<ThinkFirst answer={<>
+Exactly as the JDK code in Layer 4 predicted (check it against the real run below). <code>fixed()</code>'s lambda captures nothing, so its call site returns the same pre-built instance every time (<code>true</code>). <code>capturing</code>'s lambda needs <code>t</code>, so each evaluation constructs a new object (<code>false</code>), but of the same generated class (<code>true</code>). The identical-looking lambda in <code>main</code> is a different call site, so it got its own bootstrap call and its own class (<code>false</code>).
+</>}>
+
+Before running it: `fixed()` is called twice. Is the same object returned both times? And is `e`, which has exactly the same code as `fixed()`'s lambda, an instance of the same class?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/bytecode-and-class-files/invokedynamic/Linking.java" output title="Linking.java: the real run" />
+
+The bytecode shows why the captured value matters: it's an **argument** of the `invokedynamic` instruction.
+
+<Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Linking.java" method="fixed(" highlight="3" />
+
+<Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Linking.java" method="capturing(" highlight="4" />
+
+`fixed`'s call site has type `()Supplier`: no inputs. `capturing`'s has type `(String)Supplier`: `aload_0` pushes `t` first, and the call site passes it to the generated class's constructor, which stores it in a field.
+
+<Mistake title="Relying on lambda identity">
+
+`a == b` printed `true` here, but that's an **implementation** choice of OpenJDK 21, not a language rule. JLS §15.27.4: *"Either a new instance of a class with the properties below is allocated and initialized, or an existing instance of a class with the properties below is referenced… This implies that the identity of the result of evaluating a lambda expression… is unpredictable."* Never use `==`, `synchronized`, or identity hash codes on lambdas.
+
+</Mistake>
+
+<Recap>
+
+- Each `invokedynamic` **instruction** is linked separately: same code at two sites → two bootstraps, and (in OpenJDK) two classes.
+- Non-capturing lambdas: one cached instance per site (OpenJDK). Capturing lambdas: a new instance per evaluation, with captured values passed as call-site arguments.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Which Java features compile to invokedynamic">
+
+| Java feature | Since | Bootstrap method |
+|---|---|---|
+| Lambdas and method references | Java 8 | `LambdaMetafactory.metafactory` (or `altMetafactory`, for serializable lambdas and other special cases) |
+| String concatenation `a + b` | Java 9 (JEP 280) | `StringConcatFactory.makeConcatWithConstants` |
+| `toString`, `equals`, `hashCode` of **records** | Java 16 | `java.lang.runtime.ObjectMethods.bootstrap` |
+| `switch` with type patterns | Java 21 | `java.lang.runtime.SwitchBootstraps.typeSwitch` |
+
+Before Java 9, `javac` turned `title + " has " + pages` into a `StringBuilder` chain *in your bytecode* (the first lesson of this chapter showed it, compiled with `-XDstringConcat=inline`). With `invokedynamic`, the strategy lives in the JDK: newer JDKs generate better code for the **same** class file. The same holds for lambdas: since JDK 15 their classes are hidden classes, and no application had to be recompiled for that change.
+
+`invokedynamic` itself is older: it was added in **Java 7** (JSR 292), originally for languages like JRuby and Groovy, whose method lookup rules differ from Java's. Java itself started using it in Java 8.
+
+</Layer>
+
+<Layer n={7} title="Hidden classes and the JIT">
+
+The class generated for a lambda is defined like this:
+
+<SourceExcerpt id="lmf-define-hidden" title="InnerClassLambdaMetafactory.java: defining the lambda class" />
+
+`makeHiddenClassDefiner(... NESTMATE, STRONG)` defines a **hidden class** (JEP 371, JDK 15):
+
+- It has **no name any class loader can find**: `Indy` tried `Class.forName(lambdaClass.getName())` with the class's own name, and it threw `ClassNotFoundException` (last line of the output). The `/` in the name can't appear in a normal binary name. `isHidden()` returns `true` (also our output).
+- It's a **nestmate** of `Indy` (the previous lesson's JEP 181), so it may call the private `lambda$main$0` without a bridge method.
+- It's created from bytes in memory. There's no `.class` file, which answers Priya's question.
+
+<SpecVsImpl>
+<Spec>
+
+The JVMS defines the instruction, the BootstrapMethods attribute and the binding of a `CallSite` to each instruction. The JLS only requires that a lambda expression evaluates to an object of *some* class implementing the interface. How that class is made is up to the implementation.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+`LambdaMetafactory` spins a hidden nestmate class per lambda call site. Remember what the `invokedynamic` site's target does: it only **produces the lambda object**. Because a `ConstantCallSite`'s target never changes, the JIT treats it as a constant. You can see the special case in OpenJDK's [`MethodHandleNatives.linkCallSiteImpl`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/invoke/MethodHandleNatives.java#L260-L266): for a `ConstantCallSite` the instruction is linked straight to the call site's fixed target, while other call sites are linked through the `CallSite` object so their target can change. The result: creating a non-capturing lambda becomes loading a constant, and creating a capturing one becomes an allocation that the JIT can often remove (escape analysis, below). **Calling** the lambda is a separate call site, the `invokeinterface Function.apply` at offset 26, which the JIT inlines like any monomorphic interface call: into the hidden class's `apply` and on into `lambda$main$0`. The cost is on the **first** execution: the bootstrap, class generation and the `java.lang.invoke` machinery itself. OpenJDK's `spinInnerClass` first checks the CDS archive: an archive dumped from a previous run can contain these generated classes, cutting that startup cost.
+
+*Escape analysis* is the JIT's proof that an object never leaves the method that created it; such an object doesn't need to be allocated on the heap at all. The JIT compilation chapter covers it.
+
+</Impl>
+</SpecVsImpl>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: method handles and call sites">
+
+A **method handle** (`java.lang.invoke.MethodHandle`) is a typed reference to a method, constructor or field access, with an exact `MethodType` such as `(String)Integer`. Unlike reflection's `Method.invoke`, it's checked once when created (with the creator's access rights, via a `Lookup`), and the JIT can compile calls through it like ordinary calls. In the constant pool, `REF_invokeStatic Indy.lambda$main$0` is a method-handle constant; there are nine kinds (`REF_getField`, `REF_invokeVirtual`, `REF_newInvokeSpecial`…).
+
+A **`CallSite`** holds a target method handle. There are three kinds:
+
+- `ConstantCallSite`: the target never changes. Used by lambdas, concatenation, records and pattern switches.
+- `MutableCallSite` and `VolatileCallSite`: the target can be replaced later. Dynamic-language runtimes use them to re-link a call when, for example, a class is modified at run time.
+
+<DeepDive title="Why not just generate classes at compile time?">
+
+`javac` could have kept generating `$1.class` files for lambdas, as it does for anonymous classes. The `invokedynamic` design, described in Brian Goetz's [*Translation of Lambda Expressions*](https://cr.openjdk.org/~briangoetz/lambda/lambda-translation.html) (April 2012), chose to record only **what** is needed. In its words: *"The use of invokedynamic lets us defer the selection of a translation strategy until run time."* The class file records an interface, a method body and captured values. That keeps jars smaller (no class file per lambda), loads nothing for lambdas that never run (classes are made on the first execution of each site), and leaves the JDK free to improve the strategy. It did improve: lambda classes moved to hidden classes in JDK 15 without any change to existing bytecode.
+
+</DeepDive>
+
+<WhatIf q="the bootstrap method throws an exception?">
+
+Then linking fails. If the bootstrap throws an ordinary exception, the `invokedynamic` instruction throws `BootstrapMethodError` with that exception as its cause (an `Error` is rethrown as-is). JVMS §5.4.3: *"Subsequent attempts by the same instruction in the class file to resolve the symbolic reference always fail with the same error that was thrown as a result of the initial resolution attempt. The bootstrap method is not re-executed for these subsequent attempts."*
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs in practice">
+
+- **First-call cost, then cheap.** The first execution of each lambda or concatenation site does real work (bootstrap and class generation). On a server this disappears; for a short-lived CLI tool or a serverless cold start, thousands of call sites can add measurable startup time. In JDK 21, a CDS archive can store the generated lambda classes; JDK 24 added a broader AOT cache (JEP 483, "Ahead-of-Time Class Loading & Linking") that stores classes already loaded and linked from a training run, but it isn't available in JDK 21.
+- **Stack traces look different.** A stack trace taken inside a lambda shows the `lambda$…` method, but not the hidden class's interface-method frame that calls it (`get` here, because this lambda is a `Supplier`). <Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> HotSpot hides frames of hidden classes by default; the diagnostic flag `-XX:+ShowHiddenFrames` (which needs `-XX:+UnlockDiagnosticVMOptions`) shows them. This program prints the stack from inside a lambda body, once normally and once with that flag (in a child JVM):
+<CodeExample src="jvm/bytecode-and-class-files/invokedynamic/LambdaTrace.java" output />
+
+- **Non-capturing lambdas are cheaper.** In OpenJDK they reuse one instance; capturing lambdas allocate on each evaluation (though escape analysis often removes the allocation in hot code).
+- **Bytecode tools must understand it.** Agents and libraries that rewrite bytecode (coverage tools, mocking frameworks) need to handle `invokedynamic` and the hidden classes it creates.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="The lambda in the profiler">
+
+Ashwin profiles Bookshelf's search service and sees `Search$$Lambda/0x000…` in the CPU flame graph, alongside `lambda$rank$2`. Now Ashwin can read it: the first is the hidden class generated for a lambda in `Search.rank`, the second is the method holding its body. The number counts lambdas across the **whole class**, not per method: `lambda$rank$2` is the third lambda body `javac` generated in `Search`, wherever the other two are. He finds `lambda$rank$2` with `javap -p`, maps it to the `.sorted(...)` comparator in the stream, and that's where the time goes.
+
+</Scenario>
+
+- **The Functional Java module** builds on this: method references, captured variables ("effectively final" exists because captured values are copied into the generated object), and stream pipelines.
+- **Records and pattern matching**, later in the Language module, use the same mechanism.
+- **Spring and frameworks** create many lambdas at startup; this is part of why CDS (and, from JDK 24, the JVM's AOT cache) improves startup times. Spring's own "AOT" processing is something different: it generates source code at build time and doesn't change how `invokedynamic` is linked.
+
+### Check your understanding
+
+<Quiz
+  id="indy-when"
+  options={[
+    { text: "Every time the instruction executes", why: "Only the bound call site's target runs on later executions; the bootstrap doesn't run again." },
+    { text: "Once per invokedynamic instruction, on its first execution", correct: true, why: "The CallSite is bound to that specific instruction (JVMS §6.5)." },
+    { text: "Once per class, when the class is loaded", why: "Linking is lazy and per instruction; a call site that never runs never bootstraps." }
+  ]}
+>
+
+When does the JVM call an `invokedynamic` instruction's bootstrap method?
+
+</Quiz>
+
+<Quiz
+  id="indy-body"
+  options={[
+    { text: "In a private synthetic method of the enclosing class, like lambda$main$0", correct: true, why: "javac moves the lambda body into a method; the generated class calls it through a method handle." },
+    { text: "In a .class file named Indy$1.class", why: "That's how anonymous classes work, not lambdas." },
+    { text: "Inside the BootstrapMethods attribute", why: "That attribute holds the bootstrap reference and its static arguments, not code." }
+  ]}
+>
+
+Where does the compiled code of a lambda's **body** live?
+
+</Quiz>
+
+<Quiz
+  id="indy-concat"
+  options={[
+    { text: "No. The class file only contains invokedynamic and a recipe", correct: true, why: "Since Java 9 (JEP 280), the JDK's StringConcatFactory decides at run time how to build the string." },
+    { text: "Yes, javac always generates StringBuilder calls", why: "Only before Java 9, or with the -XDstringConcat=inline option." },
+    { text: "Only for strings longer than 16 characters", why: "There's no such rule." }
+  ]}
+>
+
+Does a Java 21 class file compiled from `title + " has " + pages` contain `StringBuilder` calls?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How are lambdas implemented in the JVM?" level="Senior" followUp="Is a new object created each time a lambda expression is evaluated?">
+
+`javac` compiles the lambda body into a private synthetic method (e.g. `lambda$main$0`) and emits an `invokedynamic` instruction whose bootstrap method is `LambdaMetafactory.metafactory`, with static arguments describing the interface method and a method handle to the body. On the first execution of that instruction, the bootstrap generates a hidden class implementing the functional interface, whose method calls the body, and returns a `ConstantCallSite`. Later executions invoke the call site's target to obtain the lambda object. Captured variables are passed as arguments to the call site and stored in the generated object. Follow-up: the JLS deliberately leaves identity unspecified; in OpenJDK a non-capturing lambda returns one cached instance per call site, and a capturing lambda creates a new instance per evaluation.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What problem does invokedynamic solve?" level="Senior" followUp="Why are string concatenations compiled to invokedynamic rather than StringBuilder calls since Java 9?">
+
+The other invoke instructions hard-code the method resolution rules of the Java language: the class, name and descriptor are fixed at compile time. `invokedynamic` lets library code decide, at run time and once per call site, what a call does, and still be optimized by the JIT like a direct call, because the result is a method handle bound to the site. It was added in Java 7 for dynamic languages, and Java itself uses it for lambdas (8), string concatenation (9), record methods (16) and pattern switches (21), which lets the JDK improve those translations without recompiling application code. For the follow-up: with a `StringBuilder` chain the strategy is frozen into every class file; with `invokedynamic` and `StringConcatFactory` (JEP 280) the class file holds only a recipe, and the JDK picks the concatenation strategy at link time, so newer JDKs make old class files concatenate faster.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Find the bootstrap methods in your own code">
+
+Write a class with a lambda, a method reference (`String::length`), a string concatenation and a `record`. Compile it and run `javap -c -v -p` on it. For each `invokedynamic` in the code, follow its constant-pool entry to the BootstrapMethods table and name the bootstrap method.
+
+<Hint n={1}>`#N = InvokeDynamic #B:name:type` means "bootstrap method number B". The BootstrapMethods table is near the end of `javap -v` output.</Hint>
+
+<Hint n={2}>The record's `toString`, `equals` and `hashCode` are in the record's own class file, not in the class that uses it.</Hint>
+
+<Solution>
+
+You should find: the lambda and the method reference → `LambdaMetafactory.metafactory`; the concatenation → `StringConcatFactory.makeConcatWithConstants` with a recipe; and inside the record's class, `toString`/`hashCode`/`equals` → `ObjectMethods.bootstrap`, whose static arguments include the record class and method handles for each component's field. A method reference like `String::length` doesn't need a synthetic `lambda$` method: its method handle points directly to `String.length`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Function<String, Integer> length = s -> s.length();`}>
+
+1. **Compile time:** `javac` moves `s.length()` (plus boxing) into `private static synthetic Integer lambda$main$0(String)`, adds a BootstrapMethods entry for `LambdaMetafactory.metafactory` with its three arguments, and emits `invokedynamic #11, 0` followed by `astore_1`.
+2. **First execution:** the JVM calls `metafactory` with `Indy`'s `Lookup`, `"apply"`, `()Function` and the static arguments. It spins a hidden nestmate class `Indy$$Lambda/0x…` implementing `Function`, creates one instance (nothing is captured), and returns a `ConstantCallSite`.
+3. **Binding:** the call site is bound to this instruction; the instance is pushed and stored in slot 1.
+4. **Calling the lambda:** `length.apply("Bookshelf")` is an ordinary `invokeinterface Function.apply`, dispatched to the hidden class, which calls `lambda$main$0` → 9.
+5. **Later executions:** no bootstrap; for the JIT, evaluating the lambda expression becomes loading a constant, and the separate `apply` call site can be inlined like any interface call.
+
+</TraceThisLine>
+
+<Summary>
+
+- `invokedynamic` names a **bootstrap method** instead of a target method. On first execution the bootstrap returns a `CallSite` that's **bound to that one instruction**; later executions invoke its method handle directly (JVMS §6.5).
+- `javac` uses it for **lambdas** (`LambdaMetafactory`), **string concatenation** (`StringConcatFactory`, JEP 280), **records** and **pattern switches**.
+- A lambda's body becomes a private synthetic method; its class is a **hidden class** generated at run time (JEP 371), a nestmate of the enclosing class.
+- In OpenJDK, non-capturing lambdas reuse one instance per call site; capturing lambdas pass captured values as call-site arguments. Identity is unspecified by the JLS.
+- The JDK can improve these translations without recompiling your code; the price is first-execution linking cost.
+
+</Summary>
+
+</Layer>

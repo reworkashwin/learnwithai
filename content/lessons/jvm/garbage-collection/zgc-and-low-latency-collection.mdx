@@ -1,0 +1,731 @@
+<Layer n={1} title="Moving objects while the program is still using them">
+
+<Scenario title="Priya's checkout spikes">
+
+Priya owns **Bookshelf**'s checkout service. Its heap holds a large, long-lived catalog (hundreds of thousands of `Book` objects) and every request creates a few dozen short-lived objects. The service runs on G1, the default collector, and the G1 lesson taught her what G1 does: it stops all application threads for a short pause, copies the live objects out of a set of regions, and lets the threads continue.
+
+Her dashboard shows that most requests finish in 3 ms, but a few take 30 ms or more, and the slow ones line up exactly with G1's pauses in the GC log. Her product manager asks for "no request slower than 5 ms, ever". Priya wonders: *the pause exists because G1 moves objects, and nobody may touch an object while it moves. Could a collector move objects **while** the threads keep running?*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+It can, but only if every thread is protected from seeing an object in the middle of a move, or at its old address after the move. HotSpot's ZGC does this with a <strong>load barrier</strong>: a few machine instructions that run every time a thread loads a reference from the heap. The barrier checks a few <strong>metadata bits</strong> stored inside the reference itself (a "colored pointer"). If the bits say "this address may be stale", the barrier finds the object's new address, fixes the field, and only then hands the reference to the program. The threads keep running; each one repairs the few stale references it actually touches. The remaining pauses are tiny: in this lesson's real runs, ZGC's longest pause was a few hundredths of a millisecond.
+</>}>
+
+Before reading on: if a collector moves a `Book` from address A to address B while a request thread still has a field that says "the Book is at A", what has to happen so the thread never reads the wrong memory? Who could fix that field, and when?
+
+</ThinkFirst>
+
+You already know, from <LessonLink to="jvm/garbage-collection/core-algorithms" />, why collectors move objects at all: copying and compacting leave free memory in one contiguous block, which keeps allocation a cheap pointer bump (<LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" />) and avoids fragmentation. You know from <LessonLink to="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency" /> what a stop-the-world pause is and why a web service cares. This lesson answers:
+
+- Why do Serial, Parallel and G1 stop the application to move objects, and what does a collector need to move them **concurrently** instead?
+- What are colored pointers and load barriers, first as an idea, then in HotSpot's real source?
+- JDK 21 ships **two** ZGCs. What is Generational ZGC, how do you turn it on, and what changed in JDK 23 and JDK 24?
+- Where do Serial, Parallel and Shenandoah fit, and what happened to CMS?
+- What do the four HotSpot collectors (plus Shenandoah) really do on the same Bookshelf workload, measured?
+
+All runs in this lesson are **OpenJDK 21.0.11 (HotSpot) on macOS/AArch64**. The Java specification doesn't say how garbage is collected at all; everything about ZGC and the other collectors is HotSpot behaviour at that version.
+
+</Layer>
+
+<Layer n={2} title="The idea: reshelving the library while people are reading">
+
+Start with why the other collectors stop the world to move objects. A Java object is reached through **references** stored in fields, array slots, local variables and CPU registers. If the collector copies a `Book` to a new address, every one of those references must be updated to the new address. With all application threads stopped, that's easy: nobody is reading or writing, so the collector copies, updates every reference it finds, and lets everyone continue. The price is the pause, and it grows with the number of live objects that have to be copied.
+
+Moving objects *while* the threads run is called <Term id="concurrent-compaction">concurrent compaction</Term> (or concurrent relocation). The hard part isn't copying the bytes. It's this: at any moment, some thread may load a field that still holds the **old** address.
+
+<Analogy
+  title="Reshelving the Bookshelf library during opening hours"
+  breaks={<>A real librarian checks slips only at the desk; a load barrier runs on <em>every</em> load of a reference from the heap, millions of times a second, so it must cost a couple of instructions in the common case. The stickers aren't stuck on the books: the metadata bits live inside each <em>reference</em>, so two fields pointing to the same object can carry different colors until each is fixed. And there's no single desk: every application thread runs its own barrier, so two threads can try to fix the same slip at once (Layer 5 shows how that race is settled).</>}
+>
+
+Bookshelf's library wants to move half its books to a new wing, but it won't close. Readers hold **call slips** that say "Shelf 12, slot 4".
+
+- The **closed-library** way (Serial, Parallel, G1): lock the doors, move the books, rewrite every slip, reopen. Simple, but everyone waits outside.
+- The **open-library** way (ZGC): every slip carries a coloured **sticker**. This week the "good" colour is green. Before moving any book, the librarians announce "green is no longer good; blue is", which instantly makes every existing slip suspect.
+- A reader with a slip walks to the **desk** before fetching any book. If the slip has today's good colour, the clerk waves them through: a glance, no lookup.
+- If it has an old colour, the clerk looks the shelf up in a **forwarding list** ("Shelf 12 slot 4 is now New Wing 3 slot 9"), writes the new location on the slip, puts on a fresh sticker, and sends the reader on. That slip will never need a lookup again.
+- If the reader arrives before the book has moved, the clerk **moves it first** and then fixes the slip. Readers never wait for the whole move, only (rarely) for one book.
+
+</Analogy>
+
+| In the library | In ZGC (HotSpot 21) |
+|---|---|
+| A call slip | A reference stored in a heap field |
+| The sticker colour | Metadata bits inside the reference: a <Term id="colored-pointer">colored pointer</Term> |
+| "Blue is the good colour now" | ZGC flips its global "good" bit pattern in a tiny pause, which makes every old reference "bad" at once |
+| The clerk's glance at the desk | The <Term id="load-barrier">load barrier</Term> fast path: test the bits, continue |
+| The forwarding list | A forwarding table per page being relocated (old address → new address) |
+| Writing the new location on the slip | **Self-healing**: the barrier stores the fixed, good-coloured reference back into the field |
+| Moving the book before fixing the slip | The application thread relocates the object itself if the GC hasn't yet |
+
+The same idea has a second form. **Shenandoah**, another concurrent compacting collector in OpenJDK, also lets application threads run during evacuation, using a barrier on reference loads and a forwarding pointer stored in the old copy of the object (Layer 8). Different machinery, same deal: a little work on every access, in exchange for pauses that don't grow with the heap.
+
+<Recap>
+
+- Serial, Parallel and G1 move objects with all application threads stopped, so they can fix every reference safely. The pause grows with the live objects to copy.
+- Concurrent compaction moves objects while threads run. The danger is a thread loading a reference that still holds an old address.
+- ZGC's answer: metadata bits inside each reference (colored pointers) plus a check on every reference load (load barrier) that repairs stale references on the spot (self-healing).
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you type, and what you see">
+
+Choosing a collector is a command-line flag; your Java code doesn't change. First, which collectors does this JDK 21 build actually contain? The program below starts a fresh JVM with each flag and asks it, through the standard `java.lang.management` API, for the names of its collector and heap-pool beans (names are the clearest fingerprint of which collector is running):
+
+<CodeExample src="jvm/garbage-collection/zgc-and-low-latency-collection/CollectorCatalog.java" output />
+
+Read it line by line:
+
+- **No flag → G1.** On a machine HotSpot considers a "server" (this one has 12 CPUs and 24 GB), G1 is the default. <LessonLink to="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector" /> shows the rule.
+- **Serial** (`Copy` for the young generation, `MarkSweepCompact` for the old) and **Parallel** (`PS Scavenge`, `PS MarkSweep`) are the two classic generational collectors from <LessonLink to="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split" />. Both stop the world for every collection; Parallel uses many GC threads to make the pauses shorter, Serial uses one.
+- **`-XX:+UseZGC` alone gives the *non-generational* ZGC**: one heap pool, `ZHeap`, and beans called `ZGC Cycles` and `ZGC Pauses`.
+- **`-XX:+UseZGC -XX:+ZGenerational` gives Generational ZGC**: separate young and old pools and minor/major beans. On JDK 21 you need both flags.
+- **Shenandoah works in this build.** The Homebrew OpenJDK 21 includes it. That isn't true of every JDK 21 build: Oracle's JDK 21 tuning guide says *"there are currently four supported garbage collection alternatives"*, and its list doesn't include Shenandoah. Run `java -XX:+UseShenandoahGC -version` on your own JDK to find out.
+- **CMS is gone.** `-XX:+UseConcMarkSweepGC` makes JDK 21 refuse to start: *Unrecognized VM option*. Layer 8 has the history.
+
+### ZGC's log, both modes
+
+Now the real thing: the Bookshelf workload (a long-lived catalog of up to 600,000 `Book`s, and 20 short-lived `SearchResult`s per request) for 2 seconds in a 1 GB heap, once per ZGC mode, with `-Xlog:gc` on. The program also asks JFR (JDK Flight Recorder, the event recorder built into the JDK) for two kinds of events: every GC pause, and every time the `main` thread had to **wait for memory**.
+
+<ThinkFirst answer={<>
+Both modes keep every pause far below a millisecond. The surprise is the second number: in the run below, non-generational ZGC made <code>main</code> wait for memory several times, for hundreds of milliseconds in total, while generational ZGC didn't make it wait at all. A pause-time chart would show the first run as perfect. The request latency would not.
+</>}>
+
+ZGC promises pauses under a millisecond. Will this single request thread ever be stopped for longer than that? What could make a thread wait if the collector never stops the world for long?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/garbage-collection/zgc-and-low-latency-collection/ZgcModes.java" output />
+
+One possible output (GC timing depends on the machine). What the lines say:
+
+- **`Using legacy single-generation mode`**: HotSpot 21's own name for non-generational ZGC.
+- **`GC(0) Garbage Collection (Warmup) 212M(21%)->92M(9%)`** (numbers vary): a ZGC cycle, its trigger in parentheses, heap used at the start and at the end, and the percentage of the maximum heap. The triggers are rules in HotSpot's `zDirector.cpp`. *Warmup*: *"Perform GC if heap usage passes 10/20/30% and no other GC has been performed yet. This allows us to get some early samples of the GC duration, which is needed by the other rules."* *Allocation Rate*: *"Perform GC if the estimated max allocation rate indicates that we will run out of memory."* ([zDirector.cpp, lines 252–256 and 424–426](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zDirector.cpp#L424-L426), jdk-21.0.11-ga; the generational collector's director.)
+- **`Allocation Stall (main) …ms`**: the important line. The application allocated faster than the concurrent collector freed memory, the heap filled up, and `main` had to **wait** until the running cycle reclaimed some. That wait is an <Term id="allocation-stall">allocation stall</Term>. It isn't a GC pause (no other thread is stopped), so a pause-time metric never shows it, but for that request it is just as slow.
+- **Generational mode** prints `Major Collection` and `Minor Collection` (young only) lines, each logged once when it starts and once when it ends, with its duration (`0.034s` is how long the **concurrent** cycle ran, not a pause). Because most objects die young, minor collections reclaim the request garbage cheaply and often, and in the run shown `main` never stalled.
+
+This matches what the designers said they were aiming for. JEP 439 lists as goals that applications should enjoy *"Lower risks of allocations stalls"*, *"Lower required heap memory overhead"* and *"Lower garbage collection CPU overhead"*, while keeping the property that *"Pause times should not exceed 1 millisecond"*.
+
+### Turning it on, by JDK version
+
+<SpecVsImpl>
+<Impl version="OpenJDK 21 (JEP 439)" source={{ label: "JEP 439: Generational ZGC (JDK 21)", url: "https://openjdk.org/jeps/439" }}>
+
+*"The -XX:+UseZGC command-line option will select non-generational ZGC; to select Generational ZGC, add the -XX:+ZGenerational option"*, and the JEP continues: *"In a future release we intend to make Generational ZGC the default, at which point -XX:-ZGenerational will select non-generational ZGC. In an even later release we intend to remove non-generational ZGC, at which point the ZGenerational option will become obsolete."*
+
+</Impl>
+</SpecVsImpl>
+
+Both future steps happened. These facts come from the JEP texts, not from runs: this course verifies output on JDK 21 only.
+
+| JDK | What `-XX:+UseZGC` means | Source |
+|---|---|---|
+| 21 | Non-generational ZGC; add `-XX:+ZGenerational` for Generational ZGC | JEP 439 |
+| 23 | **Newer Java:** Generational ZGC is the default mode. JEP 474: *"Switch the default mode of the Z Garbage Collector (ZGC) to the generational mode."* `-XX:+ZGenerational` and `-XX:-ZGenerational` both print a deprecation warning. | [JEP 474](https://openjdk.org/jeps/474) |
+| 24 | **Newer Java:** only Generational ZGC exists. JEP 490: *"Remove the non-generational mode of the Z Garbage Collector (ZGC), keeping the generational mode as the default for ZGC."* The `ZGenerational` option is obsolete: using it prints an obsolete-option warning. | [JEP 490](https://openjdk.org/jeps/490) |
+
+So on JDK 21, a production service that wants ZGC should say **`-XX:+UseZGC -XX:+ZGenerational`**. On JDK 24 and later, `-XX:+UseZGC` alone is the same collector, and the extra flag is dead weight that prints a warning.
+
+<WhatIf q="you deploy a JDK 21 start script with -XX:+UseZGC to a team that upgrades to JDK 25 later?">
+
+Your service silently switches from non-generational to generational ZGC, because from JDK 24 there is only one ZGC. For most workloads that's an improvement (that's why the old mode was removed), but it's a different collector, with its own log format (`Minor Collection` / `Major Collection` lines instead of `Garbage Collection`) and different MXBean names. Any dashboard that looks for a bean called `ZGC Cycles` stops finding it: the generational mode's beans are `ZGC Minor Cycles`, `ZGC Major Cycles` and so on, as `CollectorCatalog` showed on JDK 21. Check monitoring before an upgrade, not after.
+
+</WhatIf>
+
+<Recap>
+
+- Collectors are chosen by flag: `-XX:+UseSerialGC`, `-XX:+UseParallelGC`, `-XX:+UseG1GC` (the default), `-XX:+UseZGC`, `-XX:+UseShenandoahGC` (if your build has it). CMS no longer exists.
+- On JDK 21, `-XX:+UseZGC` is the *non-generational* ZGC; Generational ZGC needs `-XX:+ZGenerational` too. JDK 23 made generational the default; JDK 24 removed the other mode.
+- ZGC's pauses stay far under a millisecond, but a thread can still **stall** waiting for memory when allocation outruns the concurrent collector. In the real run, generational mode avoided the stalls that non-generational mode had.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside: what the spec allows, and what ZGC is made of">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) Chapter 2 introduction and §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+
+The specification requires *that* the heap is reclaimed by an *"automatic storage management system (known as a garbage collector)"*, and says *"The Java Virtual Machine assumes no particular type of automatic storage management system, and the storage management technique may be chosen according to the implementor's system requirements."* The chapter introduction lists *"the garbage-collection algorithm used"* among the things *"left to the discretion of the implementor."* Stopping the world, generations, regions, barriers and colored pointers are all implementation choices.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "zSharedArguments.cpp (jdk-21.0.11-ga): create_heap", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/shared/zSharedArguments.cpp#L73-L79" }}>
+
+JDK 21 really contains **two separate ZGC implementations**. The new generational one lives in `src/hotspot/share/gc/z/`; the old one was moved to `src/hotspot/share/gc/x/`, with every class renamed from `Z…` to `X…` (`XBarrier`, `XGlobals`, …). One shared front end picks between them when the heap is created:
+
+```cpp
+CollectedHeap* ZSharedArguments::create_heap() {
+  if (ZGenerational) {
+    return ZArguments::create_heap();
+  } else {
+    return XArguments::create_heap();
+  }
+}
+```
+
+The flag itself, from `gc_globals.hpp` ([lines 125–129](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L125-L129)): `product(bool, ZGenerational, false, "Use the generational version of ZGC")`, default `false` on JDK 21.
+
+</Impl>
+</SpecVsImpl>
+
+### The parts of Generational ZGC
+
+Here are the pieces, each in plain words, all HotSpot 21 (sources in Layer 8):
+
+<Figure caption="Teaching model of Generational ZGC's main structures in HotSpot 21. The heap is split into pages that each belong to the young or the old generation. References in heap fields are colored pointers; the barriers translate them. Each page selected for relocation gets a forwarding table. The old-to-young references are tracked in a remembered set, maintained by store barriers.">
+
+```text
+  Java thread                                    ZGC threads (concurrent)
+  ┌──────────────────────────────┐               ┌─────────────────────────────┐
+  │ registers / stack:           │               │ mark: follow references,    │
+  │   plain addresses (colorless)│               │   record what is live       │
+  │                              │               │ select relocation set:      │
+  │ load a field ──► LOAD BARRIER│◄──── heap ───►│   mostly-garbage pages      │
+  │ store a field ─► STORE BARRIER               │ relocate: copy live objects │
+  └──────────────────────────────┘               │   into fresh pages          │
+                                                 └─────────────────────────────┘
+  Heap (pages of 2 MB, 32 MB, or larger for big objects)
+  ┌──────────┬──────────┬──────────┬──────────┬──────────┐
+  │ young    │ young    │ old      │ old      │ old      │
+  │ (eden)   │(survivor)│          │ ◄ remembered set: old fields that may
+  └──────────┴──────────┴──────────┴──────────┴──────────┘    point to young objects
+  page being relocated ──► forwarding table: old offset → new address
+```
+
+</Figure>
+
+- **Pages.** ZGC splits the heap into *pages* (ZGC's word for regions). Small pages are 2 MB and hold objects up to 256 KB; medium pages (32 MB on this machine, `Medium Page Size: 32M` in the log) hold bigger objects; a large page holds one huge object. Each page belongs to the young or the old generation.
+- **Colored pointers.** A reference stored in a heap field is a 64-bit value with the object's address in the high-order bits and **metadata bits** in the low-order 16 bits. In Generational ZGC the metadata says, among other things, whether the address is known to be current (*remapped* bits), whether the object is known to be marked live in the young or old generation (*marked* bits), and whether the field is already recorded in the remembered set (*remembered* bits).
+- **Colorless addresses.** In CPU registers and on the thread's stack, references are plain addresses without metadata. The barriers convert between the two: a load barrier removes the color, a store barrier adds it.
+- **Load barrier.** Code that runs on every load of a reference from the heap: check the color; if it isn't the current "good" color, fix the address before use.
+- **Store barrier** (generational only). Code that runs on every store of a reference into the heap: it records old-to-young references in the remembered set and helps marking.
+- **Relocation set and forwarding tables.** Each cycle picks the pages with the most garbage, copies their few live objects into fresh pages, and remembers where each one went in a per-page forwarding table, so a stale reference can be translated later.
+- **Remembered set.** The set of fields in old pages that may point to young objects, so a minor collection can find young objects referenced from the old generation without scanning all of it (the same problem G1's remembered sets solve; see <LessonLink to="jvm/garbage-collection/g1" />).
+
+### Non-generational ZGC, briefly
+
+The JDK 21 `gc/x` collector has one generation, no store barrier and fewer metadata bits. JEP 439 summarizes the difference: *"In non-generational ZGC the load barrier is responsible for"* updating stale pointers to relocated objects and marking loaded objects as alive, while in Generational ZGC *"the load barriers are responsible for"* *"Removing metadata bits from colored pointers"* and *"Updating stale pointers to objects that the GC relocated"*, and the store barriers take over marking and the remembered set. The old design also mapped the same heap memory at **three** virtual addresses, one per color, so that a colored pointer could be dereferenced directly. Layer 7 shows that in a real startup log.
+
+<Recap>
+
+- The JVM specification requires only that unreachable memory is reclaimed automatically; ZGC's design is HotSpot's choice.
+- JDK 21 has two ZGCs: `gc/z` (generational, needs `-XX:+ZGenerational`) and `gc/x` (non-generational, the JDK 21 default for `-XX:+UseZGC`).
+- Generational ZGC's parts: young/old pages, colored pointers in heap fields, colorless addresses in registers, load and store barriers, relocation sets with forwarding tables, and a remembered set.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: one young collection, and one stale reference">
+
+Here's a real minor collection of Generational ZGC (phase names from the real log; the explanations of each phase are a <Fidelity level="model" /> simplified description of HotSpot 21's design, with the sources in Layer 8), from `-Xlog:gc,gc+phases` on the Bookshelf workload. The program picks out the lines of the first minor collection:
+
+<CodeExample src="jvm/garbage-collection/zgc-and-low-latency-collection/ZgcCycle.java" output />
+
+One possible output. The `y:` prefix means a young collection that's part of a minor cycle (a capital `Y:` appears inside a major cycle). Lines starting with `Pause` are the only moments the application threads are stopped; every `Concurrent` line ran **while `main` kept serving requests**. Walk through it:
+
+<Steps>
+<Step title="1. Pause Mark Start (a few microseconds)">
+
+**What:** all Java threads stop at a safepoint, briefly. ZGC flips its global "good color" so that marking starts fresh, and arranges for the roots (references held by threads, for example) to be processed. **Why:** marking needs one consistent starting moment; flipping the color is how ZGC makes every existing reference "not yet seen by this cycle" in a single instruction's worth of work. **What changed:** the good bit pattern, and the GC's bookkeeping; no object moved. **Notice:** the pause doesn't scan thread stacks to the bottom. Since JDK 16 ZGC processes stacks concurrently and lazily (JEP 376: *"Remove thread-stack processing from ZGC safepoints."*), which is why this pause doesn't grow with the number of threads or the depth of their stacks.
+
+</Step>
+<Step title="2. Concurrent Mark (most of the cycle's time)">
+
+**What:** GC threads follow references from the roots through the young generation and mark every reachable young object (the reachability idea from <LessonLink to="jvm/garbage-collection/gc-roots-and-reachability-analysis" />). Young objects referenced from old pages are found through the remembered set. **Why:** only live objects need to be kept and, later, moved. **What changed:** marking information; still nothing moved. Meanwhile `main` keeps creating `SearchResult`s and replacing catalog entries; its store barriers help marking by noting references as they're overwritten. **Notice:** in the run shown this took on the order of 100 ms, all of it concurrent. A stop-the-world collector would have needed a pause of the same order to do the same work.
+
+</Step>
+<Step title="3. Pause Mark End (microseconds), sometimes more than once">
+
+**What:** a short pause confirms marking is complete. **Why:** threads may still hold a little marking work in their local buffers; the pause makes sure none is left. **What changed:** the live set of the young generation is now known. **Notice:** if the pause finds that work remains, ZGC doesn't extend the pause; it goes back to concurrent marking (`Concurrent Mark Continue`) and tries again. That's why one run can show `Pause Mark End` twice.
+
+</Step>
+<Step title="4. Concurrent Select Relocation Set">
+
+**What:** ZGC picks the young pages that are worth evacuating, mostly the ones full of garbage. **Why:** copying a few live objects out of a page that is 95% garbage frees the whole page cheaply. **What changed:** a list of pages to relocate, each with an empty forwarding table. **Notice:** the selection uses the marking results and the objects' ages; surviving objects old enough are **promoted** to the old generation by copying them into old pages.
+
+</Step>
+<Step title="5. Pause Relocate Start (microseconds)">
+
+**What:** another tiny pause flips the good color again, so that every reference into the relocation set now looks stale to the load barrier, and processes the roots that must be handled at the pause. **Why:** from this moment on, any thread that loads a reference to an object in a relocating page must be routed through the forwarding table. **What changed:** the color; and the start of relocation. **Notice:** after this pause, the program and the GC both move objects.
+
+</Step>
+<Step title="6. Concurrent Relocate">
+
+**What:** GC threads copy the live objects of each selected page into fresh pages and record "old → new" in the page's forwarding table. When a page is empty of live objects, its memory can be reused. **Why:** this is the compaction, and it happens with `main` running. **What changed:** objects moved; references to them in fields are **not** updated yet. They're fixed lazily, by load barriers when the program touches them, and by the GC when it next marks through them. **Notice:** the final line, e.g. `236M(23%)->430M(42%)`, can show the heap *bigger* at the end than at the start. That isn't a failure: `main` allocated hundreds of megabytes of new objects during the ~100 ms the cycle ran. With a concurrent collector, "before → after" includes the application's allocations during the cycle.
+
+</Step>
+</Steps>
+
+### What `main` experiences when it loads a stale reference
+
+Now follow one load, `Book b = result.book;`, right after step 5, where `result.book` points to a `Book` in a page being relocated.
+
+<Steps>
+<Step title="a. The fast-path check fails">
+
+**What:** the compiled code loads the 64-bit field and tests it against the current "bad mask" (bits that must be zero in a good pointer). The test says: bad. **Why:** the color flip in step 5 made this pointer's remapped bits old. **What changed:** nothing yet. **Notice:** in the common case, when the bits are good, the barrier ends here: one test and one shift to remove the color (Layer 8 shows the real instructions).
+
+</Step>
+<Step title="b. The slow path finds or makes the new copy">
+
+**What:** the barrier calls into the JVM (`ZBarrier::make_load_good` → `relocate_or_remap`). It looks up the object in the page's forwarding table. If a GC thread already moved it, it gets the new address. If not, `main` **copies the object itself** and installs the forwarding entry. **Why:** the program must never use the old copy, which will be freed; making the accessing thread do the copy means it never waits for the GC to reach that object. **What changed:** possibly one object moved; a forwarding entry. **Notice:** this is the only time an application thread does GC work, and only for objects it touches.
+
+</Step>
+<Step title="c. Self-heal the field">
+
+**What:** the barrier writes the corrected, good-coloured reference back into `result.book`, with an atomic compare-and-swap (`self_heal`). **Why:** the next load of this field, by any thread, takes the fast path. **What changed:** the field now holds the new address with good metadata bits. **Notice:** if another thread healed the same field first, the CAS fails, the barrier sees the field is already good, and simply returns: no lock, no double work (the compare-and-swap idea from <LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" />).
+
+</Step>
+<Step title="d. Remove the color and continue">
+
+**What:** the barrier shifts the metadata bits away and puts the plain address in a register. `b` now holds a colorless address. **Why:** registers and stacks never hold colored pointers in Generational ZGC. **What changed:** `b` is usable. **Notice:** your Java code saw a normal reference load; the program's behaviour is identical to running on any other collector.
+
+</Step>
+</Steps>
+
+<WhatIf q="the program allocates faster than ZGC can collect?">
+
+Concurrent collection only works if there is **headroom**: free heap for the application to allocate into while a cycle runs. ZGC starts cycles early based on the allocation rate, but when allocation still outruns it and the heap fills up, an allocating thread has nowhere to put its object. It must wait until the running cycle frees pages: an allocation stall, like the 100 ms waits of non-generational ZGC in Layer 3. Oracle's ZGC guide describes the remedy: *"you must select a maximum heap size such that the heap can accommodate the live-set of your application and there is enough headroom in the heap to allow allocations to be serviced while the GC is running."* A stop-the-world collector in the same situation runs a longer pause or a full GC; a concurrent one makes the allocating threads wait. Either way the request is slow.
+
+</WhatIf>
+
+<WhatIf q="a thread only reads an int field, like book.pages?">
+
+No barrier at all. Load barriers apply to loads of **references** from the heap, because only references can point to a moved object. Reading `pages` (an `int`) is a plain load from the object's current address, which the thread already has. That's part of why barrier overhead depends so much on the workload: reference-heavy graph walking pays more than arithmetic on primitives.
+
+</WhatIf>
+
+<Recap>
+
+- A Generational ZGC minor cycle: Pause Mark Start → Concurrent Mark → Pause Mark End → Concurrent Select Relocation Set → Pause Relocate Start → Concurrent Relocate. The pauses take microseconds; the work happens concurrently.
+- After relocation starts, a thread that loads a stale reference gets it fixed by the load barrier: find (or make) the new copy, self-heal the field with CAS, strip the color.
+- Concurrency needs headroom. Without it, threads stall waiting for memory.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What your Java code can rely on">
+
+Changing collectors never changes what a correct Java program computes. The Java Language Specification and the JVMS say nothing about addresses, so moving objects can't break a program that only uses Java's own rules. Some consequences are worth stating, because each one is a common worry:
+
+- **`==` still works.** Two references are `==` when they point to the same object. During relocation, one field may still hold an old (bad-colored) value and another a new one, but your code can only compare them after loading them, and each load goes through the barrier, which returns the current address. So both sides of `==` are always current.
+- **`System.identityHashCode` and `Object.hashCode` don't change when an object moves.** HotSpot stores the identity hash in the object's header the first time it's requested (<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />), and the header moves with the object. The hash is not the address.
+- **`synchronized`, `volatile` and the memory model are unaffected.** Barriers are invisible plumbing below the language; the Java Memory Model's guarantees hold on every collector.
+- **Weak, soft and phantom references** still follow their specified rules; ZGC processes them in its old-generation phases, concurrently. <LessonLink to="jvm/garbage-collection/reference-types" /> covers their semantics.
+
+**Misconception 1: "ZGC has no pauses."** It has several per cycle; they're short (microseconds in every run in this lesson) because none of them does work proportional to the heap or the live set. And as Layer 3 showed, a thread can still wait, in an allocation stall, outside any pause.
+
+**Misconception 2: "A low-pause collector makes my program faster."** It makes the *worst-case* latency lower. Every reference load now carries a barrier, GC threads use CPU while your threads run, and the heap needs headroom. In the measurement in Layer 9, ZGC and Shenandoah served fewer requests in 2 seconds than G1 and Parallel on the same workload. Low latency is bought with throughput and memory.
+
+**Misconception 3: "native code can keep raw object addresses."** JNI code works with JNI references (handles), not raw addresses, on every HotSpot collector; that indirection is what lets moving collectors, stop-the-world or concurrent, relocate objects behind native code's back.
+
+<Recap>
+
+- Switching collector changes timing and memory use, never the results of a correct program.
+- `==`, identity hash codes, locks and the memory model behave the same on ZGC; barriers make moving invisible.
+- "No pauses" and "faster" are both wrong: ZGC has tiny pauses, possible stalls, and a throughput cost.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="JVM and memory: what ZGC costs in memory, measured">
+
+ZGC changes how the heap is laid out and addressed, and two of those changes are visible from the outside. This program starts G1 and both ZGC modes with a 1 GB heap and prints a few lines of each one's startup log, plus the final value of `UseCompressedOops`:
+
+<CodeExample src="jvm/garbage-collection/zgc-and-low-latency-collection/ZgcInit.java" output />
+
+- **No compressed oops with ZGC.** With G1 (and Serial, Parallel, Shenandoah), a 1 GB heap uses 32-bit compressed references (<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />). Under both ZGC modes `UseCompressedOops` is `false`: JEP 439 says *"ZGC always uses 64-bit object pointers and can therefore accommodate metadata bits and object addresses for heaps up to many terabytes."* Every reference field in every object is 8 bytes instead of 4. For a reference-heavy heap like Bookshelf's catalog (a `HashMap` node alone has three reference fields), the same data takes noticeably more memory. (Class pointers in object headers stay compressed; that's a separate setting.)
+- **Address space, not memory.** `Address Space Size: 16384M` for a 1 GB heap: ZGC reserves **virtual** address space 16 times the maximum heap (`ZVirtualToPhysicalRatio = 16`, [zGlobals.hpp line 39](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zGlobals.hpp#L39)), so it can always find free contiguous ranges for new pages. Reserving address space costs no RAM; only memory that is committed and touched does.
+- **`x 3` in non-generational mode.** The old ZGC reserves that range **three times**: the same physical memory is mapped at three virtual addresses, one per color (marked0, marked1, remapped), so a colored pointer can be dereferenced directly by hardware. JEP 439: *"Non-generational ZGC uses multi-mapped memory to reduce the overhead of load barriers. Generational ZGC instead uses explicit code in the load and store barriers."* Tools that report virtual memory size show the old ZGC as enormous; resident memory is what counts.
+- **Pages instead of G1 regions.** `Medium Page Size: 32M` versus G1's `Heap Region Size: 1M` for the same heap. Small objects go into 2 MB small pages (allocated with TLABs, like in G1), objects over 256 KB into medium pages, and very large ones get a page of their own.
+
+**Headroom is the real memory cost.** A stop-the-world collector can let the heap fill nearly to the top and then clean it in a pause. A concurrent collector must start each cycle early enough that the application can keep allocating *during* the cycle. So the same live set needs a bigger `-Xmx` with ZGC to avoid stalls, which is the trade the next layer measures.
+
+<Recap>
+
+- ZGC (both modes, JDK 21) disables compressed oops: references are 8 bytes, so reference-heavy data uses more memory.
+- It reserves 16× the max heap in virtual address space (non-generational: three times over, for multi-mapping). That's address space, not RAM.
+- Concurrent collection needs headroom; plan `-Xmx` for live set + allocation during a cycle.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the real bits, the real barrier, and the history">
+
+All source below is **actual source** from OpenJDK at tag `jdk-21.0.11-ga`, unchanged unless marked trimmed.
+
+### The colored pointer layout (Generational ZGC)
+
+[zAddress.hpp, lines 42–67](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zAddress.hpp#L42-L67):
+
+```cpp
+// Layout of metadata bits in colored pointer / zpointer.
+//
+// A zpointer is a combination of the address bits (heap base bit + offset)
+// and two low-order metadata bytes, with the following layout:
+//
+// RRRRMMmmFFrr0000
+// ****               : Used by load barrier
+// **********         : Used by mark barrier
+// ************       : Used by store barrier
+//             ****   : Reserved bits
+//
+// The table below describes what each color does.
+//
+// +-------------+-------------------+--------------------------+
+// | Bit pattern | Description       | Included colors          |
+// +-------------+-------------------+--------------------------+
+// |     rr      | Remembered bits   | Remembered[0, 1]         |
+// +-------------+-------------------+--------------------------+
+// |     FF      | Finalizable bits  | Finalizable[0, 1]        |
+// +-------------+-------------------+--------------------------+
+// |     mm      | Marked young bits | MarkedYoung[0, 1]        |
+// +-------------+-------------------+--------------------------+
+// |     MM      | Marked old bits   | MarkedOld[0, 1]          |
+// +-------------+-------------------+--------------------------+
+// |    RRRR     | Remapped bits     | Remapped[00, 01, 10, 11] |
+// +-------------+-------------------+--------------------------+
+```
+
+Read the 16-bit pattern `RRRRMMmmFFrr0000` from the right: 4 reserved bits, 2 **remembered** bits (store barrier: "this field is already in the remembered set"), 2 **finalizable** bits and 4 **marked** bits (young and old, two of each, used by marking), and 4 **remapped** bits (load barrier: "this address is current"). The comment's asterisks say which barrier looks at how many of the top bits: the load barrier only the 4 `R` bits, the mark barrier 10, the store barrier 12. Why two bits of each kind? Because consecutive cycles alternate between them (`Marked0`/`Marked1`): flipping which one counts as good turns every pointer colored in the previous cycle into a "bad" one without touching memory. The constants just below the comment ([lines 142–170](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zAddress.hpp#L142-L170)) define exactly those positions, for example `ZPointerRememberedShift = ZPointerReservedShift + ZPointerReservedBits` (bit 4).
+
+On AArch64 the address part starts 16 bits up: `const size_t ZPointerLoadShift = 16;` ([zAddress_aarch64.hpp, line 29](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/gc/z/zAddress_aarch64.hpp#L29)). That's why "remove the color" is a single shift right by 16. On x86 the layout is arranged differently; the comment in [zAddress.hpp, lines 84–87](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zAddress.hpp#L84-L87) explains that overlapping address and metadata zeros there *"allows combining the good bit check and unmasking into a single speculative shift instruction. On AArch64 we don't do this"*.
+
+For comparison, the non-generational collector's colors in JDK 21, [xGlobals.hpp, lines 81–90](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/x/xGlobals.hpp#L81-L90): three states and their masks, nothing about generations or remembered sets:
+
+```cpp
+//
+// Good/Bad mask states
+// --------------------
+//
+//                 GoodMask         BadMask          WeakGoodMask     WeakBadMask
+//                 --------------------------------------------------------------
+//  Marked0        001              110              101              010
+//  Marked1        010              101              110              001
+//  Remapped       100              011              100              011
+//
+```
+
+### The load barrier in machine code
+
+When the interpreter loads a reference field under Generational ZGC on AArch64, it runs the code generated by `ZBarrierSetAssembler::load_at`. [zBarrierSetAssembler_aarch64.cpp, lines 126–164](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/gc/z/zBarrierSetAssembler_aarch64.cpp#L126-L164), trimmed (the register-spilling details of the slow-path call are shortened):
+
+```cpp
+  // Load bad mask into scratch register.
+  // …
+    __ ldr(tmp1, load_bad_mask_from_thread(rthread));
+  // …
+  __ lea(tmp2, src);
+  __ ldr(dst, tmp2);
+
+  // Test reference against bad mask. If mask bad, then we need to fix it up.
+  __ tst(dst, tmp1);
+  __ br(Assembler::EQ, uncolor);
+
+  {
+    // Call VM
+    // …
+    __ call_VM_leaf(ZBarrierSetRuntime::load_barrier_on_oop_field_preloaded_addr(decorators), 2);
+  }
+
+  // Slow-path has already uncolored
+  __ b(done);
+
+  __ bind(uncolor);
+
+  // Remove the color bits
+  __ lsr(dst, dst, ZPointerLoadShift);
+
+  __ bind(done);
+```
+
+Each `__ x(...)` emits one machine instruction. The fast path is: **load** the current bad mask (kept in the thread, `rthread`), **load** the field, **test** the two (`tst` is a bitwise AND that only sets flags), **branch** if no bad bit is set, then **shift** the color away. Five instructions, no memory writes. Only when a bad bit is set does it call into the JVM's C++ code. The JIT compilers emit the same check inline in compiled methods; JEP 439 describes the split: *"The fast path checks whether some additional GC work must be done before the referenced object is used by the application. The slow path does that additional work."*
+
+### The barrier in C++: fast path, slow path, self-heal
+
+The runtime side, [zBarrier.inline.hpp, lines 322–348](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zBarrier.inline.hpp#L322-L348):
+
+```cpp
+template <typename ZBarrierSlowPath>
+inline zaddress ZBarrier::barrier(ZBarrierFastPath fast_path, ZBarrierSlowPath slow_path, ZBarrierColor color, volatile zpointer* p, zpointer o, bool allow_null) {
+  z_verify_safepoints_are_blocked();
+
+  // Fast path
+  if (fast_path(o)) {
+    return ZPointer::uncolor(o);
+  }
+
+  // Make load good
+  const zaddress load_good_addr = make_load_good(o);
+
+  // Slow path
+  const zaddress good_addr = slow_path(load_good_addr);
+
+  // Self heal
+  if (p != nullptr) {
+    // Color
+    const zpointer good_ptr = color(good_addr, o);
+
+    assert(!is_null(good_ptr), "Always block raw null");
+
+    self_heal(fast_path, p, o, good_ptr, allow_null);
+  }
+
+  return good_addr;
+}
+```
+
+This is Layer 5's steps a–d in code: `fast_path(o)` (for a plain load, `is_load_good_or_null`, which checks `!(ptr & ZPointerLoadBadMask)`), `make_load_good` (which calls `relocate_or_remap` for a stale pointer: find the forwarding entry, or relocate the object now), `color` the good address, and `self_heal` the field. The plain load barrier passes a slow path that does nothing more ([lines 465–471](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zBarrier.inline.hpp#L465-L471)), because in Generational ZGC marking moved to the store barrier.
+
+The heal itself is a CAS loop, [lines 88–111](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zBarrier.inline.hpp#L88-L111), trimmed of assertions:
+
+```cpp
+  for (;;) {
+    // …
+    // Heal
+    const zpointer prev_ptr = Atomic::cmpxchg(p, ptr, heal_ptr, memory_order_relaxed);
+    if (prev_ptr == ptr) {
+      // Success
+      return;
+    }
+
+    if (fast_path(prev_ptr)) {
+      // Must not self heal
+      return;
+    }
+
+    // The oop location was healed by another barrier, but still needs upgrading.
+    // Re-apply healing to make sure the oop is not left with weaker (remapped or
+    // finalizable) metadata bits than what this barrier tried to apply.
+    ptr = prev_ptr;
+  }
+```
+
+If the CAS succeeds, done. If another thread changed the field to something that already passes the fast path, leave it. Otherwise try again with what's there now. Colors only ever get "better", never worse: the same file has an `assert_transition_monotonicity` check for that.
+
+### Shenandoah's forwarding, in JDK 21
+
+Shenandoah reaches the same goal differently. When it evacuates an object, it writes the new address into the **mark word** of the old copy, and its barriers follow that forwarding pointer. [shenandoahForwarding.inline.hpp, lines 39–52](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shenandoah/shenandoahForwarding.inline.hpp#L39-L52), trimmed of a comment:
+
+```cpp
+inline oop ShenandoahForwarding::get_forwardee_raw_unchecked(oop obj) {
+  // …
+  markWord mark = obj->mark();
+  if (mark.is_marked()) {
+    HeapWord* fwdptr = (HeapWord*) mark.clear_lock_bits().to_pointer();
+    if (fwdptr != nullptr) {
+      return cast_to_oop(fwdptr);
+    }
+  }
+  return obj;
+}
+```
+
+So Shenandoah keeps ordinary references (which can stay compressed) and puts the forwarding information in the object; ZGC keeps the objects plain and puts the information in the references. JEP 189 (JDK 12) described Shenandoah's first design as an extra *"indirection pointer to every Java object"*; the JDK 21 code above stores it in the existing mark word instead, so treat the JEP's description as history.
+
+### A short history of HotSpot's collectors
+
+<History title="From CMS to Generational ZGC">
+
+- **Serial and Parallel** are the original generational collectors, still fully supported in JDK 21.
+- **CMS** (Concurrent Mark Sweep) marked the old generation concurrently but never compacted it, which led to fragmentation. JEP 189 describes it: *"CMS does concurrent marking, but it performs young generation copying at pause times, and never compacts the old generation."* It was deprecated in **JDK 9** ([JEP 291](https://openjdk.org/jeps/291): *"Deprecate the Concurrent Mark Sweep (CMS) garbage collector, with the intent to stop supporting it in a future major release."*) and removed in **JDK 14** ([JEP 363](https://openjdk.org/jeps/363): *"Remove the Concurrent Mark Sweep (CMS) garbage collector."*). JDK 21 doesn't even recognize the flag, as `CollectorCatalog` showed.
+- **G1** became the default in **JDK 9** ([JEP 248](https://openjdk.org/jeps/248)).
+- **ZGC** arrived as experimental in **JDK 11** ([JEP 333](https://openjdk.org/jeps/333), whose first goal was *"GC pause times should not exceed 10ms"*) and became a product feature in **JDK 15** ([JEP 377](https://openjdk.org/jeps/377)). **JDK 16** moved thread-stack processing out of its pauses ([JEP 376](https://openjdk.org/jeps/376)).
+- **Shenandoah** arrived as experimental in **JDK 12** ([JEP 189](https://openjdk.org/jeps/189)) and became a product feature in **JDK 15** ([JEP 379](https://openjdk.org/jeps/379)).
+- **Generational ZGC** arrived in **JDK 21** ([JEP 439](https://openjdk.org/jeps/439)), became ZGC's default mode in **JDK 23** ([JEP 474](https://openjdk.org/jeps/474)) and its only mode in **JDK 24** ([JEP 490](https://openjdk.org/jeps/490)).
+
+</History>
+
+<Recap>
+
+- Generational ZGC's colored pointer: address in the high bits, 16 metadata bits `RRRRMMmmFFrr0000` below (remapped, marked old/young, finalizable, remembered, reserved).
+- The AArch64 load barrier fast path is load mask, load field, test, branch, shift: no writes. The slow path relocates or remaps, then self-heals the field with a CAS loop.
+- Shenandoah stores the forwarding pointer in the old copy's mark word; ZGC stores state in the references.
+- History: CMS deprecated in 9 and removed in 14; ZGC experimental in 11, product in 15; Shenandoah experimental in 12, product in 15; Generational ZGC in 21, default in 23, the only mode in 24.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs: five collectors, one workload, measured">
+
+This program runs the same Bookshelf workload for 2 seconds in a 512 MB heap, once per collector, each in a fresh JVM. JFR's `jdk.GCPhasePause` event records every stop-the-world GC pause, for every collector, so the comparison is fair. It also counts how many requests the single request thread served.
+
+<ThinkFirst answer={<>
+In the run below, the longest pause went from tens of milliseconds (Serial, Parallel, G1) to a few hundredths of a millisecond (ZGC) and about a tenth of a millisecond (Shenandoah). Serial spent about half of the 2 seconds paused in total. But the request count tells the other half of the story: G1 and Parallel served the most requests; ZGC and Shenandoah served noticeably fewer, and Serial served the fewest because its single-threaded pauses took so much of the time.
+</>}>
+
+Rank the five collectors by longest pause, and then, separately, by how many requests the thread manages to serve in 2 seconds. Will the two rankings be the same?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/garbage-collection/zgc-and-low-latency-collection/PauseCompare.java" output />
+
+One possible output, on one machine (12 cores, so concurrent GC threads had cores of their own). Every number moves between runs; in every run we made, the **shape** stayed the same:
+
+- **Pauses:** Serial, Parallel and G1 have longest pauses of **tens of milliseconds**; ZGC's longest is **hundredths** of a millisecond and Shenandoah's about **a tenth**. That's two to three orders of magnitude. ZGC also has the *most* pauses: several tiny ones per cycle.
+- **Total pause time:** Serial paused for about half of the run, Parallel for about a quarter, G1 for roughly a seventh. ZGC's pauses added up to less than a millisecond.
+- **Throughput:** G1 and Parallel served the most requests. ZGC and Shenandoah served clearly fewer; Serial the fewest. The low-pause collectors pay with barriers on every reference load and store and with concurrent GC work; Serial pays with its long pauses.
+
+That's the core trade-off of collector choice, and the next lesson turns it into a decision procedure:
+
+| Collector | Pauses | Throughput | Memory footprint | Fits |
+|---|---|---|---|---|
+| **Serial** | Long, single-threaded; grow with the live set | Good for small heaps on one core | Smallest overhead | Small heaps (Oracle's guide: up to about 100 MB), single CPU, containers with tight limits |
+| **Parallel** | Long but parallel; grow with the live set | Highest when pauses don't matter | Small overhead | Batch jobs, data processing, where total time matters, not each request |
+| **G1** | Usually short, aimed at a target (`MaxGCPauseMillis`, default 200 ms) | High | Moderate (remembered sets) | The default for most services |
+| **ZGC** | Sub-millisecond, independent of heap size | Lower: barriers + concurrent work | Higher: no compressed oops, needs headroom | Latency-critical services, very large heaps |
+| **Shenandoah** | Sub-millisecond-ish, independent of heap size | Lower: barriers + concurrent work | Needs headroom | Latency-critical services, where the JDK build includes it |
+
+### Common mistakes
+
+- **Reading only pause times.** A concurrent collector's failure mode is a stall, not a pause. Measure request latency (and, with ZGC, `Allocation Stall` lines or `jdk.ZAllocationStall` events) as well.
+- **Switching to ZGC without raising the heap.** Same `-Xmx`, more stalls. ZGC's guide calls the max heap *"The most important tuning option for ZGC"*.
+- **Using `-XX:+UseZGC` alone on JDK 21** and assuming you got the modern collector. You got the non-generational one.
+- **Expecting a low-pause collector to fix a throughput problem.** If the service is CPU-bound, ZGC adds work.
+- **Copying a benchmark.** This lesson's numbers come from one single-threaded workload on one laptop. Measure your own service.
+
+<Recap>
+
+- Measured: Serial/Parallel/G1 longest pauses of tens of ms; ZGC hundredths of a ms; Shenandoah about a tenth.
+- The same run shows the price: ZGC and Shenandoah served fewer requests than G1 and Parallel.
+- Choose by what you need: latency (ZGC, Shenandoah), throughput (Parallel, G1), footprint (Serial), balance (G1).
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Priya's decision">
+
+Priya runs her checkout service in a staging environment with `-XX:+UseZGC -XX:+ZGenerational` on JDK 21, keeping G1 in production as the baseline. Her first attempt keeps the old `-Xmx2g`: GC pauses drop to microseconds, but the p99 latency barely improves, and the log is full of `Allocation Stall` lines. The catalog uses about 1.2 GB live, and at peak the service allocates fast enough to fill the remaining headroom before a cycle finishes. With `-Xmx4g` the stalls disappear, the p99 drops below 5 ms, and the service needs about 10% more CPU for the same traffic. Her team decides that's worth it for checkout, and keeps G1 for the nightly import job, where total time matters and pauses don't. She also writes `-XX:+ZGenerational` into a comment in the start script: "remove when we move to JDK 24+".
+
+</Scenario>
+
+- **Production:** low-pause collectors are chosen for services with strict latency targets (trading, ad serving, interactive APIs) and for very large heaps where even G1's pauses would grow. Batch and analytics jobs usually stay on Parallel or G1.
+- **Monitoring:** watch pause times *and* stalls: `-Xlog:gc` (stall lines), JFR's `jdk.ZAllocationStall`, and the MXBeans `ZGC Minor Pauses` / `ZGC Major Pauses` (whose names depend on the mode).
+- **Connections:** <LessonLink to="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector" /> turns this into a method for reading logs and picking a collector. <LessonLink to="jvm/garbage-collection/g1" /> is the baseline you compare against. In the Concurrency module, barriers return as *memory* barriers, a different idea with a similar name: there, they order memory accesses between threads; here, a GC barrier is code the collector injects around reference loads and stores.
+
+### Check your understanding
+
+<Quiz
+  id="zgc-why-concurrent-is-hard"
+  options={[
+    { text: "Copying bytes while threads run is too slow", why: "Copying is the same work either way. The problem is that threads may use an old address while or after the object moves." },
+    { text: "A running thread may load a reference that still holds the object's old address", correct: true, why: "That's the core problem of concurrent compaction. ZGC solves it with colored pointers and a load barrier that fixes stale references before use." },
+    { text: "The JVM specification forbids moving objects while threads run", why: "The JVMS leaves the garbage-collection algorithm to the implementor and says nothing about addresses." },
+    { text: "Objects can't be moved at all once a thread has a reference to them", why: "Every compacting collector moves referenced objects; it updates the references." }
+  ]}
+>
+
+Why do Serial, Parallel and G1 stop all application threads to move objects, while ZGC needs extra machinery to avoid that?
+
+</Quiz>
+
+<Quiz
+  id="zgc-stall-not-pause"
+  options={[
+    { text: "ZGC's pauses are longer than the log says", why: "JFR measured the pauses independently: all well under a millisecond." },
+    { text: "The thread had an allocation stall: the heap filled before the concurrent cycle freed memory", correct: true, why: "Stalls aren't pauses, so pause metrics miss them. The usual fix is more headroom (a larger -Xmx), or, on JDK 21, generational mode." },
+    { text: "The load barrier's slow path takes 100 ms", why: "The slow path relocates or remaps one object; it costs far less than a millisecond." },
+    { text: "ZGC ran a full stop-the-world collection", why: "A long stop-the-world pause would show up in the pause metrics, which stayed below 0.05 ms. The log line itself names the cause: a stall of that one thread." }
+  ]}
+>
+
+A service on `-XX:+UseZGC` (JDK 21) shows GC pauses below 0.05 ms, yet a few requests take 100 ms and the GC log contains `Allocation Stall (http-nio-8080-exec-3) 98.4ms`. What happened?
+
+</Quiz>
+
+<Quiz
+  id="zgc-spot-the-bug"
+  options={[
+    { text: "Nothing: -XX:+UseZGC is Generational ZGC on every JDK", why: "Only from JDK 23 (default) and JDK 24 (the only mode). On JDK 21 it's the non-generational ZGC." },
+    { text: "On JDK 21, -XX:+UseZGC alone selects non-generational ZGC; add -XX:+ZGenerational", correct: true, why: "JEP 439: \"The -XX:+UseZGC command-line option will select non-generational ZGC; to select Generational ZGC, add the -XX:+ZGenerational option\"." },
+    { text: "ZGC requires -XX:+UseCompressedOops", why: "The opposite: ZGC always uses 64-bit references, and UseCompressedOops is false under ZGC." },
+    { text: "ZGC must be enabled with -XX:+UnlockExperimentalVMOptions", why: "That was needed while ZGC was experimental (JDK 11 to 14). JEP 377 made it a product feature in JDK 15, and the unlock option is no longer needed." }
+  ]}
+>
+
+Spot the bug. A JDK 21 deployment's start script says: `java -Xmx8g -XX:+UseZGC -jar bookshelf.jar   # use the new generational ZGC from JEP 439`. What's wrong?
+
+</Quiz>
+
+<Quiz
+  id="zgc-int-field"
+  options={[
+    { text: "Yes: every field load goes through the load barrier", why: "Only reference loads. An int can't point to a moved object." },
+    { text: "No: load barriers apply only to loads of references from the heap", correct: true, why: "Book.pages is an int; reading it is a plain load from the object's current address, which the thread already has." },
+    { text: "Only if the Book is in a page being relocated", why: "Even then: to read pages, the thread first had to load a reference to the Book, and that load went through the barrier." },
+    { text: "Only in non-generational mode", why: "Neither mode puts barriers on primitive loads." }
+  ]}
+>
+
+A thread already holds a reference `b` to a `Book` in a register and executes `int p = b.pages;`. Under Generational ZGC, does this load go through a load barrier?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How can ZGC move objects without stopping the application?" level="Senior" followUp="Why did Generational ZGC add store barriers?">
+
+With colored pointers and load barriers (HotSpot's design; the JVM specification leaves GC algorithms to implementations). Every reference stored in a heap field carries metadata bits next to the address; in JDK 21's Generational ZGC they're the low 16 bits (remapped, marked, finalizable, remembered). The JIT and interpreter put a load barrier on every reference load from the heap: test the bits against the current bad mask; if they're good, strip the color with a shift and continue; if not, take a slow path that looks the object up in the forwarding table of its page (relocating it right then if the GC hasn't yet), then self-heals the field with a CAS so the next load is fast. ZGC flips which bit pattern counts as good in short pauses (at mark start and at relocate start: `ZGlobalsPointers::flip_young_mark_start` and friends), which instantly makes all older pointers "bad" without touching memory. The heavy work, marking and relocation, is concurrent; the pauses are microseconds and don't grow with the heap or, since JEP 376 in JDK 16, with thread stacks. For the follow-up: a generational collector needs to know old-to-young references (a remembered set) so it can collect the young generation alone; store barriers record them as the application writes fields, and they also took over marking from the load barrier, which keeps the load barrier's fast path minimal.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Your team wants to switch a JDK 21 service from G1 to ZGC to fix latency spikes. What do you check first?" level="Mid" followUp="When would you not switch?">
+
+That the spikes really are GC pauses (the GC log or JFR pause events line up with slow requests); that we use `-XX:+UseZGC -XX:+ZGenerational` (on JDK 21, `UseZGC` alone is the non-generational mode); that the heap has headroom, because ZGC needs room to allocate during a concurrent cycle and otherwise threads stall (`Allocation Stall` lines, `jdk.ZAllocationStall` events); memory, because ZGC disables compressed oops, so references take 8 bytes; and CPU, because barriers and concurrent GC threads cost throughput. Then measure request latency and throughput against the G1 baseline in staging, changing one thing at a time, and update monitoring for the new MXBean names. For the follow-up: not when the job is throughput-bound (batch), when the spikes aren't GC (lock contention, I/O, safepoints for other reasons), or when memory is tight and G1 with a tuned pause target already meets the goal.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Report the collector from inside the service">
+
+Ashwin wants Bookshelf's `/health` endpoint to report which collector the JVM runs, including the ZGC mode on JDK 21, so that a wrongly configured deployment shows up on the dashboard. Write a small program that prints the active collector (and, for ZGC, whether it's generational) and the names of its `GarbageCollectorMXBean`s. Run it with `-XX:+UseZGC -XX:+ZGenerational`.
+
+<Hint n={1}>The `java.lang.management` API gives you `GarbageCollectorMXBean` names, which differ per collector and per ZGC mode (look at `CollectorCatalog`'s output). That works, but it relies on names that may change between releases.</Hint>
+
+<Hint n={2}>HotSpot also exposes the final value of every `-XX` flag through `com.sun.management.HotSpotDiagnosticMXBean.getVMOption(name)`, including where it came from (`getOrigin()`: default, ergonomic, command line…). Check `UseSerialGC`, `UseParallelGC`, `UseG1GC`, `UseZGC`, `UseShenandoahGC`, and for ZGC `ZGenerational`.</Hint>
+
+<Solution>
+
+<CodeExample src="jvm/garbage-collection/zgc-and-low-latency-collection/WhichCollector.java" output />
+
+The flag check finds `UseZGC=true` and `ZGenerational=true`, set at `VM_CREATION` (on the command line), and the beans confirm the generational mode by name (`ZGC Minor Cycles` … `ZGC Major Pauses`). Without `-XX:+ZGenerational` the same program on JDK 21 would print `ZGC (non-generational)` and the beans `ZGC Cycles` and `ZGC Pauses`. Note the trade-off: `HotSpotDiagnosticMXBean` is HotSpot-specific (it's in `com.sun.management`, not `java.lang.management`), and on JDK 24+ the `ZGenerational` option is obsolete, so a production version should handle the option being absent (`getVMOption` throws `IllegalArgumentException` for an unknown flag).
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Book b = result.book;   // a request thread, Generational ZGC (JDK 21), just after Pause Relocate Start`}>
+
+1. **Bytecode:** `getfield SearchResult.book`, a load of a reference field from the heap.
+2. **Barrier fast path (HotSpot, inlined by the JIT or generated for the interpreter):** load the 64-bit field; `tst` it against the thread's current load-bad mask. The relocate-start pause just flipped the good color, and this Book's page is in the relocation set, so a bad bit is set: fast path fails.
+3. **Slow path (`ZBarrier::barrier` → `make_load_good` → `relocate_or_remap`):** look up the object's old offset in its page's forwarding table. If a GC thread already copied it, take the new address; if not, this thread copies it into a fresh page and installs the forwarding entry.
+4. **Self-heal:** color the new address with the current good bits and CAS it into `result.book`. If another thread healed it first, accept their value.
+5. **Uncolor:** shift the metadata away; `b` holds a plain address in a register.
+6. **Later:** every following load of `result.book` takes the fast path. When the cycle ends and the old page has no live objects left, its memory is reused. Your Java code saw a normal field read.
+
+</TraceThisLine>
+
+<Summary>
+
+- Serial, Parallel and G1 stop the world to move objects, so pauses grow with the live data they copy. **Concurrent compaction** moves objects while threads run; the problem is threads loading stale addresses.
+- **ZGC** solves it with **colored pointers** (metadata bits in each heap reference; in JDK 21's Generational ZGC the low 16 bits `RRRRMMmmFFrr0000`) and a **load barrier** on every reference load (fast path: test, branch, shift; slow path: forward or relocate, then self-heal with CAS). Generational ZGC adds **store barriers** for the remembered set and marking.
+- JDK 21 ships two ZGCs (`gc/x` and `gc/z`). Use **`-XX:+UseZGC -XX:+ZGenerational`** on JDK 21; generational became the default in **JDK 23** (JEP 474) and the only mode in **JDK 24** (JEP 490). CMS was deprecated in JDK 9 and removed in JDK 14; Shenandoah is in some builds (including this Homebrew JDK 21), not in Oracle's.
+- Measured on one workload: longest pauses of tens of ms for Serial, Parallel and G1, hundredths of a ms for ZGC and about a tenth for Shenandoah, but fewer requests served by the low-pause collectors. A concurrent collector's failure mode is the **allocation stall**; it needs heap headroom, and ZGC also gives up compressed oops.
+- All of this is HotSpot 21 behaviour; the JVM specification leaves the collector entirely to the implementation.
+
+</Summary>
+
+</Layer>

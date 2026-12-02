@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ClassIdentity.java",
+  "command": "javac ClassIdentity.java   (JDK 21.0.11)\n$ java -cp <classes> ClassIdentity   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:39.549Z",
+  "exitCode": 0,
+  "stdout": "names:   ClassIdentity$Book | ClassIdentity$Book | ClassIdentity$Book\nloaders: app | isolated | isolated-2\nsame class? app==isolated: false, isolated==isolated-2: false\nbook instanceof Book? false\nits title, called reflectively: Dune\ncast failed: class ClassIdentity$Book cannot be cast to class ClassIdentity$Book (ClassIdentity$Book is in unnamed module of loader 'isolated' @…; ClassIdentity$Book is in unnamed module of loader 'app')\n",
+  "stderr": "",
+  "nondeterministic": false
+}

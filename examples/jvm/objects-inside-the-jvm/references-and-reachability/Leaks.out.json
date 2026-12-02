@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/references-and-reachability/Leaks.java",
+  "command": "javac Leaks.java   (JDK 21.0.11)\n$ java -cp <classes> Leaks   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:40:14.490Z",
+  "exitCode": 0,
+  "stdout": "1. closed BookPage, listener still registered: still reachable (leak)\n   after removing the listener:                collected\n2. Report, its inner Cleanup kept in JOBS:     still reachable (leak)\n   with a static nested class instead:          collected\n3. ThreadLocal value after the task finished:  still reachable (leak)\n   after BUFFER.remove() on that thread:        collected\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "System.gc() is only a request; on HotSpot 21 with G1 it collects in practice, but the specification doesn't promise it"
+}

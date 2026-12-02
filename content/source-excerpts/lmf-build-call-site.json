@@ -1,0 +1,120 @@
+{
+  "id": "lmf-build-call-site",
+  "file": "java/lang/invoke/InnerClassLambdaMetafactory.java",
+  "from": 220,
+  "to": 246,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/invoke/InnerClassLambdaMetafactory.java#L220-L246",
+  "rows": [
+    {
+      "line": 220,
+      "text": "CallSite buildCallSite() throws LambdaConversionException {"
+    },
+    {
+      "line": 221,
+      "text": "    final Class<?> innerClass = spinInnerClass();"
+    },
+    {
+      "line": 222,
+      "text": "    if (factoryType.parameterCount() == 0 && disableEagerInitialization) {"
+    },
+    {
+      "line": 223,
+      "text": "        try {"
+    },
+    {
+      "line": 224,
+      "text": "            return new ConstantCallSite(caller.findStaticGetter(innerClass, LAMBDA_INSTANCE_FIELD,"
+    },
+    {
+      "line": 225,
+      "text": "                                                                factoryType.returnType()));"
+    },
+    {
+      "line": 226,
+      "text": "        } catch (ReflectiveOperationException e) {"
+    },
+    {
+      "line": 227,
+      "text": "            throw new LambdaConversionException("
+    },
+    {
+      "line": 228,
+      "text": "                    \"Exception finding \" + LAMBDA_INSTANCE_FIELD + \" static field\", e);"
+    },
+    {
+      "line": 229,
+      "text": "        }"
+    },
+    {
+      "line": 230,
+      "text": "    } else {"
+    },
+    {
+      "line": 231,
+      "text": "        try {"
+    },
+    {
+      "line": 232,
+      "text": "            MethodHandle mh = caller.findConstructor(innerClass, constructorType);"
+    },
+    {
+      "line": 233,
+      "text": "            if (factoryType.parameterCount() == 0) {"
+    },
+    {
+      "line": 234,
+      "text": "                // In the case of a non-capturing lambda, we optimize linkage by pre-computing a single instance"
+    },
+    {
+      "line": 235,
+      "text": "                Object inst = mh.asType(methodType(Object.class)).invokeExact();"
+    },
+    {
+      "line": 236,
+      "text": "                return new ConstantCallSite(MethodHandles.constant(interfaceClass, inst));"
+    },
+    {
+      "line": 237,
+      "text": "            } else {"
+    },
+    {
+      "line": 238,
+      "text": "                return new ConstantCallSite(mh.asType(factoryType));"
+    },
+    {
+      "line": 239,
+      "text": "            }"
+    },
+    {
+      "line": 240,
+      "text": "        } catch (ReflectiveOperationException e) {"
+    },
+    {
+      "line": 241,
+      "text": "            throw new LambdaConversionException(\"Exception finding constructor\", e);"
+    },
+    {
+      "line": 242,
+      "text": "        } catch (Throwable e) {"
+    },
+    {
+      "line": 243,
+      "text": "            throw new LambdaConversionException(\"Exception instantiating lambda object\", e);"
+    },
+    {
+      "line": 244,
+      "text": "        }"
+    },
+    {
+      "line": 245,
+      "text": "    }"
+    },
+    {
+      "line": 246,
+      "text": "}"
+    }
+  ]
+}

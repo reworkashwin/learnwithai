@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ContextLoaderPool.java",
+  "command": "javac ContextLoaderPool.java   (JDK 21.0.11)\n$ java -cp <classes> ContextLoaderPool   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:40.975Z",
+  "exitCode": 0,
+  "stdout": "shop task runs with:  webapp-shop\nadmin task runs with: webapp-shop   <- still the shop's loader\nwell-behaved task runs with: webapp-shop\nnext task runs with:  app   <- restored\n",
+  "stderr": "",
+  "nondeterministic": false
+}

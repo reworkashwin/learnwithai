@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/TraceDepth.java",
+  "command": "javac TraceDepth.java   (JDK 21.0.11)\n$ java -XX:MaxJavaStackTraceDepth=50 -cp <classes> TraceDepth   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:57.791Z",
+  "exitCode": 0,
+  "stdout": "frames recorded in the stack trace: 50\n",
+  "stderr": "",
+  "nondeterministic": false
+}

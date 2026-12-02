@@ -1,0 +1,15 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/LongVsBoxed.java",
+  "command": "javac -cp <jol jars> LongVsBoxed.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> LongVsBoxed | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:28.671Z",
+  "exitCode": 0,
+  "stdout": "[J@4b67cf4dd footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         1      8016      8016   [J\n         1                8016   (total)\n\n\n[Ljava.lang.Long;@1ed4004bd footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         1      4016      4016   [Ljava.lang.Long;\n      1000        24     24000   java.lang.Long\n      1001               28016   (total)\n\n\n\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "JOL names each root object with its identity hash code ([J@…, [Ljava.lang.Long;@…), which can differ between runs"
+}

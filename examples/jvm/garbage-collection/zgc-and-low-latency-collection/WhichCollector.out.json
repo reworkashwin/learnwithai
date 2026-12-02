@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/zgc-and-low-latency-collection/WhichCollector.java",
+  "command": "javac WhichCollector.java   (JDK 21.0.11)\n$ java -XX:+UseZGC -XX:+ZGenerational -cp <classes> WhichCollector   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:00:13.739Z",
+  "exitCode": 0,
+  "stdout": "collector: ZGC (generational), set by VM_CREATION\nbean: ZGC Minor Cycles, collections so far: 0\nbean: ZGC Minor Pauses, collections so far: 0\nbean: ZGC Major Cycles, collections so far: 0\nbean: ZGC Major Pauses, collections so far: 0\n",
+  "stderr": "",
+  "nondeterministic": false
+}

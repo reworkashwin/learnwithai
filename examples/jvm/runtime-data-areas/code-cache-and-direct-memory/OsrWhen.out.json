@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/OsrWhen.java",
+  "command": "javac OsrWhen.java   (JDK 21.0.11)\n$ java -XX:+PrintCompilation -cp <classes> OsrWhen | grep -E 'OsrWhen::restock|^starting|^total'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:47.965Z",
+  "exitCode": 0,
+  "stdout": "starting call 0\nstarting call 10\nstarting call 20\nstarting call 30\nstarting call 40\nstarting call 50\nstarting call 60\n19   84 %     3       OsrWhen::restock @ 4 (25 bytes)\nstarting call 70\n19   85       3       OsrWhen::restock (25 bytes)\nstarting call 80\nstarting call 90\nstarting call 100\n19   86 %     4       OsrWhen::restock @ 4 (25 bytes)\n20   84 %     3       OsrWhen::restock @ 4 (25 bytes)   made not entrant\n20   87       4       OsrWhen::restock (25 bytes)\n21   85       3       OsrWhen::restock (25 bytes)   made not entrant\ntotal: 59940000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "compilation runs on background threads, so where its log line lands between the \"starting call\" lines varies"
+}

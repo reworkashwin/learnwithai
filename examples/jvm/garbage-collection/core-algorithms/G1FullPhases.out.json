@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/core-algorithms/G1FullPhases.java",
+  "command": "javac G1FullPhases.java   (JDK 21.0.11)\n$ java -XX:+UseG1GC -Xmx64m -Xlog:gc,gc+phases -cp <classes> G1FullPhases | grep -E 'Using|Pause|Phase [0-9]|kept'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:43.245Z",
+  "exitCode": 0,
+  "stdout": "[0.003s][info][gc] Using G1\n[0.049s][info][gc       ] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 24M->3M(64M) 2.285ms\n[0.051s][info][gc,phases] GC(1) Phase 1: Mark live objects 0.482ms\n[0.051s][info][gc,phases] GC(1) Phase 2: Prepare compaction 0.034ms\n[0.052s][info][gc,phases] GC(1) Phase 3: Adjust pointers 1.004ms\n[0.053s][info][gc,phases] GC(1) Phase 4: Compact heap 0.885ms\n[0.053s][info][gc,phases] GC(1) Phase 5: Reset Metadata 0.207ms\n[0.053s][info][gc       ] GC(1) Pause Full (System.gc()) 21M->5M(20M) 2.877ms\nkept 4000 pages\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the number of young collections, heap sizes and timings vary between runs"
+}

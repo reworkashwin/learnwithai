@@ -1,0 +1,761 @@
+<Layer n={1} title="Two programs, two machines, and no shared language">
+
+<Scenario title="The mobile app that needs one book">
+
+Meera is building the Bookshelf **mobile app**. When a user taps a book, the app must show its title and page count. That information lives in the Bookshelf **Java application**, running on a computer in a data center hundreds of kilometres away.
+
+From earlier lessons you know the network can give two programs a **<Term id="tcp">TCP</Term> connection**: a reliable pipe that carries bytes from one machine to the other, in order, without losing any. Meera opens a connection to the Java app's <Term id="port">port</Term>… and then stops. *What bytes should she actually send?*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Here are the questions both sides must agree on <em>before</em> any byte is sent:
+<ol>
+<li><strong>What do you want?</strong> Read something, create something, delete something?</li>
+<li><strong>Which thing?</strong> Book 42? All books? A user's cart?</li>
+<li><strong>Extra information:</strong> what format can I read (JSON? HTML?), who am I, which language do I prefer?</li>
+<li><strong>Where does my message end?</strong> TCP is just a stream of bytes, with no built-in "end of message" marker.</li>
+<li><strong>Did it work?</strong> The reply needs a clear success or failure signal, not just data.</li>
+<li><strong>What format is the answer in</strong>, and how long is it?</li>
+</ol>
+If every app and every server invented its own answers, nothing would work together: a Swift app, a browser and a Java server would each speak a different "language".
+</>}>
+
+Imagine you have a raw byte pipe to the server and nothing else. Before you send anything, what questions do you and the server need to agree on? Try to list at least four.
+
+</ThinkFirst>
+
+TCP solves *delivery*: the bytes arrive intact and in order. It says nothing about what the bytes **mean**. For that, both sides need a shared set of rules: a <Term id="protocol">protocol</Term>.
+
+For the web, that protocol is **<Term id="http">HTTP</Term>**, the Hypertext Transfer Protocol. Your browser speaks it, Meera's app speaks it, `curl` speaks it, and every Spring Boot REST API you'll build later speaks it. This lesson shows you what HTTP looks like on the wire, byte by byte, and how Java sends and receives it.
+
+<History title="Where HTTP came from">
+
+HTTP was created by Tim Berners-Lee at CERN around 1990 to fetch hypertext pages. The first version was one line: `GET /page`. HTTP/1.0 (1996, [RFC 1945](https://www.rfc-editor.org/rfc/rfc1945)) added headers and status codes. HTTP/1.1 (1997, first as [RFC 2068](https://www.rfc-editor.org/rfc/rfc2068), today defined in [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112)) added the mandatory `Host` header and connections that stay open for several requests. HTTP/2 (2015, [RFC 7540](https://www.rfc-editor.org/rfc/rfc7540), now RFC 9113) and HTTP/3 (2022, [RFC 9114](https://www.rfc-editor.org/rfc/rfc9114)) changed **how the bytes travel**, but kept the **same meaning**. That's why learning HTTP/1.1's plain text teaches you all of them.
+
+</History>
+
+</Layer>
+
+<Layer n={2} title="The idea: an order slip and a reply slip">
+
+<Analogy
+  title="Ordering at a busy restaurant"
+  breaks={<>A real waiter remembers you between orders. HTTP doesn't: each request must carry everything the server needs, because the protocol itself keeps no memory of previous requests (it's stateless). Also, the "slip" is only text in HTTP/1.1. HTTP/2 and HTTP/3 send the same information as compact binary frames.</>}
+>
+
+You don't shout random words at the kitchen. You fill in an **order slip** with a fixed layout:
+
+1. **First line:** *what* you want and *which* dish: "ORDER table 7 · Masala Dosa".
+2. **Notes:** "no onions", "extra chutney", "allergic to nuts", each on its own line.
+3. **A blank line** so the cook knows the notes have ended.
+4. **Anything attached** (rarely needed for an order).
+
+The kitchen answers with a **reply slip** in the same layout: a first line saying how it went ("READY" or "SORRY, SOLD OUT"), notes ("served hot", "contains dairy"), a blank line, and then the food itself.
+
+</Analogy>
+
+HTTP works the same way. There are exactly two kinds of message:
+
+- A **request**, sent by the **<Term id="client">client</Term>**, the program that starts the conversation (Meera's app, a browser, Java code).
+- A **response**, sent back by the **<Term id="server">server</Term>**, the program that waits for requests and answers them (the Bookshelf Java app).
+
+Each one has the same four parts:
+
+| Part | In a request | In a response |
+|---|---|---|
+| **First line** (start-line) | Method + target + version: `GET /books/42 HTTP/1.1` | Version + status: `HTTP/1.1 200 OK` |
+| **Header fields** | Extra details: `Host`, `Accept`… | Extra details: `Content-Type`, `Content-Length`… |
+| **Empty line** | "Headers are over" | "Headers are over" |
+| **Body** (optional) | Data you send, e.g. a new book as JSON | The data you asked for |
+
+<Sequence
+  participants={["Client (Meera's app)", "Server (Bookshelf)"]}
+  messages={[
+    { from: "Client (Meera's app)", to: "Server (Bookshelf)", label: "Request: GET /books/42", detail: "\"Give me book 42, as JSON please\"" },
+    { from: "Server (Bookshelf)", to: "Client (Meera's app)", label: "Response: 200 OK + the book", detail: "\"Here it is: {\"id\":42,\"title\":\"Dune\"…}\"" }
+  ]}
+  caption="One request, one response. The client always speaks first, and the server only ever answers."
+  fidelityNote="Simplified: the TCP connection set-up and tear-down are shown in Layer 5."
+/>
+
+<Recap>
+
+- TCP moves bytes; **HTTP gives those bytes meaning**.
+- The client sends a **request**; the server sends back a **response**. That's the whole conversation pattern.
+- Both messages have the same shape: **first line, headers, empty line, optional body**.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What developers write, and what they get back">
+
+You use HTTP every day without seeing it. Typing `bookshelf.com/books/42` into a browser makes the browser send a `GET` request and render the response. In Java, the standard way to be a client is `java.net.http.HttpClient`. For a quick server, the JDK even ships a small built-in one, `com.sun.net.httpserver.HttpServer`.
+
+Here's a complete program that runs **both**: a tiny Bookshelf server, and a client that asks it for book 42 and then for book 999, which doesn't exist. The server prints every header the client really sent.
+
+<ThinkFirst answer={<>
+Book 42 comes back with <strong>200</strong> and the JSON. Book 999 comes back with <strong>404</strong> ("Not Found") and an error body. And the surprise: Java's HttpClient sent only <strong>three</strong> headers: our own <code>Accept</code>, plus a <code>Host</code> and a <code>User-agent</code> that it added by itself. Look at the real output below.
+</>}>
+
+What status number do you expect for `/books/999`? And how many headers do you think Java's `HttpClient` sends when we only asked it to add `Accept`?
+
+</ThinkFirst>
+
+<CodeExample src="networking/http/what-http-is/JavaHttpClientDemo.java" output />
+
+Reading it line by line:
+
+- **`SERVER: GET /books/42 HTTP/1.1`**: the server saw the request's first line: the **method** `GET`, the **target** `/books/42`, and the protocol **version**.
+- **`Accept: application/json`**: our own header, meaning "I'd like JSON back".
+- **`Host: …`** and **`User-agent: Java-http-client/21.0.11`**: added by `HttpClient` automatically. HTTP/1.1 *requires* a `Host` header (more on that in Layer 4). `User-Agent` tells the server what software is calling. The JDK server prints the name as `User-agent` because it rewrites header names into one capitalization style; that's allowed, because header names are case-insensitive.
+- **`CLIENT: status 200`**: the response's <Term id="status-code">status code</Term>. `200` means OK.
+- **`status 404`**: "Not Found". The server is fine; the thing you asked for doesn't exist.
+- **`Content-Type application/json`**: a response <Term id="http-header">header</Term> telling the client how to read the body.
+
+Notice what you **didn't** have to write: no byte counting, no line endings, no parsing. The APIs did it all. In Layer 5 we'll throw the APIs away and do every part by hand, to see what they're hiding.
+
+<WhatIf q="we remove .version(HTTP_1_1)?">
+
+Without it, `HttpClient` prefers HTTP/2 (per its Javadoc). Here is the same request with the version line removed, against the same JDK server:
+
+<CodeExample src="networking/http/what-http-is/DefaultVersionDemo.java" output />
+
+Read it line by line:
+
+- **`preferred version HTTP_2`**: an unpinned client wants HTTP/2.
+- **The header names**: two new ones appear, `Upgrade` (with the value `h2c`, "HTTP/2 over plain TCP") and `Http2-settings`, plus a `Connection` header whose value, `Upgrade, HTTP2-Settings`, tells any proxy in between that those two headers are only for this one hop. The client sent an ordinary HTTP/1.1 request and *asked* the server to switch to HTTP/2.
+- **No `Accept` this time**: that's not because of the version. This demo simply doesn't call `.header("Accept", …)`, and `HttpClient` doesn't add an `Accept` header on its own.
+- **`version actually used HTTP_1_1`**: the JDK's built-in server doesn't speak HTTP/2, so it ignored the offer and answered in HTTP/1.1, and the client simply carried on.
+
+We pin HTTP/1.1 in the main demo so the server's header list stays short and the messages stay plain text, which is what we want to study. The meaning of the exchange would be the same either way (Layer 8).
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={4} title="Inside the messages: the exact format">
+
+### Where HTTP sits
+
+HTTP doesn't move bytes by itself. It's a layer on top of others, each solving one problem:
+
+| Layer | Its one job | In our example |
+|---|---|---|
+| **HTTP** | What the bytes *mean*: requests, responses, status codes | `GET /books/42 HTTP/1.1` |
+| **TCP** | Deliver a reliable, ordered stream of bytes between two programs | the connection to port 80 (or any port) |
+| **IP** | Route small packets from one machine to another across networks | 127.0.0.1 → 127.0.0.1 here |
+| **Link / physical** | Move bits over Wi-Fi, cable, fibre | your network card |
+
+When a Java program writes an HTTP request into a <Term id="socket">socket</Term>, TCP and IP (inside the operating system) take care of everything below. HTTP's default port is **80**, and HTTPS's is **443**, which is why browsers don't make you type them.
+
+### The message format, from the standard
+
+<Spec source={{ label: "RFC 9112 §2.1 Message Format", url: "https://www.rfc-editor.org/rfc/rfc9112#section-2.1" }}>
+
+An HTTP/1.1 message is a **start-line**, then zero or more **header field lines**, then an **empty line**, then an optional **message body**. Every line before the body ends with **CRLF**. The start-line is a **request-line** for requests and a **status-line** for responses.
+
+</Spec>
+
+**<Term id="crlf">CRLF</Term>** means two invisible bytes: *carriage return* (13) and *line feed* (10), written `\r\n` in Java. They come from typewriters: return the carriage to the left, feed the paper up one line. HTTP/1.1 uses them as its line ending, and a line containing **only** CRLF is the empty line that ends the headers.
+
+Here's a real request, exactly as the server in Layer 5 received it. Each line is labeled with its part, and the `\r\n` tags show the CRLF bytes:
+
+<HttpMessage
+  title="Request"
+  from="sent by the client"
+  raw={"GET /books/42 HTTP/1.1\r\nHost: bookshelf.local\r\nAccept: text/plain\r\nConnection: close\r\n\r\n"}
+/>
+
+- **Request-line:** `method SP request-target SP HTTP-version`, separated by single spaces (SP). `GET` is the method, `/books/42` is the target, and `HTTP/1.1` is the version. Methods are **case-sensitive**: `GET` works, `get` is a different (unknown) method.
+- **Header fields:** `Name: value`. Names are **case-insensitive** (`Host`, `host` and `HOST` are the same header).
+- **`Host`** is mandatory in HTTP/1.1. One server machine often hosts many websites, and `Host` says which one you mean. A server **must** reply `400 Bad Request` to an HTTP/1.1 request without it (RFC 9112 §3.2).
+- **The empty line:** how the server knows the headers are finished. This request has no body.
+
+And the response:
+
+<HttpMessage
+  title="Response"
+  from="sent by the server"
+  raw={"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Length: 32\r\nConnection: close\r\n\r\nDune by Frank Herbert, 412 pages"}
+/>
+
+- **Status-line:** `HTTP-version SP status-code SP reason-phrase`. `200` is the machine-readable part; `OK` is just a human-friendly phrase.
+- **`Content-Type`:** what the body is (plain text, encoded as UTF-8).
+- **`Content-Length: 32`:** how many **bytes** the body has. Remember question 4 from Layer 1: TCP has no "end of message". This header is one of the ways the client knows exactly where the body ends.
+- **`Connection: close`:** "I'll close the connection after this response." Without it, HTTP/1.1 keeps the connection open for more requests by default.
+- **The body:** the actual data.
+
+<Recap>
+
+- HTTP rides on TCP, which rides on IP. HTTP's job is **meaning**, not delivery.
+- Message = start-line, headers, **empty line**, optional body. Lines end with **CRLF** (`\r\n`).
+- Requests start with `METHOD target VERSION`; responses start with `VERSION status reason`.
+- `Host` is required in HTTP/1.1; `Content-Length` tells the reader where the body ends.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="A whole exchange, byte by byte, with raw sockets">
+
+Now we'll drop the friendly APIs and do it the way the first web servers did: a server and a client exchanging HTTP **by hand** over a real TCP connection on your own machine. Both run in one program so you can see both sides. Each step explains **what happens**, **why**, **what changed**, and **what to notice**.
+
+<StepThrough title="Executing RawHttpExchange.main" src="networking/http/what-http-is/RawHttpExchange.java">
+
+<Frame title="The server opens a listening socket" lines="21-22">
+
+**What happens:** `new ServerSocket(0, 50, loopback)` asks the operating system to reserve a port on this machine and start listening for connections. Port `0` means "pick any free port for me". `50` is the **backlog**: how many connections may wait in a queue before the program has accepted them. That queue exists because the operating system, not Java, completes TCP's opening handshake. A client can be fully connected while our code hasn't called `accept()` yet. The OS holds that finished connection in the queue, and `accept()` just takes the next one out. (The OS may adjust the number; it's a hint.)
+
+**Why:** A client can only connect to something that is listening. Real servers listen on well-known ports (80 for HTTP); we let the OS choose so the example never clashes with anything else on your machine.
+
+**What changed:** The machine now has a **listening socket** on some port, on the loopback address (127.0.0.1, "this same computer").
+
+**Notice:** Nothing HTTP-specific has happened yet. A `ServerSocket` just accepts TCP connections; it has no idea what language will be spoken on them.
+
+<Sequence participants={["Client", "Operating system (TCP)", "Server thread"]} messages={[{ from: "Server thread", to: "Server thread", label: "listen on a free port", kind: "self" }]} />
+
+</Frame>
+
+<Frame title="The server thread waits in accept()" lines="24-25,49">
+
+**What happens:** We start a second *thread*, a second path of execution running at the same time as `main`, to play the server. Its first call is `server.accept()`, which **waits** until a client connects.
+
+**Why:** A server spends most of its life waiting. `accept()` blocks (pauses the thread) until a connection arrives, so the server uses no effort while there's nothing to do.
+
+**What changed:** The server thread is paused inside `accept()`. `main` continues to the client code.
+
+**Notice:** Layer 7 shows a surprising detail: Java reports this waiting (platform) thread as `RUNNABLE`, not `WAITING`.
+
+<Sequence participants={["Client", "Operating system (TCP)", "Server thread"]} messages={[{ from: "Server thread", to: "Server thread", label: "accept(): waiting…", kind: "self" }]} />
+
+</Frame>
+
+<Frame title="The client connects; accept() returns" lines="51,25">
+
+**What happens:** `new Socket(address, port)` connects to the server. The operating systems perform TCP's opening exchange (the "three-way handshake", covered in the TCP lesson) and put the finished connection in the listening socket's backlog queue. The server's `accept()` takes it from the queue, wakes up and returns a `Socket` named `conn`, the server's end of this one connection.
+
+**Why:** HTTP/1.1 needs a TCP connection before any HTTP text can be sent. Opening it is the TCP layer's job, not HTTP's.
+
+**What changed:** There's now a **connection**: two sockets, one in each thread, joined by a byte pipe in each direction.
+
+**Notice:** Still no HTTP. Everything so far is the same for *any* TCP protocol: email, databases, chat.
+
+<Sequence
+  participants={["Client", "Operating system (TCP)", "Server thread"]}
+  messages={[
+    { from: "Client", to: "Operating system (TCP)", label: "connect", kind: "control", detail: "TCP handshake: SYN, SYN-ACK, ACK" },
+    { from: "Operating system (TCP)", to: "Server thread", label: "accept() returns conn", kind: "control" }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="The client writes 88 bytes of HTTP request" lines="52-58">
+
+**What happens:** The client builds the request as a `String` (start-line, three headers, empty line), converts it to bytes with `getBytes(US_ASCII)`, writes them into the socket's output stream, and calls `flush()` to push them out now.
+
+**Why:** A socket carries **bytes**, not Java strings. HTTP/1.1's start-line and headers are plain ASCII text, so each character becomes exactly one byte: 24 + 23 + 20 + 19 + 2 = **88 bytes**.
+
+**What changed:** 88 bytes are travelling through the connection (or already waiting in the server's receive buffer).
+
+**Notice:** The final `\r\n` on its own is the **empty line**. Without it, the server could never know the headers had ended. The next step shows why.
+
+<HttpMessage title="Request bytes" from="client → server" raw={"GET /books/42 HTTP/1.1\r\nHost: bookshelf.local\r\nAccept: text/plain\r\nConnection: close\r\n\r\n"} />
+
+</Frame>
+
+<Frame title="The server reads until it sees the empty line" lines="26-33">
+
+**What happens:** The server reads **one byte at a time** into a buffer and stops when the buffer ends with `\r\n\r\n`: the CRLF closing the last header, followed by the CRLF of the empty line. Then it prints what it got.
+
+**Why:** TCP delivers a stream with no message boundaries. The bytes might arrive all at once, or in several pieces. The *protocol* defines the boundary: the headers end at the first empty line.
+
+Why **one byte** at a time, instead of grabbing a big chunk? Because the server must not read **past** the empty line. If the request had a body, the bytes right after `\r\n\r\n` would belong to it, and a big `read()` could swallow some of them into the header buffer by accident. Reading byte by byte is slow but can never overshoot. Real servers read big chunks into a buffer and then split it at the boundary themselves.
+
+**What changed:** The server knows the whole request: method `GET`, target `/books/42`, its headers, and no body.
+
+**Notice:** If the client had forgotten that final empty line, this loop would wait **forever**: the server can't tell "the client is slow" from "the client is done". Real servers use timeouts for exactly this reason (Networking in Java chapter).
+
+<Sequence
+  participants={["Client", "Operating system (TCP)", "Server thread"]}
+  messages={[
+    { from: "Client", to: "Server thread", label: "GET /books/42 HTTP/1.1 …(88 bytes)", kind: "request", detail: "read byte by byte until \\r\\n\\r\\n" }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="The server builds a response with Content-Length" lines="35-41">
+
+**What happens:** The server prepares the body text and a response: status-line `HTTP/1.1 200 OK`, a `Content-Type`, a `Content-Length` computed as the body's **byte** count (32), `Connection: close`, the empty line, then the body.
+
+**Why:** The client faces the same problem the server just had: where does the body end? `Content-Length` answers it in advance: "read exactly 32 more bytes after the empty line".
+
+**What changed:** A 131-byte response is ready to send.
+
+**Notice:** The code uses `body.getBytes(UTF_8).length`, not `body.length()`. For this all-ASCII text they happen to be equal, but `"Café"` has 4 characters and **5** bytes in UTF-8 (`é` takes 2). Content-Length counts **bytes**. Using the character count is a classic bug (Layer 9).
+
+<HttpMessage title="Response bytes" from="server → client" raw={"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Length: 32\r\nConnection: close\r\n\r\nDune by Frank Herbert, 412 pages"} />
+
+</Frame>
+
+<Frame title="The server writes the response and closes the connection" lines="42-45">
+
+**What happens:** The server writes the response bytes and flushes them. Then the `try`-with-resources block ends, which closes `conn`, the server's end of the connection.
+
+**Why:** We promised `Connection: close`, so after one response the server hangs up. This simple style is how HTTP/1.0 behaved by default.
+
+**What changed:** All 131 bytes are on their way, followed by a TCP close.
+
+**Notice:** One request, one response, one connection. In HTTP/1.1 the default is the opposite: keep the connection open and reuse it for the next request, saving the cost of a new handshake each time (keep-alive lesson).
+
+<Sequence
+  participants={["Client", "Operating system (TCP)", "Server thread"]}
+  messages={[
+    { from: "Server thread", to: "Client", label: "HTTP/1.1 200 OK …(131 bytes)", kind: "response", detail: "status-line, headers, empty line, 32-byte body" },
+    { from: "Server thread", to: "Operating system (TCP)", label: "close connection", kind: "control" }
+  ]}
+/>
+
+</Frame>
+
+<Frame title="The client reads everything until the connection closes" lines="60-63">
+
+**What happens:** `readAllBytes()` collects bytes until the stream ends, which happens when the server closes the connection. The client gets 131 bytes and prints them.
+
+**Why:** Because the server said `Connection: close`, "the connection closed" also means "the response is complete". (A real client would use `Content-Length` instead, so it could keep the connection open.)
+
+**What changed:** The client has the full response. `main` waits for the server thread to finish (`join()`), and both sockets are closed. The conversation is over.
+
+**Notice:** Count the parts in the real output below: 4 + 1 lines before the body, then exactly 32 bytes of body. Everything matches the format from Layer 4.
+
+</Frame>
+
+</StepThrough>
+
+### Now send your own requests
+
+Change the method, the path, the body, or add `keep-alive`, and watch the exact bytes, the byte counts and the connection's life. Try *Bytes vs characters: a body with é* to see Content-Length count bytes, not letters.
+
+<Viz id="http-request-response" />
+
+And here is the real output of the raw-socket program, with every `\r\n` made visible:
+
+<CodeExample src="networking/http/what-http-is/RawHttpExchange.java" output />
+
+<Recap>
+
+- **TCP first:** listen, accept, connect. Only then can HTTP text flow.
+- The **client speaks first**; the server reads until the **empty line** to find the end of the headers.
+- The server's **Content-Length** (in bytes) or a **closed connection** tells the client where the body ends.
+- Everything is just bytes in a pipe. HTTP is the agreement about what those bytes mean.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="How Java turns all this into objects">
+
+### Bytes in, bytes out
+
+A `Socket` gives you two plain Java streams: `getOutputStream()` to write bytes and `getInputStream()` to read them. Java doesn't know or care that the bytes are HTTP. Two language-level details decide whether your bytes are correct:
+
+- **Text ↔ bytes needs a charset.** `"GET".getBytes(StandardCharsets.US_ASCII)` turns characters into bytes; `new String(bytes, UTF_8)` turns them back. If two sides use different charsets for non-ASCII text, `é` turns into garbage. That's why responses say `charset=UTF-8`.
+- **`try`-with-resources closes sockets.** Forgetting to close a socket leaks a connection, and on a busy server that's a resource leak that eventually stops new connections.
+
+### What HttpClient and HttpServer do for you
+
+Compare the two programs in this lesson. With raw sockets, *you* had to:
+
+| Job | Raw sockets | `HttpClient` (client side) | `HttpServer` (server side) |
+|---|---|---|---|
+| Write the start-line and headers in the exact format | By hand | Done for you (`HttpRequest.newBuilder(...)`) | Done for you |
+| Add the mandatory `Host` header | By hand | Added automatically | (a client's job) |
+| Find the end of the headers (the empty line) | Your read loop | Parsed for you | Parsed for you |
+| `Content-Length` in **bytes** | By hand | Computed for request bodies by the `BodyPublishers` | **You pass it**: `sendResponseHeaders(200, body.length)`. `0` means "use chunked encoding", `-1` means "no body" |
+| Turn the status-line into a number | Parse it yourself | `response.statusCode()` | (you choose the number) |
+| Reuse connections, time out | Not at all | Built in | Keeps connections open between requests |
+| HTTP/2 | Not at all | Built in (preferred by default) | **Not supported**: HTTP/1.1 only (you saw it decline the upgrade in Layer 3) |
+
+Notice the `HttpServer` column for `Content-Length`. The server API computes nothing: it writes whatever number you hand it. Its Javadoc says that for a length greater than zero, *"that exact number of bytes must be written"*. So the bytes-versus-characters bug from this lesson is still possible there if you pass `json.length()`. The difference is that `HttpServer` refuses to write more bytes than you announced, so the mistake shows up as an exception in your handler instead of a silently broken response.
+
+This is the pattern you'll see again and again in this course: **a library or framework takes over a fiddly, error-prone protocol job**. Servlet containers like Tomcat do this for servers (Servlets module), and Spring Boot builds on top of them.
+
+<WhatIf q="the client forgets the Host header?">
+
+An HTTP/1.1 server **must** answer `400 Bad Request` (RFC 9112 §3.2). Our toy server doesn't check, which is one of many reasons not to hand-write servers for real use. `HttpClient` can't forget: it always adds `Host`.
+
+</WhatIf>
+
+<WhatIf q="Content-Length is wrong?">
+
+- **Too small:** the client stops reading early and gets a truncated body, usually **with no error at all**. On a kept-alive connection, the leftover bytes are then misread as the start of the *next* response, and everything after that is garbage. Layer 10 shows both effects in a real run.
+- **Too large:** the client keeps waiting for bytes that never come, until it times out or the connection closes. Errors like "unexpected end of stream" or "EOF reached while reading" usually trace back to this.
+
+</WhatIf>
+
+<WhatIf q="the method is written in lowercase, get?">
+
+Methods are case-sensitive, so `get` is *not* `GET`: it's a different method that nobody defined. But *who* rejects it? Here is a raw `get` request sent to the JDK's built-in server, whose handler doesn't check the method:
+
+<CodeExample src="networking/http/what-http-is/LowercaseMethod.java" output />
+
+The JDK server passed `get` straight to the handler, and the handler answered `200`. Rejecting unknown methods is the **handler's or framework's** job. RFC 9110 §9.1 says an origin server that receives *"a request method that is unrecognized or not implemented SHOULD respond with the 501 (Not Implemented) status code."* What a real server does depends on the layer that answers:
+
+- **A plain servlet on Tomcat** answers **501**. Tomcat 11.0.29's `HttpServlet.service` only knows the standard method names, and for anything else it calls `resp.sendError(HttpServletResponse.SC_NOT_IMPLEMENTED, …)` ([HttpServlet.java line 681](https://github.com/apache/tomcat/blob/11.0.29/java/jakarta/servlet/http/HttpServlet.java#L681)).
+- **Spring MVC** answers **405 Method Not Allowed** when the path exists but has no handler for that method. Spring 7.1's `FrameworkServlet` passes unknown methods on to its normal request processing (FrameworkServlet.java line 871). `RequestMappingInfoHandlerMapping` then finds a mapping for the path but not for `get`, and throws `HttpRequestMethodNotSupportedException` (line 270), which becomes a 405. For a path that doesn't exist, you get 404.
+- **A bare `HttpServer` handler** like ours checks nothing. You'd have to write `if (!exchange.getRequestMethod().equals("GET")) …` yourself.
+
+Servlets and Spring MVC each get their own module later; for now, just remember that the HTTP *rule* is fixed but each layer enforces it in its own way. <Fidelity level="impl" label="Tomcat 11.0.29 / Spring 7.1" />
+
+Header **names**, on the other hand, are case-insensitive, which is why `User-agent` and `User-Agent` are the same header.
+
+</WhatIf>
+
+<Recap>
+
+- Sockets carry **bytes**; turning text into bytes needs an explicit **charset**.
+- `HttpClient`/`HttpServer` handle the format, parsing and connection reuse. `HttpClient` also adds `Host` and computes request `Content-Length`; with `HttpServer` you still pass the response length yourself.
+- Small mistakes in hand-made HTTP (a missing empty line, a wrong length, a lowercase method) break the conversation. That's why we use libraries.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What the JVM is doing while it waits for the network">
+
+Network calls spend almost all their time **waiting**: for a client to connect, for bytes to arrive, for the other side to reply. What does that waiting look like inside the JVM? Here's a real experiment: one ordinary (platform) thread waits in `accept()` for a client that never comes. `main` waits until that thread's stack shows it is really inside `accept()`, then asks Java for the thread's **state** and prints the top of its **stack**.
+
+<CodeExample src="networking/http/what-http-is/WaitingThread.java" output />
+
+Two things to read in that output:
+
+- **The state is `RUNNABLE`**, even though the thread is doing nothing but waiting. Most people expect `WAITING` or `BLOCKED`.
+- **The stack proves where it is waiting.** Read it from the bottom up: our `ServerSocket.accept()` call goes through a few `implAccept` layers into `sun.nio.ch.NioSocketImpl.accept`, which calls `sun.nio.ch.Net.accept`, marked **`(Native Method)`**. The thread is inside a native call into the operating system, waiting there. (The state alone wouldn't prove that: a thread that has just started is `RUNNABLE` too. That's why the program checks the stack first.)
+
+<SpecVsImpl>
+<Spec source={{ label: "Java SE 21 API: Thread.State.RUNNABLE", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.State.html#RUNNABLE" }}>
+
+The Javadoc defines `RUNNABLE` as *"executing in the Java virtual machine but it may be waiting for other resources from the operating system such as processor."* `WAITING` and `BLOCKED` are reserved for waiting on **Java-level** things: locks, `wait()`, `join()`, `LockSupport.park()` and similar.
+
+</Spec>
+<Impl version="OpenJDK 21 (platform thread, Linux/macOS)" source={{ label: "OpenJDK 21 NioSocketImpl.java (accept, line 748)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/sun/nio/ch/NioSocketImpl.java#L740-L752" }}>
+
+Since JDK 13, `ServerSocket` and `Socket` are implemented by `NioSocketImpl` ([JEP 353](https://openjdk.org/jeps/353)). For a platform thread, its `accept` calls the native `Net.accept`, which blocks inside the operating system. From the JVM's point of view the thread is still executing (native) code, so it stays `RUNNABLE`.
+
+When `main` closed the server socket, the JDK didn't wait for the OS to notice. `NioSocketImpl.close()` sees that a thread is blocked in the socket, "pre-closes" the socket's **file descriptor** (the small number the operating system uses to identify an open socket or file) and **sends that thread a signal** (on Linux and macOS, `UnixDispatcher.implPreClose` → `NativeThread.signal`). That knocks the native call out of its wait, `accept()` finds the socket closed, and it throws `SocketException: Socket closed`.
+
+</Impl>
+</SpecVsImpl>
+
+<WhatIf q="the waiting thread is a virtual thread?">
+
+Virtual threads (Java 21) don't block their carrier thread in the OS. When a virtual thread's `accept()` has nothing to do, the JDK registers the socket with a poller and **parks** the virtual thread, a Java-level wait. Three words in that sentence, in plain terms:
+
+- **Carrier thread:** an ordinary platform thread that a virtual thread runs *on* while it is executing. Many virtual threads take turns on a few carriers.
+- **Poller:** a JDK-internal helper that asks the operating system "tell me when any of these sockets is ready", for many sockets at once.
+- **Park:** to pause a thread at the Java level until something wakes it up (here: the poller, when the socket is ready or closed). A parked thread uses no CPU, and a parked virtual thread doesn't occupy a carrier.
+
+So the state changes:
+
+<CodeExample src="networking/http/what-http-is/VirtualWaitingThread.java" output />
+
+Same `accept()`, same socket, but now the state is **`WAITING`**. So "network wait = `RUNNABLE`" is true for platform threads only. In a thread dump, read the stack (`accept`, `read`, `poll`) instead of trusting the state. Virtual threads are covered properly in the Concurrency module.
+
+</WhatIf>
+
+### And a client waiting for its reply?
+
+`HttpClient.send(...)` looks like a plain blocking call, but it waits differently. In OpenJDK 21 it is implemented as `sendAsync(...)` followed by `get()` on the resulting `CompletableFuture` (a `CompletableFuture` is an object standing for a result that will arrive later; calling `get()` on it parks the caller until it does) ([`HttpClientImpl.java`, lines 933–934](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.net.http/share/classes/jdk/internal/net/http/HttpClientImpl.java#L933-L934)). The actual socket work is done by a thread the client owns, its `SelectorManager`. Here a caller thread sends a request to a deliberately slow server:
+
+<CodeExample src="networking/http/what-http-is/SendWaitingDemo.java" output />
+
+The caller is **`WAITING`**: parked on a Java-level future, not inside a native call. <Fidelity level="impl" label="OpenJDK 21" />
+
+All three experiments side by side:
+
+| Waiter | Where it waits | `getState()` | Example |
+|---|---|---|---|
+| Platform thread in `accept()` | Inside a native OS call (`Net.accept`) | `RUNNABLE` | `WaitingThread` |
+| Virtual thread in `accept()` | Parked; the poller watches the socket | `WAITING` | `VirtualWaitingThread` |
+| Caller of `HttpClient.send` | Parked on a `CompletableFuture`; the SelectorManager does the I/O | `WAITING` | `SendWaitingDemo` |
+
+Why this matters in practice:
+
+- **Thread dumps lie a little.** When a production server "hangs", a thread dump may show hundreds of `RUNNABLE` platform threads that are really just waiting on the network, like `http-acceptor` above. You'll learn to read the stack (`accept`, `read`) instead of trusting the state.
+- **Every waiting thread costs memory.** A platform thread has its own stack, the same per-thread stack from the stack-vs-heap lesson. A server that dedicates one thread to each open connection pays one stack per connection, even while all of them are just waiting. That cost is why servers use thread pools and, since Java 21, **virtual threads**.
+- **Where the bytes live.** Incoming data first lands in the operating system's socket buffers (outside the JVM). `read()` copies it into a `byte[]` on the Java heap, and `new String(...)` makes another copy inside the `String` object (since JDK 9, a `String` stores its text as bytes too, one per character for Latin-1 text: "compact strings", [JEP 254](https://openjdk.org/jeps/254)) <Fidelity level="impl" label="OpenJDK 9+" />. Copying is cheap per request but adds up at high traffic, one motivation for NIO buffers.
+
+<Preview to="networking/networking-in-java/one-thread-per-connection">
+
+What happens when a thousand clients connect at once to a "one thread per connection" server, and how NIO selectors and virtual threads change the picture, is covered in the Networking in Java chapter.
+
+</Preview>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the grammar, message length, and HTTP/2 and HTTP/3">
+
+### The actual grammar
+
+RFC 9112 defines the message format precisely, in a notation called ABNF:
+
+```text
+HTTP-message   = start-line CRLF
+                 *( field-line CRLF )
+                 CRLF
+                 [ message-body ]
+
+request-line   = method SP request-target SP HTTP-version
+status-line    = HTTP-version SP status-code SP [ reason-phrase ]
+field-line     = field-name ":" OWS field-value OWS
+```
+
+Read `*( … )` as "zero or more", `[ … ]` as "optional", `SP` as one space, and `OWS` as optional whitespace. The **reason-phrase is optional**, which is why clients must never depend on the text "OK", only on the number 200.
+
+### How a reader knows where the body ends (RFC 9112 §6.3)
+
+This is the deepest problem in HTTP/1.1, and you've already seen two of its answers. In short (RFC 9112 §6.3 has a few more rules for malformed or conflicting headers), the receiver decides in this order:
+
+1. **No body by definition:** any response to a `HEAD` request, and any response with a `1xx` (informational), `204` or `304` status. These end at the empty line, whatever their headers say.
+2. **A tunnel, not a body:** a `2xx` response to a `CONNECT` request (how a client asks a proxy for a raw tunnel, for example to reach an HTTPS site). After its empty line the connection stops being HTTP at all, and the client must ignore any `Content-Length` or `Transfer-Encoding` in it.
+3. **`Transfer-Encoding: chunked`:** the body arrives in pieces, each prefixed with its size, ending with a zero-size chunk. This lets a server stream a response whose length it doesn't know in advance.
+4. **`Content-Length`:** exactly that many bytes, as in our example.
+5. **Otherwise:** a *request* has no body at all; a *response* is read until the connection closes, which is what our raw client effectively did.
+
+Getting this wrong (two disagreeing lengths, or a proxy and a server choosing differently) is the root of a whole family of security attacks called *request smuggling*. That's why servers and proxies are strict about it.
+
+### Same meaning, different wire formats
+
+Since 2022, the HTTP standards are split deliberately: **RFC 9110** defines what HTTP *means* (methods, status codes, headers), and separate documents define how each version puts it on the wire:
+
+| Version | Transport | On the wire | Main idea |
+|---|---|---|---|
+| **HTTP/1.1** (RFC 9112) | TCP | Text lines, CRLF | Responses come back one at a time, in request order, per connection; connections reused by default |
+| **HTTP/2** (RFC 9113) | TCP | **Binary frames**; headers compressed | Many requests **multiplexed** on one connection as parallel streams |
+| **HTTP/3** (RFC 9114) | **QUIC** (on UDP) | Binary frames over QUIC streams | A lost packet only delays its own stream, not all of them |
+
+Your Java code with `HttpClient`, and later Spring controllers, is mostly identical across all three. A `GET /books/42` with a `200 OK` means the same thing whichever bytes carried it. That's exactly why we learn the meaning through HTTP/1.1's readable text.
+
+<DeepDive title="Try it with curl">
+
+If you have `curl` installed, the `-v` flag prints the real request and response headers of any website. Lines starting with `>` are what curl sent; lines starting with `<` are what the server answered:
+
+```bash
+curl -v http://example.com/
+```
+
+You'll recognize every part: the request-line, `Host`, `User-Agent`, `Accept`, the status-line, `Content-Type`, `Content-Length`… Your browser's developer tools (Network tab) show the same thing for every page you load.
+
+</DeepDive>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs, limits and the mistakes they cause">
+
+**Why HTTP won:**
+
+- **Simple and readable.** You can debug it with a text dump, as we just did.
+- **Stateless.** Each request carries everything needed to answer it, so *any* server in a group can answer *any* request. This is what makes it easy to put a load balancer in front of ten servers.
+- **Universal.** Browsers, phones, servers and tools all speak it, through every firewall that allows web traffic.
+
+**What it costs:**
+
+- **Statelessness pushes work onto you.** The protocol doesn't remember who's logged in or what's in the cart. Applications add that back with **cookies, sessions and tokens** (later lessons in this chapter, and the Spring Security module).
+- **HTTP/1.1 answers one request at a time per connection.** A client *may* send several requests without waiting ("pipelining", RFC 9112 §9.3.2), but the server *"MUST send the corresponding responses in the same order that the requests were received"*, so one slow response still blocks the ones behind it. In practice browsers don't pipeline at all; they open several connections per site instead. HTTP/2's multiplexing exists to fix this.
+- **Plain HTTP is not private.** Every byte you saw today travels unencrypted; anyone on the network path could read or change it. Real sites use **HTTPS**: the same HTTP inside a TLS-encrypted connection (Security on the wire chapter).
+
+<Mistake title="Counting characters instead of bytes for Content-Length">
+
+`"Café".length()` is 4, but the UTF-8 body is **5** bytes. Always compute `Content-Length` from the encoded `byte[]`, or better, let the library do it.
+
+</Mistake>
+
+<Mistake title="Writing HTTP by hand in real code">
+
+The raw-socket server in this lesson reads one byte at a time, trusts every header, has no timeouts, handles one client and ignores the `Host` rule. It's a teaching tool. Real code uses `HttpClient` on the client side and a server framework (Tomcat, Spring Boot) on the server side. The Life before Servlets chapter shows how quickly hand-made servers fall apart.
+
+</Mistake>
+
+<Mistake title="Trusting the reason phrase or the header name's capitalization">
+
+Clients must use the **status code**; reason phrases are optional and may differ (`200 OK`, `200 Okay`, or none at all). With no phrase the status-line is `HTTP/1.1 200 ` *with* a trailing space: RFC 9112 §4 says *"A server MUST send the space that separates the status-code from the reason-phrase even when the reason-phrase is absent"*. Header names must be compared case-insensitively. Java's APIs already do this; hand-written parsers often don't.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where you'll meet HTTP as a Java developer">
+
+<Scenario title="The book titles that broke the mobile app">
+
+A week after launch, Meera's app occasionally fails for books with accented titles, like *Les Misérables*. The app's JSON parser complains that the object is never closed ("unterminated object"). Stranger still, the request *after* one of those failures sometimes fails too, with a complaint about a garbled status-line. Books with plain titles like *Dune* always work.
+
+The Bookshelf server had a hand-rolled response writer that set `Content-Length` from `title.length()`, a count of **characters**. Ashwin found it in ten minutes by running `curl -v`: the header promised one number, and one more byte followed than it promised. The fix was a single line: compute the length from the encoded bytes, or better, let the framework do it.
+
+</Scenario>
+
+Here is that bug reproduced in a real program. The buggy server sends `{"title":"Les Misérables"}` with `Content-Length` set to the character count. First Java's `HttpClient` asks for it; then a simple keep-alive client asks twice on **one** connection:
+
+<CodeExample src="networking/http/what-http-is/ContentLengthBug.java" output />
+
+Read it line by line:
+
+- **26 vs 27**: `é` is one character but two bytes in UTF-8, so the header promises one byte too few.
+- **`HttpClient: status 200, no exception`**: the client believed the header, read exactly 26 bytes and stopped. Nothing failed at the HTTP level. The body is just missing its closing `}`, which is why the app's *JSON parser*, not its HTTP library, was the first to complain.
+- **`2nd status-line as read: }HTTP/1.1 200 OK`**: the leftover `}` stayed in the connection. When the keep-alive client read the next response, that byte became the start of the "status-line", which no longer begins with `HTTP/1.1`. That's the "garbled status-line" on the next request. (OpenJDK 21's `HttpClient` closes a pooled connection if bytes arrive while it is idle; its `ConnectionPool` reports *"Data received while in pool"*. Whether the stray byte arrives before or after the next request is sent is a matter of timing, which is why the second failure only happened *sometimes*.)
+
+Where HTTP shows up in your daily work:
+
+- **Building APIs:** every Spring Boot `@RestController` method you'll write is turned into exactly these messages. `@GetMapping("/books/{id}")` matches the request-line, the returned object becomes the body, and `ResponseEntity` controls the status code and headers.
+- **Calling other services:** microservices talk to each other over HTTP with `RestClient` or `HttpClient`, so timeouts, status codes and retries become your problem.
+- **Debugging:** browser DevTools, `curl -v`, Postman and server access logs all show the start-line, the headers and the status code you can now read fluently.
+- **Infrastructure:** load balancers, API gateways and caches all read the start-line and headers you studied, to route, authenticate and cache requests.
+
+<Preview to="networking/life-before-servlets/build-your-own-http-server">
+
+At the end of this module you'll extend the raw-socket server into a tiny "real" one that handles several paths and many clients. Feeling how painful that gets is the best explanation of why Servlets and Tomcat were invented.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="http-what-blank-line"
+  options={[
+    { text: "To make the message easier for humans to read", why: "It does help readability, but its real job is structural: without it, the receiver can't find the end of the headers." },
+    { text: "It marks the end of the headers; whatever follows is the body", correct: true, why: "TCP has no message boundaries, so HTTP/1.1 defines one: the first empty line (just CRLF) ends the header section." },
+    { text: "It tells the server to close the connection", why: "Closing is controlled by Connection: close (or by the default keep-alive behavior), not by the empty line." },
+    { text: "It's optional when there's no body", why: "It's always required. Our raw server would wait forever without it." }
+  ]}
+>
+
+Why must every HTTP/1.1 request contain an empty line, even a `GET` with no body?
+
+</Quiz>
+
+<Quiz
+  id="http-what-status"
+  options={[
+    { text: "The server crashed", why: "Server errors are 5xx codes (like 500). A 404 means the server worked fine." },
+    { text: "The requested resource doesn't exist", correct: true, why: "404 Not Found: the request was understood, but there's no book 999. Status codes are covered in depth later in this chapter." },
+    { text: "The network connection failed", why: "If the network failed, there would be no response, and so no status code, at all." }
+  ]}
+>
+
+Our client asked for `/books/999` and got status `404`. What does that tell you?
+
+</Quiz>
+
+<Quiz
+  id="http-what-content-length"
+  options={[
+    { text: "Content-Length: 4", why: "That's the character count. Content-Length counts bytes, and é takes 2 bytes in UTF-8." },
+    { text: "Content-Length: 5", correct: true, why: "C, a, f are 1 byte each, and é is 2 bytes in UTF-8: 5 bytes in total." },
+    { text: "Content-Length: 8", why: "Only é needs more than one byte; ASCII characters are one byte each in UTF-8." }
+  ]}
+>
+
+A response body is the text `Café`, encoded in UTF-8. What is the correct `Content-Length`?
+
+</Quiz>
+
+<Quiz
+  id="http-what-runnable"
+  options={[
+    { text: "WAITING", why: "WAITING is for Java-level waits like Object.wait() or Thread.join(). Waiting inside the OS for network data doesn't count." },
+    { text: "BLOCKED", why: "BLOCKED means waiting to enter a synchronized block (a Java lock)." },
+    { text: "RUNNABLE", correct: true, why: "A platform thread in accept() is inside a native OS call. The Javadoc says RUNNABLE threads may be waiting for operating system resources, as the WaitingThread example showed. (A virtual thread in the same call would report WAITING.)" }
+  ]}
+>
+
+A platform thread is blocked in `serverSocket.accept()`, waiting for a client. What does `thread.getState()` report on HotSpot?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What happens, at the HTTP level, when you type a URL into the browser and press Enter?" level="Junior" followUp="Where does DNS fit in, and where does TLS fit in for HTTPS?">
+
+The browser works out the host and port from the URL, opens a TCP connection to the server (port 80 for http, 443 for https), and sends a request such as `GET /books/42 HTTP/1.1` with headers like `Host`, `User-Agent` and `Accept`, then the empty line. The server reads the request, produces a response (status-line like `HTTP/1.1 200 OK`, headers like `Content-Type` and `Content-Length`, an empty line, and the body), and the browser renders the body. For the follow-up: DNS turns the host name into an IP address before the TCP connection, and for HTTPS a TLS handshake happens on top of TCP before any HTTP bytes are sent.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What does it mean that HTTP is stateless, and how do real applications keep users logged in?" level="Mid" followUp="Doesn't a kept-alive connection make HTTP stateful?">
+
+Each request is understood on its own; the protocol keeps no memory of earlier requests. That makes scaling easy, because any server can handle any request. Applications put state back on top: the server sends a cookie (a session ID or a token), the browser includes it in every later request, and the server uses it to look up or verify who the user is.
+
+For the follow-up: no. Keep-alive only reuses the TCP connection to save handshakes. Each request on it must still carry everything needed to understand it (including the cookie), and the server must not assume two requests on one connection come from the same user. A proxy may well send requests from different users over one connection.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How does an HTTP/1.1 client know where a response body ends?" level="Senior" followUp="What goes wrong if a server announces a Content-Length that is too small?">
+
+In order (RFC 9112 §6.3): some responses have no body by definition (responses to `HEAD`, and `1xx`, `204`, `304` responses); a `2xx` response to `CONNECT` turns the connection into a tunnel; otherwise `Transfer-Encoding: chunked` means read size-prefixed chunks until a zero-size chunk; otherwise `Content-Length` gives the exact byte count; otherwise the body ends when the server closes the connection. Disagreements between these rules across proxies and servers are the basis of request-smuggling attacks, which is why compliant implementations reject ambiguous messages.
+
+For the follow-up: the client stops early and gets a truncated body, typically with no HTTP-level error, so the failure shows up later (for example in a JSON parser). The unread bytes stay on the connection and corrupt the next response on it, as `ContentLengthBug` showed with `}HTTP/1.1 200 OK`.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Write a POST request by hand">
+
+Meera's app wants to **create** a review for book 42 with this JSON body (no spaces, exactly as shown):
+
+```json
+{"rating":5,"text":"Great!"}
+```
+
+Write the complete raw HTTP/1.1 request: the request-line using the method `POST` and target `/books/42/reviews`, the headers `Host: bookshelf.local`, `Content-Type: application/json` and the correct `Content-Length`, then the empty line and the body. Mark every place a CRLF goes.
+
+<Hint n={1}>The structure is the same as the GET request, plus a body after the empty line.</Hint>
+
+<Hint n={2}>Count the body's bytes. It's all ASCII, so one byte per character, including the braces, quotes, colons and the comma.</Hint>
+
+<Solution>
+
+The body `{"rating":5,"text":"Great!"}` is **28** bytes (every character is ASCII).
+
+```text
+POST /books/42/reviews HTTP/1.1\r\n
+Host: bookshelf.local\r\n
+Content-Type: application/json\r\n
+Content-Length: 28\r\n
+\r\n
+{"rating":5,"text":"Great!"}
+```
+
+The body has **no** CRLF after it: the server reads exactly 28 bytes after the empty line and knows the request is complete. To check your count in Java: `"{\"rating\":5,\"text\":\"Great!\"}".getBytes(StandardCharsets.UTF_8).length`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`HttpResponse<String> response = client.send(request, BodyHandlers.ofString());`}>
+
+1. **Developer view:** send the request and wait (block) until the whole response has arrived, then hand back the status code, headers and body as a `String`.
+2. **Building the message:** `HttpClient` writes the request-line (`GET /books/42 HTTP/1.1`), adds `Host` and `User-Agent` plus your headers, and ends with the empty line.
+3. **Connection:** it opens a TCP connection to the server's port (or reuses one it already has open), and the OS performs the handshake.
+4. **Waiting:** in OpenJDK 21, `send` is implemented as `sendAsync(...)` followed by `get()` on the resulting future (`HttpClientImpl.java`, lines 933–934). So the calling thread **parks** in a Java-level wait, state `WAITING`, while the client's own `SelectorManager` thread does the actual network I/O. A platform thread still costs its stack while it waits. (`SendWaitingDemo` in Layer 7 shows this on a real run.)
+5. **Parsing:** the client reads the status-line (200), the headers until the empty line, and then the body, using `Content-Length` (or chunked encoding) to know where it ends, and decodes the bytes into a `String` using the charset.
+6. **Result:** `response.statusCode()` is 200, `response.body()` is the JSON, and the connection may stay open for the next request (HTTP/1.1 keep-alive).
+
+</TraceThisLine>
+
+<Summary>
+
+- TCP moves bytes reliably; **HTTP is the agreement about what those bytes mean**.
+- The **client** sends a request; the **server** returns a response. HTTP itself remembers nothing between requests: it's **stateless**.
+- HTTP/1.1 message = **start-line**, **header fields**, **empty line**, optional **body**. Lines end with **CRLF**.
+- Requests start with `METHOD target VERSION`; responses with `VERSION status reason`. `Host` is mandatory in HTTP/1.1.
+- The body's end is found from **Content-Length** (bytes!), chunked encoding, or the connection closing.
+- Java gives you raw `Socket` streams, or `HttpClient`/`HttpServer`, which handle the format for you. Servlet containers and Spring do the same at much larger scale.
+- A **platform** thread blocked in a socket call such as `accept()` reports **RUNNABLE** (it's inside native code); a virtual thread in the same call, or a thread waiting in `HttpClient.send`, is parked and reports **WAITING**. Read the stack, not just the state. Every waiting platform thread costs a stack.
+- HTTP/2 and HTTP/3 change the **wire format and transport**, not the **meaning**.
+
+</Summary>
+
+</Layer>

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/ArrayRules.java",
+  "command": "java ArrayRules.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:27.194Z",
+  "exitCode": 0,
+  "stdout": "[I | [Ljava.lang.String; | [[I\nsuperclass: java.lang.Object\ninterfaces: [interface java.lang.Cloneable, interface java.io.Serializable]\ncomponent type of int[][]: [I\nint[] instanceof Object? true\njava.lang.ArrayIndexOutOfBoundsException: Index 3 out of bounds for length 3\njava.lang.ArrayStoreException: java.lang.Integer\ngrid[0][0] after changing copy: 99, same row object? true\n",
+  "stderr": "",
+  "nondeterministic": false
+}

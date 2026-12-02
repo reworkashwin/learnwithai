@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/LowercaseMethod.java",
+  "command": "java LowercaseMethod.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:17.101Z",
+  "exitCode": 0,
+  "stdout": "SERVER: handler called with method \"get\"\nCLIENT: status-line HTTP/1.1 200 OK\n",
+  "stderr": "",
+  "nondeterministic": false
+}

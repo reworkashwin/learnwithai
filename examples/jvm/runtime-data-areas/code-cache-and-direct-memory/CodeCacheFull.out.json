@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/CodeCacheFull.java",
+  "command": "javac CodeCacheFull.java   (JDK 21.0.11)\n$ java -Xcomp -XX:ReservedCodeCacheSize=4m -XX:+SegmentedCodeCache -cp <classes> CodeCacheFull   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:41.893Z",
+  "exitCode": 0,
+  "stdout": "[0.026s][warning][codecache] CodeHeap 'profiled nmethods' is full. Compiler has been disabled.\n[0.026s][warning][codecache] Try increasing the code heap size using -XX:ProfiledCodeHeapSize=\nCodeHeap 'non-profiled nmethods': size=16Kb used=4Kb max_used=4Kb free=11Kb\n bounds [0x000000010b3fc000, 0x000000010b400000, 0x000000010b400000]\nCodeHeap 'profiled nmethods': size=16Kb used=13Kb max_used=13Kb free=2Kb\n bounds [0x000000010b000000, 0x000000010b004000, 0x000000010b004000]\nCodeHeap 'non-nmethods': size=4064Kb used=1126Kb max_used=1141Kb free=2937Kb\n bounds [0x000000010b004000, 0x000000010b274000, 0x000000010b3fc000]\nCodeCache: size=4096Kb, used=1143Kb, max_used=1158Kb, free=2950Kb\n total_blobs=269, nmethods=7, adapters=172, full_count=1\nCompilation: disabled (not enough contiguous free space left), stopped_count=1, restarted_count=0\nmain finished: the program kept running\n",
+  "stderr": "OpenJDK 64-Bit Server VM warning: CodeHeap 'profiled nmethods' is full. Compiler has been disabled.\nOpenJDK 64-Bit Server VM warning: Try increasing the code heap size using -XX:ProfiledCodeHeapSize=\n",
+  "nondeterministic": true,
+  "nondeterministicReason": "which CodeHeap fills first, and when, depends on compilation timing"
+}

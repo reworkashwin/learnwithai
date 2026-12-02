@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/method-area-and-metaspace/NoPermGen.java",
+  "command": "javac NoPermGen.java   (JDK 21.0.11)\n$ java -XX:MaxPermSize=64m -cp <classes> NoPermGen   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:08:40.511Z",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "Unrecognized VM option 'MaxPermSize=64m'\nError: Could not create the Java Virtual Machine.\nError: A fatal exception has occurred. Program will exit.\n",
+  "nondeterministic": false
+}

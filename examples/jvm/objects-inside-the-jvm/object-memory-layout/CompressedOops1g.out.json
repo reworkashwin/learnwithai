@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/CompressedOops1g.java",
+  "command": "java -Xmx1g -Xlog:gc+heap+coops=debug CompressedOops1g.java | grep -E 'coops|UseCompressed'",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:35.013Z",
+  "exitCode": 0,
+  "stdout": "[0.004s][debug][gc,heap,coops] Heap address: 0x0000000315000000, size: 1024 MB, Compressed Oops mode: Zero based, Oop shift amount: 3\nUseCompressedOops = true (ERGONOMIC)\nUseCompressedClassPointers = true (DEFAULT)\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the heap's start address is chosen when the JVM reserves memory and differs between runs"
+}

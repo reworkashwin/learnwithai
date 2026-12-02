@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/Overflow.java",
+  "command": "javac Overflow.java   (JDK 21.0.11)\n$ java -cp <classes> Overflow   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:56.232Z",
+  "exitCode": 0,
+  "stdout": "StackOverflowError after more than 1,000 frames? true\nframes recorded in the stack trace: 1024\ntop frame:    Overflow.countShelves(Overflow.java:7)\nbottom frame: Overflow.countShelves(Overflow.java:7)\nand main still runs normally afterwards.\n",
+  "stderr": "",
+  "nondeterministic": false
+}

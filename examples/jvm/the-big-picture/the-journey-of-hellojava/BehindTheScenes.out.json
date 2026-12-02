@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-big-picture/the-journey-of-hellojava/BehindTheScenes.java",
+  "command": "javac BehindTheScenes.java   (JDK 21.0.11)\n$ java -cp <classes> BehindTheScenes   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:49:28.029Z",
+  "exitCode": 0,
+  "stdout": "Loader of BehindTheScenes : app\nLoader of java.sql.Driver : platform\nLoader of java.lang.String: null\nThread running main()     : main\nbootstrap defines 21 modules, e.g. [java.base, java.desktop, java.logging, java.management, java.xml]\nplatform  defines 22 modules, e.g. [java.net.http, java.sql]\napp       defines 19 modules, e.g. [jdk.compiler, jdk.jshell]\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Which modules exist, and so the counts per loader, depend on the JDK version and build."
+}

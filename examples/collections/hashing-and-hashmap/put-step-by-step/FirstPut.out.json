@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/FirstPut.java",
+  "command": "java FirstPut.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:05.195Z",
+  "exitCode": 0,
+  "stdout": "null\nnull\nnull\nRahul\nGowtham\nnull\n3\n{101=Ashwin, 102=Rahul K, 103=Gowtham}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/why-automatic-memory-management/WatchTheCollector.java",
+  "command": "javac WatchTheCollector.java   (JDK 21.0.11)\n$ java -Xmx32m -Xlog:gc -cp <classes> WatchTheCollector   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:48.932Z",
+  "exitCode": 0,
+  "stdout": "[0.003s][info][gc] Using G1\n[0.015s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 17M->1M(32M) 0.255ms\n[0.016s][info][gc] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 19M->1M(32M) 0.152ms\n[0.016s][info][gc] GC(2) Pause Young (Normal) (G1 Evacuation Pause) 19M->1M(32M) 0.125ms\n[0.017s][info][gc] GC(3) Pause Young (Normal) (G1 Evacuation Pause) 19M->1M(32M) 0.120ms\n[0.018s][info][gc] GC(4) Pause Young (Normal) (G1 Evacuation Pause) 19M->1M(32M) 0.121ms\nhandled 10,000 requests, about 100 MB allocated, never freed by hand\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "how many collections run, when, and how long each takes depend on timing and on the machine"
+}

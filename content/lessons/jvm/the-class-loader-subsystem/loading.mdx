@@ -1,0 +1,353 @@
+<Layer n={1} title="The app that started fine and crashed hours later">
+
+<Scenario title="Meera's missing JAR">
+
+Bookshelf has a new feature: exporting an order as a PDF, using a small PDF library. Meera deploys the new version. The server starts, the home page works, people browse and buy books. Three hours later the first customer clicks **Download invoice (PDF)**, and that request fails with `NoClassDefFoundError: com/acme/pdf/PdfWriter`. Someone forgot to copy the PDF library's JAR to the server.
+
+Meera is puzzled: *"If a class was missing, why did the application start at all? Shouldn't Java check everything at startup, the way a compiler does?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The JVM doesn't load all the classes of a program when it starts. It loads each class <strong>the first time the running program needs it</strong>. Nothing needed <code>PdfWriter</code> until the first PDF export, so for three hours nobody noticed it was missing. That's <strong>lazy loading</strong>, and this chapter explains every step the JVM performs to bring a class to life: <strong>loading</strong>, <strong>linking</strong> and <strong>initialization</strong>.
+</>}>
+
+The application ran for three hours while one of its classes didn't exist. What does that tell you about **when** the JVM looks for a class?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: classes arrive on demand">
+
+<Analogy
+  title="A library with closed stacks"
+  breaks={<>A librarian fetches a book every time you ask. The JVM fetches a class <strong>once</strong> per class loader and then keeps it in memory. And a missing book is reported when you ask for it; a missing class is reported when code that needs it runs, which can be hours after startup.</>}
+>
+
+In some old libraries you can't browse the shelves. You fill in a request slip with a book's exact catalogue name, and a librarian fetches it from the closed stacks. Books nobody asks for stay in the stacks. If a book is missing, you only find out when you ask for it.
+
+</Analogy>
+
+In the JVM, the "request slip" is a class's **name** (for example `com.acme.pdf.PdfWriter`), and the "librarian" is a **<Term id="class-loader">class loader</Term>**: an object whose job is to find the bytes of a class by name. **Loading** a class means:
+
+1. **Find the bytes.** The class loader looks for `PdfWriter.class` in a directory, in a JAR file, or in the JDK's own module image.
+2. **Create the class.** The JVM parses the bytes (the class-file format from the previous chapter) and builds its own internal representation of the class.
+3. **Create the `Class` object.** It creates a **<Term id="class-object">Class object</Term>**, an instance of `java.lang.Class`, that represents the class inside your program.
+
+A class goes through three phases before its code can run. This lesson is about the first one:
+
+| Phase | What happens | Lesson |
+|---|---|---|
+| **Loading** | find the bytes, create the class and its `Class` object | this one |
+| **Linking** | verify the bytecode, create static fields with default values, resolve references | lessons 3 and 4 |
+| **Initialization** | run the static initializers: `static` blocks and field initializers | lessons 5 and 6 |
+
+<Recap>
+
+- A **class loader** finds a class's bytes by name; **loading** turns them into a class and a `Class` object.
+- Loading is followed by **linking** and **initialization**. Only after those can the class's code run.
+- The JVM loads a class **when it is first needed**, not at startup: <Term id="lazy-loading">lazy loading</Term>.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Watch the JVM load classes">
+
+You can ask HotSpot to print a line every time it loads a class, with the flag `-Xlog:class+load`. We write it as `-Xlog:class+load:stdout:none`: the middle part sends the log to standard output, and `none` removes the `[0.015s][info][class,load]` prefix (time, level and tags) that HotSpot otherwise puts at the start of every line, so that each line starts with the class name and `grep` can pick out ours. <Fidelity level="impl" label="HotSpot unified logging, JDK 21" />
+
+Here's a program where one class is used and another is only mentioned in a branch that never runs:
+
+<PredictOutput id="loading-lazy" src="jvm/the-class-loader-subsystem/loading/LazyLoading.java">
+
+The program runs with `-Xlog:class+load`, and we keep only the log lines about our own classes (plus the program's `>>` lines). Before revealing: in which order do the lines appear? Does `LazyLoading$Ebook` ever appear? How many times is `LazyLoading$Book` loaded?
+
+</PredictOutput>
+
+What the real run shows:
+
+- **`LazyLoading` is loaded first**, before `main` can start: it's the class we asked `java` to run.
+- **`LazyLoading$Book` is loaded only after "about to create the first Book"**, exactly when `new Book()` first runs. Right after loading (and linking, lessons 3–4), its static block runs.
+- **It is loaded only once.** The second `new Book()` doesn't load anything.
+- **`LazyLoading$Ebook` never appears.** The `new Ebook()` line is in the compiled code, but it never runs, so the class is never loaded. If you deleted `LazyLoading$Ebook.class`, this program would still run perfectly, just like Bookshelf ran without the PDF library.
+
+`$Book` and `$Ebook` appear because nested classes are compiled into their own class files (`LazyLoading$Book.class`), and the JVM loads them like any other class. `source: file:<classes>/` says where the bytes came from: the directory the program was compiled into. `<classes>` isn't printed by HotSpot: our example runner compiles each program into a temporary directory with a random name, and replaces that path with the placeholder `<classes>` so the output is the same on every run. On your machine you'd see a real path such as `file:/home/you/demo/`.
+
+</Layer>
+
+<Layer n={4} title="What the specification says loading is">
+
+<Spec source={{ label: "JVMS (Java SE 21) Chapter 5 and §5.3 Creation and Loading", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3" }}>
+
+*"Loading is the process of finding the binary representation of a class or interface type with a particular name and creating a class or interface from that binary representation."*
+
+*"Creation of a class or interface C denoted by the name N consists of the construction of an implementation-specific internal representation of C in the method area of the Java Virtual Machine (§2.5.4). Class or interface creation is triggered by another class or interface D, whose run-time constant pool symbolically references C by means of the name N (§5.4.3.1)."*
+
+</Spec>
+
+Read the second quote slowly, because it explains the whole lesson:
+
+- **"triggered by another class or interface D"**: classes are loaded because some *other* class's code refers to them. `LazyLoading`'s code refers to `LazyLoading$Book`, so `LazyLoading` is the "D" that triggers loading `Book`.
+- **"symbolically references C by means of the name N"**: the reference is just a **name** in D's constant pool (remember `#8 = Class #10 // Book` from the class-file lesson). It's a request slip, not a pointer.
+- **"implementation-specific internal representation … in the method area"**: what the JVM builds is up to the implementation. The specification only says it lives in the *method area*.
+
+The specification allows the JVM to choose **when** to load and link, within rules:
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.4 Linking", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4" }}>
+
+*"This specification allows an implementation flexibility as to when linking activities (and, because of recursion, loading) take place, provided that all of the following properties are maintained: A class or interface is completely loaded before it is linked. A class or interface is completely verified and prepared before it is initialized. Errors detected during linkage are thrown at a point in the program where some action is taken by the program that might, directly or indirectly, require linkage to the class or interface involved in the error."*
+
+</Spec>
+
+That last rule is why Meera's error appeared at the PDF export, and not at startup: **even a JVM that loaded eagerly would have to report the missing class at the point where the program needs it.** HotSpot simply loads lazily (Layer 7).
+
+</Layer>
+
+<Layer n={5} title="Step by step: one class, from bytes to Class object">
+
+Here is the full journey of `LazyLoading$Book` in the run above. First, the instructions `main` runs, from the real compiled class (the two highlighted lines are the two `new Book()`):
+
+<Bytecode src="jvm/the-class-loader-subsystem/loading/LazyLoading.java" method="void main(" highlight="20,27" />
+
+Both `new` instructions name the same constant-pool entry, `#26`, a `Class` entry whose text is `LazyLoading$Book`. The `new #21` at offset 15 (for `Ebook`) sits behind the `if_icmple` and never runs. The interactive pipeline further down lets you replay these steps for many cases.
+
+<Steps>
+<Step title="main reaches new Book()">
+
+**What:** the interpreter is about to run `new #26` (offset 31), where constant-pool entry `#26` is a `Class` entry naming `LazyLoading$Book`. **Why:** creating an object needs its class. **What changed:** nothing yet; the JVM checks whether `LazyLoading$Book` was already loaded by this class loader. It wasn't. **Notice:** this is the first moment anything needs `Book`.
+
+</Step>
+<Step title="The class loader is asked for LazyLoading$Book">
+
+**What:** the JVM asks the class loader that loaded `LazyLoading` (the application class loader) to load `LazyLoading$Book`. **Why:** a class's references are looked up through *its own* class loader; that keeps groups of classes consistent (lesson 2 explains the loaders). **What changed:** the loader finds `LazyLoading$Book.class` in the class-path directory and reads its bytes. **Notice:** the name `LazyLoading$Book` becomes the file path `LazyLoading$Book.class`; for `com.acme.pdf.PdfWriter` it would be `com/acme/pdf/PdfWriter.class`.
+
+</Step>
+<Step title="The JVM checks and parses the bytes">
+
+**What:** the JVM checks the bytes are a valid class file (`CAFEBABE`, a supported version, a well-formed constant pool) and builds its internal representation: fields, methods, bytecode, constant pool. **Why:** nothing can be done with raw bytes. **What changed:** if the format is wrong, loading fails right here with `ClassFormatError` (or `UnsupportedClassVersionError` for a too-new class file). **Notice:** the superclass (here `java.lang.Object`) must exist before `Book` can be created, so it's loaded first if needed.
+
+</Step>
+<Step title="The Class object is created">
+
+**What:** the JVM creates the `java.lang.Class` object for `Book` and records that the application loader defined it. HotSpot logs `LazyLoading$Book source: file:<classes>/`. **Why:** Java code needs an object to talk about the class (reflection, `getClass()`, synchronization on `Book.class`). **What changed:** `Book` is **loaded**. **Notice:** no code of `Book` has run. In the JVMS's terms its static fields aren't even created yet: that happens at preparation, during linking (HotSpot does it differently inside, with the same visible result; Layer 7). Their source-code values come with initialization.
+
+</Step>
+<Step title="Linking and initialization follow">
+
+**What:** because `new` needs a usable class, the JVM now links `Book` (verifies its bytecode, prepares its static fields) and initializes it (runs its static block, which prints `(Book's static block runs)`). **Why:** `new` is one of the actions that require an initialized class. **What changed:** `Book` is ready; the object is created. **Notice:** loading alone never runs your code. The next demo proves it.
+
+</Step>
+</Steps>
+
+<Viz id="class-loading-pipeline" />
+
+In the visualization, choose the preset **"Loading is not initialization"** and step through it. `Book.class` loads `Book` (it turns from "not loaded" to "loaded") but runs nothing; `Book.printed` is what finally links and initializes it.
+
+<Recap>
+
+- A class is loaded the first time something needs it, through the class loader of the class that needs it.
+- Loading = find bytes → check and parse → create the internal class and its `Class` object.
+- After loading, none of the class's code has run; in the JVMS's model its static fields are created only at preparation (linking).
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The Class object, from Java code">
+
+Every loaded class has exactly one `Class` object, and Java gives you several ways to reach it. This program also asks where class bytes come from:
+
+<CodeExample src="jvm/the-class-loader-subsystem/loading/ClassObjects.java" output />
+
+What each line teaches:
+
+- **`jrt:/java.base/java/lang/String.class`**: the JDK's own classes come from the **module image** (the `lib/modules` file you met in the JDK lesson). `jrt:` is the URL scheme for reading it.
+- **`file:…/ClassObjects$Book.class`**: your classes come from the class path: a directory here, or a JAR file in real applications (then the resource URL looks like `jar:file:/…/app.jar!/ClassObjects$Book.class`).
+- **`got Book.class` appears before `[Book is being initialized]`**: the class literal `Book.class` gives you the `Class` object of a **loaded** class without initializing it. The static block runs only at `new Book()`.
+- **`same Class object? true`**: `Book.class`, `b.getClass()` and `Class.forName("ClassObjects$Book")` all return the **same** object. One class, one `Class` object (per class loader, as lesson 7 shows).
+- **`its loader: app`**: the application class loader defined `Book`.
+- **`fields: [java.lang.String ClassObjects$Book.title]`**: reflection reads the class's structure from what loading built.
+
+<WhatIf q="you call Class.forName with a name that doesn't exist?">
+
+You get a checked `ClassNotFoundException`: you asked for the class by name, and no loader found it. That's different from Meera's `NoClassDefFoundError`, which is thrown when *compiled code* refers to a class that can no longer be found. Lesson 4 compares them side by side with real output (and lesson 6 shows a `NoClassDefFoundError` for a class that is present).
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="Lazy loading in HotSpot">
+
+<SpecVsImpl>
+<Spec>
+
+The JVMS lets an implementation load and link classes eagerly or lazily, as long as a class is completely loaded before it's linked, verified and prepared before it's initialized, and linkage errors are thrown where the program needs the class (JVMS §5.4).
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+HotSpot loads lazily: a class is loaded the first time the JVM resolves a reference to it, typically when an instruction like `new`, `getstatic`, `invokestatic`, `checkcast` or `ldc` (for a class literal) first runs, or through reflection. The real log above shows it: `LazyLoading$Book` appears at the exact moment `new Book()` first runs, and `LazyLoading$Ebook` never appears. Core JDK classes are usually not parsed at all: HotSpot maps them, already parsed, from its class data sharing (CDS) archive. That's why the full log says `source: shared objects file` for classes like `java.lang.String`. The class metadata goes into **Metaspace**, HotSpot's native-memory implementation of the method area.
+
+Static fields are another place where HotSpot's inside differs from the JVMS's model without anyone noticing. HotSpot allocates a class's static fields together with its `Class` object, zeroed, except that `static final` constants with a `ConstantValue` attribute are stored right away ([`java_lang_Class::allocate_mirror`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/javaClasses.cpp#L982), which calls [`initialize_mirror_fields`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/javaClasses.cpp#L1025) → [`initialize_static_field`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/javaClasses.cpp#L926); lesson 4). No Java code can tell the difference, because no code of the class can read them before linking and initialization.
+
+</Impl>
+</SpecVsImpl>
+
+The JVM also loads classes it needs for its own reasons. In the full (unfiltered) log of `LazyLoading`, hundreds of JDK classes are loaded before `main` starts, as you saw in "The journey of Hello.java", and HotSpot may load a class during **verification** to check a type (lesson 3).
+
+</Layer>
+
+<Layer n={8} title="Under the hood: what loading really does">
+
+### From name to file
+
+The class-path loader turns a binary name into a resource path: dots become `/` and `.class` is appended. Then it searches each class-path entry in order: a directory (look for the file) or a JAR (look for the entry in the zip). JDK classes are found by the JDK's own loaders in the module image instead:
+
+| Binary name | Resource path | Found in |
+|---|---|---|
+| `LazyLoading$Book` | `LazyLoading$Book.class` | a class-path directory: `file:<classes>/` in the run above |
+| `com.acme.pdf.PdfWriter` | `com/acme/pdf/PdfWriter.class` | a JAR on the class path (Meera's PDF library), resource URL `jar:file:/…/pdf-lib.jar!/com/acme/pdf/PdfWriter.class` |
+| `java.lang.String` | `java/lang/String.class` | the JDK's module image: `jrt:/java.base/java/lang/String.class` (from `ClassObjects` above) |
+
+ The **first match wins**, which is why two JARs containing the same class can cause confusing bugs: the order of the class path decides which one you get.
+
+### The rules the JVM enforces while creating a class
+
+Creating a class from bytes (JVMS §5.3.5) involves more checks than parsing:
+
+- The bytes must really describe the class that was asked for: a file named `Book.class` containing class `Ebook` is rejected with `NoClassDefFoundError` ("wrong name").
+- The superclass and interfaces are **resolved first**, so loading `Shelf extends Furniture` loads `Furniture` before `Shelf` exists. The visualization's preset "A subclass: the superclass goes first" shows the real HotSpot order: `Furniture` is logged before `Shelf`.
+- A class can't be its own superclass (`ClassCircularityError`), and its superclass can't be an interface or a `final` class (`IncompatibleClassChangeError`). Both checks are in JVMS §5.3.5.
+- A class loader may define a given class name **at most once**; trying again fails with `LinkageError` (JVMS §5.3.5). That's a guarantee about *defining*, separate from the next point.
+
+Why does the second `new Book()` load nothing? A different mechanism: the first `new #26` **resolved** constant-pool entry `#26` to the loaded class, and later executions reuse that resolved entry without asking any loader again (JVMS §5.4.3; lesson 4 shows it in a real resolution log). Even code that does ask the loader again, such as `Class.forName`, gets the existing class, because `loadClass` first checks `findLoadedClass` (lesson 2).
+
+### Array classes are different
+
+`new Book[3]` needs the class `Book[]`, but no file `Book[].class` exists. The JVM creates array classes itself (JVMS §5.3.3); only the element class `Book` must be loaded. And creating an array doesn't initialize `Book`, because no `Book` object is created.
+
+</Layer>
+
+<Layer n={9} title="What lazy loading means in practice">
+
+- **Fast startup, late surprises.** Loading only what's needed keeps startup fast and memory small, but a missing or broken class is only discovered when code that needs it runs. Meera's bug is the price.
+- **Test the paths, not just the startup.** A smoke test that only checks "the app starts" proves very little; exercise the main features, or check the classpath at build time (dependency tools, a fat JAR built by the build tool).
+- **The first call is slower.** The first time a feature runs, its classes are loaded, linked and initialized. That's part of why the first request to a Java server is slower than the next ones ("warm-up").
+- **Classes stay loaded.** Once loaded, a class stays in memory as long as its class loader is alive. For the built-in loaders, that's until the JVM exits. Lesson 7 shows how frameworks unload classes by throwing away a whole class loader.
+
+<Mistake title="Thinking import statements load classes">
+
+`import com.acme.pdf.PdfWriter;` only lets you write the short name in source code; javac removes it completely. Nothing happens at run time until code that uses `PdfWriter` actually runs.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Finding the missing JAR before the customers do">
+
+After the incident, Meera adds `-Xlog:class+load` to a test run of the PDF export and greps the output for `com.acme.pdf`. She sees exactly which library classes are loaded, and from which JAR (`source: file:/…/pdf-lib-2.1.jar`). She adds that export to the post-deploy smoke test, so a missing JAR now fails the deployment instead of a customer's request.
+
+</Scenario>
+
+- **Debugging "which JAR did this class come from?"**: `-Xlog:class+load` (or `-verbose:class`) shows the `source:` of every class. In code: `SomeClass.class.getProtectionDomain().getCodeSource()`.
+- **Startup performance**: frameworks like Spring load thousands of classes at startup; class data sharing archives and fewer dependencies reduce that cost.
+- **Plugins and hot reload**: tools load classes at run time from places you choose, with their own class loaders (lesson 7).
+
+### Check your understanding
+
+<Quiz
+  id="loading-when"
+  options={[
+    { text: "When the JVM starts, all classes on the class path are loaded", why: "The log shows LazyLoading$Book loaded in the middle of main, and LazyLoading$Ebook never loaded." },
+    { text: "The first time running code needs it (HotSpot), and in any case linkage errors appear where the program needs the class", correct: true, why: "HotSpot loads lazily; the JVMS requires linkage errors to be thrown at the point of use (§5.4)." },
+    { text: "When the import statement for it is reached", why: "Imports exist only in source code; javac removes them." }
+  ]}
+>
+
+When does the JVM load a class?
+
+</Quiz>
+
+<Quiz
+  id="loading-literal"
+  options={[
+    { text: "It's loaded and its static block runs", why: "A class literal doesn't initialize the class: ClassObjects printed 'got Book.class' before the static block ran." },
+    { text: "It's loaded, but its static block doesn't run yet", correct: true, why: "Book.class needs the Class object, so Book is loaded. Initialization waits for new Book() (or a static method/field use)." },
+    { text: "Nothing happens until an object is created", why: "The Class object must exist to be returned, so the class must be loaded." }
+  ]}
+>
+
+What happens to class `Book` when the expression `Book.class` runs for the first time?
+
+</Quiz>
+
+<Quiz
+  id="loading-twice"
+  options={[
+    { text: "Twice: once for each new Book()", why: "The JVM first checks whether this loader already loaded the class. In the log, LazyLoading$Book appears once." },
+    { text: "Once: the second time, the already loaded class is used", correct: true, why: "A class loader defines a class at most once; later uses find the existing class." },
+    { text: "It depends on whether the JIT compiled main", why: "Class loading is the same whether code is interpreted or compiled." }
+  ]}
+>
+
+A program runs `new Book()` twice. How many times is `Book` loaded by the application class loader?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What happens when a class is loaded?" level="Mid" followUp="Is the class initialized at that point?">
+
+The JVM asks a class loader to find the class's binary representation by name, usually a `.class` file in a directory or JAR, or the JDK's module image. The JVM checks the format, resolves the superclass and interfaces (loading them first), builds its internal representation in the method area (Metaspace in HotSpot), and creates the `java.lang.Class` object, recording the defining loader. A loader defines a given class at most once. For the follow-up: no. Loading is followed by linking (verification, preparation, resolution) and initialization (static initializers), which happen only when required, for example on `new` or a static method call; `Book.class` or `Class.forName(name, false, loader)` load without initializing.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why can a Java application start and run for hours with a class missing from its classpath?" level="Mid" followUp="How would you catch this before production?">
+
+Because HotSpot loads classes lazily, when code that needs them first runs, and the JVMS requires linkage errors to be reported at the point of use. If no code path needed the missing class yet, nothing fails. The first time it's needed, the JVM throws `NoClassDefFoundError`. To catch it earlier: build a self-contained artifact with the build tool, check dependencies at build time, and run smoke tests that exercise the real features, optionally with `-Xlog:class+load` to see what is loaded and from where.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Make a class load without running its code">
+
+Using `LazyLoading.java` as a starting point, add a line to `main` that makes the JVM load `LazyLoading$Ebook` **without** running any `Ebook` code. Give `Ebook` a static block that prints something, so you can prove it didn't run. Start the message of `Ebook`'s static block with `>>` (for example `">> Ebook's static block runs"`) so the filter keeps it. Run it with `java -Xlog:class+load:stdout:none -cp . LazyLoading | grep -E '^(>>|LazyLoading)'` (without `:stdout:none`, every log line starts with a `[time][level][tags]` prefix and the `grep` would drop them all).
+
+<Hint n={1}>Which expressions in this lesson needed a `Class` object but didn't initialize the class?</Hint>
+
+<Hint n={2}>There are at least three: a class literal, creating an array, and `Class.forName` with `initialize` set to `false`.</Hint>
+
+<Solution>
+
+Any of these loads `Ebook` without initializing it: `Class<?> c = Ebook.class;`, `Ebook[] none = new Ebook[0];`, or `Class.forName("LazyLoading$Ebook", false, LazyLoading.class.getClassLoader());`. The log shows `LazyLoading$Ebook source: file:…` at that line, and `Ebook`'s static block never prints. Using `Ebook.someStaticMethod()` or `new Ebook()` instead would load **and** initialize it. The pipeline visualization's first preset shows the same rules on its own program.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`new Book();   // first time`}>
+
+1. **Bytecode:** `new #26` (offset 31 in the javap output above), where `#26` is a `Class` constant naming `LazyLoading$Book`.
+2. **Not loaded yet:** the JVM asks `LazyLoading`'s class loader (the application loader) for `LazyLoading$Book`.
+3. **Delegation and search:** the loader asks its parents first (lesson 2), then finds `LazyLoading$Book.class` in the class-path directory.
+4. **Creation:** the JVM checks the class-file format, makes sure `java.lang.Object` (the superclass) is loaded, builds the internal class in the method area (Metaspace, in HotSpot) and creates its `Class` object. HotSpot logs `LazyLoading$Book source: file:…`.
+5. **Linking and initialization:** because `new` requires it, the JVM verifies and prepares `Book`, then runs its static initializer (lessons 3 to 5).
+6. **The object:** only now is memory for the `Book` object allocated and its constructor run.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Loading** = a class loader finds a class's bytes by name; the JVM checks them, creates the class in the method area and its `java.lang.Class` object.
+- It's the first of three phases: **loading → linking → initialization**. Loading alone runs none of the class's code.
+- HotSpot loads **lazily**, the first time a class is needed; the JVMS requires linkage errors to appear **where the program needs the class**, which is why a missing JAR can go unnoticed for hours.
+- Bytes come from class-path directories and JARs (`file:`, `jar:`) or the JDK module image (`jrt:`); core classes often come from the CDS archive.
+- `Book.class`, `new Book[3]` and `Class.forName(name, false, loader)` load a class without initializing it; a loader defines each class at most once.
+
+</Summary>
+
+</Layer>

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/ThisEscape.java",
+  "command": "java ThisEscape.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:59:51.848Z",
+  "exitCode": 0,
+  "stdout": "constructor threw: not an email address: rahul\nregistry holds 2 subscribers:\n  email subscriber <priya@bookshelf.example>\n  email subscriber <null>\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,306 @@
+code: M14
+slug: distributed
+order: 14
+title: Microservices & Distributed Systems
+shortTitle: Microservices & Distributed Systems
+evolutionStage: 6
+why: "One large deployable owned by many teams limits independent scaling and release speed. Splitting it creates new problems: networks fail, data is distributed, and consistency becomes a trade-off."
+requires: M10–M13, M05, M06.C4
+chapters:
+  - code: C1
+    slug: life-before-microservices
+    title: Life before microservices
+    lessons:
+      - code: L1
+        slug: the-monolith
+        title: The monolith
+        status: planned
+        outline:
+          - Benefits it's often unfairly denied
+          - Where it hurts (Bookshelf stage 5)
+      - code: L2
+        slug: the-modular-monolith
+        title: The modular monolith
+        status: planned
+        outline:
+          - Spring Modulith-style boundaries
+      - code: L3
+        slug: microservices
+        title: Microservices
+        status: planned
+        outline:
+          - definition, benefits, costs
+          - '"distributed monolith" anti-pattern'
+      - code: L4
+        slug: fallacies-of-distributed-computing
+        title: Fallacies of distributed computing
+        status: planned
+  - code: C2
+    slug: designing-service-boundaries
+    title: Designing service boundaries
+    lessons:
+      - code: L1
+        slug: domain-driven-design-basics
+        title: Domain-driven design basics
+        status: planned
+        outline:
+          - Bounded contexts, aggregates, ubiquitous language
+      - code: L2
+        slug: database-per-service
+        title: Database per service
+        status: planned
+        outline:
+          - And data ownership
+  - code: C3
+    slug: communication
+    title: Communication
+    lessons:
+      - code: L1
+        slug: synchronous-rest-between-services
+        title: Synchronous REST between services
+        status: planned
+        outline:
+          - RestClient/HTTP interfaces
+          - Timeouts
+        visualizations:
+          - service-communication
+      - code: L2
+        slug: asynchronous-messaging
+        title: Asynchronous messaging
+        status: planned
+        outline:
+          - Queues vs pub/sub
+          - Temporal decoupling
+      - code: L3
+        slug: grpc-overview
+        title: gRPC overview
+        status: planned
+        depth: optional
+  - code: C4
+    slug: infrastructure-patterns
+    title: Infrastructure patterns
+    lessons:
+      - code: L1
+        slug: api-gateway
+        title: API Gateway
+        status: planned
+        outline:
+          - routing, auth offloading, rate limiting (Spring Cloud Gateway)
+      - code: L2
+        slug: service-discovery
+        title: Service discovery
+        status: planned
+        outline:
+          - client-side vs server-side
+          - DNS-based in Kubernetes
+      - code: L3
+        slug: configuration-management
+        title: Configuration management
+        status: planned
+        outline:
+          - Config servers vs platform config
+      - code: L4
+        slug: load-balancing-between-services
+        title: Load balancing between services
+        status: planned
+  - code: C5
+    slug: resilience
+    title: Resilience
+    lessons:
+      - code: L1
+        slug: timeouts-and-retries
+        title: Timeouts and retries
+        status: planned
+        outline:
+          - Retry storms
+          - Backoff + jitter
+          - Idempotency
+        prerequisites:
+          - spring-boot/api-design/idempotency-and-safe-retries
+      - code: L2
+        slug: circuit-breaker
+        title: Circuit breaker
+        status: planned
+        outline:
+          - States
+          - Resilience4j
+        visualizations:
+          - circuit-breaker
+      - code: L3
+        slug: bulkhead-and-rate-limiting
+        title: Bulkhead and rate limiting
+        status: planned
+        outline:
+          - Token bucket
+        visualizations:
+          - token-bucket
+      - code: L4
+        slug: graceful-degradation-and-fallbacks
+        title: Graceful degradation and fallbacks
+        status: planned
+  - code: C6
+    slug: apache-kafka
+    title: Apache Kafka
+    lessons:
+      - code: L1
+        slug: why-a-distributed-log
+        title: Why a distributed log
+        status: planned
+        outline:
+          - Vs traditional message queues
+      - code: L2
+        slug: kafka-architecture
+        title: Kafka architecture
+        status: planned
+        outline:
+          - brokers, KRaft controllers (ZooKeeper removed in 4.0, history only), topics, partitions, replicas
+        visualizations:
+          - kafka-flow
+      - code: L3
+        slug: producers
+        title: Producers
+        status: planned
+        outline:
+          - Partitioning by key, batching, acks, idempotent producer
+      - code: L4
+        slug: consumers-and-offsets
+        title: Consumers and offsets
+        status: planned
+        outline:
+          - Poll loop, commits, lag
+      - code: L5
+        slug: consumer-groups-and-rebalancing
+        title: Consumer groups and rebalancing
+        status: planned
+        outline:
+          - Partition assignment
+          - The new consumer group protocol (KIP-848)
+        visualizations:
+          - consumer-group-rebalance
+      - code: L6
+        slug: replication-and-durability
+        title: Replication and durability
+        status: planned
+        outline:
+          - ISR, leader election, min.insync.replicas
+      - code: L7
+        slug: delivery-semantics
+        title: Delivery semantics
+        status: planned
+        outline:
+          - at-most/at-least/exactly-once
+          - Transactions in Kafka
+      - code: L8
+        slug: kafka-with-spring
+        title: Kafka with Spring
+        status: planned
+        outline:
+          - KafkaTemplate, @KafkaListener, error handling and DLTs
+  - code: C7
+    slug: redis-and-caching
+    title: Redis and caching
+    lessons:
+      - code: L1
+        slug: why-cache
+        title: Why cache
+        status: planned
+        outline:
+          - Latency numbers
+          - what's worth caching
+      - code: L2
+        slug: redis-fundamentals
+        title: Redis fundamentals
+        status: planned
+        outline:
+          - in-memory data structures, single-threaded command execution model (impl), persistence options
+      - code: L3
+        slug: caching-strategies
+        title: Caching strategies
+        status: planned
+        outline:
+          - cache-aside, read/write-through, write-behind
+          - TTLs and eviction
+        visualizations:
+          - cache-aside
+      - code: L4
+        slug: cache-problems
+        title: Cache problems
+        status: planned
+        outline:
+          - stampede, penetration, invalidation, consistency
+      - code: L5
+        slug: redis-in-spring
+        title: Redis in Spring
+        status: planned
+        outline:
+          - Spring Cache abstraction backed by Redis
+          - Distributed sessions
+          - Distributed locks (and their caveats)
+        prerequisites:
+          - spring/beyond-the-basics/caching-abstraction
+  - code: C8
+    slug: data-consistency-across-services
+    title: Data consistency across services
+    lessons:
+      - code: L1
+        slug: cap-and-pacelc
+        title: CAP and PACELC
+        status: planned
+        outline:
+          - The honest explanation
+      - code: L2
+        slug: eventual-consistency
+        title: Eventual consistency
+        status: planned
+      - code: L3
+        slug: why-distributed-transactions-are-avoided
+        title: Why distributed transactions (2PC) are avoided
+        status: planned
+      - code: L4
+        slug: saga-pattern
+        title: Saga pattern
+        status: planned
+        outline:
+          - Choreography vs orchestration
+          - Compensations
+        visualizations:
+          - saga
+      - code: L5
+        slug: transactional-outbox-and-change-data-capture
+        title: Transactional outbox and change data capture
+        status: planned
+        visualizations:
+          - outbox
+      - code: L6
+        slug: idempotent-consumers-and-deduplication
+        title: Idempotent consumers and deduplication
+        status: planned
+      - code: L7
+        slug: event-driven-architecture-and-event-sourcing-overview
+        title: Event-driven architecture and event sourcing overview
+        status: planned
+  - code: C9
+    slug: observability-across-services
+    title: Observability across services
+    lessons:
+      - code: L1
+        slug: distributed-logging-and-correlation-ids
+        title: Distributed logging and correlation IDs
+        status: planned
+      - code: L2
+        slug: distributed-tracing
+        title: Distributed tracing
+        status: planned
+        outline:
+          - traces/spans, context propagation
+          - OpenTelemetry + Micrometer Tracing
+        visualizations:
+          - distributed-trace
+      - code: L3
+        slug: bookshelf-as-microservices
+        title: Bookshelf as microservices (evolution checkpoint)
+        status: planned
+      - code: L4
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

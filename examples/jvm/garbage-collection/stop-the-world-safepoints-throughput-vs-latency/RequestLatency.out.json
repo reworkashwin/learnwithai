@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency/RequestLatency.java",
+  "command": "javac RequestLatency.java   (JDK 21.0.11)\n$ java -XX:+UseParallelGC -Xmx512m -cp <classes> RequestLatency   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:12:27.353Z",
+  "exitCode": 0,
+  "stdout": "requests: 9,327,461\np50.0          0.2 µs\np99.0          0.4 µs\np99.9          1.7 µs\np99.99        10.8 µs\nmax       32,901.9 µs\nPS MarkSweep           0 collections,     0 ms in total\nPS Scavenge           87 collections,    79 ms in total\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "latencies and GC counts depend on the machine, the JIT and what else is running"
+}

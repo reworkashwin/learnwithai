@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector/Ergonomics.java",
+  "command": "javac Ergonomics.java   (JDK 21.0.11)\n$ java -cp <classes> Ergonomics   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:02:33.968Z",
+  "exitCode": 0,
+  "stdout": "java (no flags)\n   cpus 12 | G1GC (ERGONOMIC)      | max heap  6144 MB (ERGONOMIC) | initial heap  384 MB\njava -XX:MaxRAM=1g\n   cpus 12 | G1GC (ERGONOMIC)      | max heap   256 MB (ERGONOMIC) | initial heap   16 MB\njava -XX:MaxRAM=1g -XX:MaxRAMPercentage=75\n   cpus 12 | G1GC (ERGONOMIC)      | max heap   768 MB (ERGONOMIC) | initial heap   16 MB\njava -XX:MaxRAM=200m\n   cpus 12 | G1GC (ERGONOMIC)      | max heap   104 MB (ERGONOMIC) | initial heap    8 MB\njava -XX:ActiveProcessorCount=1\n   cpus  1 | SerialGC (ERGONOMIC)  | max heap  6144 MB (ERGONOMIC) | initial heap  384 MB\njava -Xmx2g\n   cpus 12 | G1GC (ERGONOMIC)      | max heap  2048 MB (VM_CREATION) | initial heap  384 MB\njava -Xms512m -Xmx512m\n   cpus 12 | G1GC (ERGONOMIC)      | max heap   512 MB (VM_CREATION) | initial heap  512 MB\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the defaults depend on this machine (12 CPUs, 24 GB of RAM, macOS); on another machine or in a container the first line differs"
+}

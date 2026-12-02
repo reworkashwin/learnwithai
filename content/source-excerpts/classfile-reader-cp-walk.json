@@ -1,0 +1,172 @@
+{
+  "id": "classfile-reader-cp-walk",
+  "file": "jdk/internal/classfile/impl/ClassReaderImpl.java",
+  "from": 94,
+  "to": 133,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/jdk/internal/classfile/impl/ClassReaderImpl.java#L94-L133",
+  "rows": [
+    {
+      "line": 94,
+      "text": "if (classfileLength < 4 || readInt(0) != 0xCAFEBABE) {"
+    },
+    {
+      "line": 95,
+      "text": "    throw new IllegalArgumentException(\"Bad magic number\");"
+    },
+    {
+      "line": 96,
+      "text": "}"
+    },
+    {
+      "line": 97,
+      "text": "int constantPoolCount = readU2(8);"
+    },
+    {
+      "line": 98,
+      "text": "int[] cpOffset = new int[constantPoolCount];"
+    },
+    {
+      "line": 99,
+      "text": "int p = CP_ITEM_START;"
+    },
+    {
+      "line": 100,
+      "text": "for (int i = 1; i < cpOffset.length; ++i) {"
+    },
+    {
+      "line": 101,
+      "text": "    cpOffset[i] = p;"
+    },
+    {
+      "line": 102,
+      "text": "    int tag = readU1(p);"
+    },
+    {
+      "line": 103,
+      "text": "    ++p;"
+    },
+    {
+      "line": 104,
+      "text": "    switch (tag) {"
+    },
+    {
+      "line": 105,
+      "text": "        // 2"
+    },
+    {
+      "line": 106,
+      "text": "        case TAG_CLASS, TAG_METHODTYPE, TAG_MODULE, TAG_STRING, TAG_PACKAGE -> p += 2;"
+    },
+    {
+      "line": 107,
+      "text": ""
+    },
+    {
+      "line": 108,
+      "text": "        // 3"
+    },
+    {
+      "line": 109,
+      "text": "        case TAG_METHODHANDLE -> p += 3;"
+    },
+    {
+      "line": 110,
+      "text": ""
+    },
+    {
+      "line": 111,
+      "text": "        // 4"
+    },
+    {
+      "line": 112,
+      "text": "        case TAG_CONSTANTDYNAMIC, TAG_FIELDREF, TAG_FLOAT, TAG_INTEGER,"
+    },
+    {
+      "line": 113,
+      "text": "             TAG_INTERFACEMETHODREF, TAG_INVOKEDYNAMIC, TAG_METHODREF,"
+    },
+    {
+      "line": 114,
+      "text": "             TAG_NAMEANDTYPE -> p += 4;"
+    },
+    {
+      "line": 115,
+      "text": ""
+    },
+    {
+      "line": 116,
+      "text": "        // 8"
+    },
+    {
+      "line": 117,
+      "text": "        case TAG_DOUBLE, TAG_LONG -> {"
+    },
+    {
+      "line": 118,
+      "text": "            p += 8;"
+    },
+    {
+      "line": 119,
+      "text": "            ++i;"
+    },
+    {
+      "line": 120,
+      "text": "        }"
+    },
+    {
+      "line": 121,
+      "text": "        case TAG_UTF8 -> p += 2 + readU2(p);"
+    },
+    {
+      "line": 122,
+      "text": "        default -> throw new ConstantPoolException("
+    },
+    {
+      "line": 123,
+      "text": "                \"Bad tag (\" + tag + \") at index (\" + i + \") position (\" + p + \")\");"
+    },
+    {
+      "line": 124,
+      "text": "    }"
+    },
+    {
+      "line": 125,
+      "text": "}"
+    },
+    {
+      "line": 126,
+      "text": "this.metadataStart = p;"
+    },
+    {
+      "line": 127,
+      "text": "this.cpOffset = cpOffset;"
+    },
+    {
+      "line": 128,
+      "text": "this.constantPoolCount = constantPoolCount;"
+    },
+    {
+      "line": 129,
+      "text": "this.cp = new PoolEntry[constantPoolCount];"
+    },
+    {
+      "line": 130,
+      "text": ""
+    },
+    {
+      "line": 131,
+      "text": "this.flags = readU2(p);"
+    },
+    {
+      "line": 132,
+      "text": "this.thisClassPos = p + 2;"
+    },
+    {
+      "line": 133,
+      "text": "p += 6;"
+    }
+  ]
+}

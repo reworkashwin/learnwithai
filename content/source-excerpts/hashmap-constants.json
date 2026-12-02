@@ -1,0 +1,40 @@
+{
+  "id": "hashmap-constants",
+  "file": "java/util/HashMap.java",
+  "from": 238,
+  "to": 275,
+  "trimmed": true,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/HashMap.java#L238-L275",
+  "rows": [
+    {
+      "line": 238,
+      "text": "static final int DEFAULT_INITIAL_CAPACITY = 1 << 4; // aka 16"
+    },
+    {
+      "line": 239,
+      "text": "// …"
+    },
+    {
+      "line": 250,
+      "text": "static final float DEFAULT_LOAD_FACTOR = 0.75f;"
+    },
+    {
+      "line": 251,
+      "text": "// …"
+    },
+    {
+      "line": 260,
+      "text": "static final int TREEIFY_THRESHOLD = 8;"
+    },
+    {
+      "line": 261,
+      "text": "// …"
+    },
+    {
+      "line": 275,
+      "text": "static final int MIN_TREEIFY_CAPACITY = 64;"
+    }
+  ]
+}

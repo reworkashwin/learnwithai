@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/zgc-and-low-latency-collection/ZgcInit.java",
+  "command": "javac ZgcInit.java   (JDK 21.0.11)\n$ java -cp <classes> ZgcInit   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:08:55.820Z",
+  "exitCode": 0,
+  "stdout": "== java -Xmx1g -XX:+UseG1GC -Xlog:gc+init\n   Compressed Oops: Enabled (Zero based)\n   Heap Region Size: 1M\n   >> UseCompressedOops = true\n== java -Xmx1g -XX:+UseZGC -XX:-ZGenerational -Xlog:gc+init\n   Using legacy single-generation mode\n   GC Workers: 3 (dynamic)\n   Address Space Type: Contiguous/Unrestricted/Complete\n   Address Space Size: 16384M x 3 = 49152M\n   Medium Page Size: 32M\n   >> UseCompressedOops = false\n== java -Xmx1g -XX:+UseZGC -XX:+ZGenerational -Xlog:gc+init\n   Address Space Type: Contiguous/Unrestricted/Complete\n   Address Space Size: 16384M\n   Medium Page Size: 32M\n   GC Workers for Old Generation: 3 (dynamic)\n   GC Workers for Young Generation: 3 (dynamic)\n   GC Workers Max: 3 (dynamic)\n   >> UseCompressedOops = false\n",
+  "stderr": "",
+  "nondeterministic": false
+}

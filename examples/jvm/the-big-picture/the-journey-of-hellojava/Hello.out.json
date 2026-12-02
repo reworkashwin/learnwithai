@@ -1,0 +1,14 @@
+{
+  "file": "jvm/the-big-picture/the-journey-of-hellojava/Hello.java",
+  "command": "javac Hello.java   (JDK 21.0.11)\n$ java -cp <classes> Hello   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:49:28.918Z",
+  "exitCode": 0,
+  "stdout": "Hello, Bookshelf!\n",
+  "stderr": "",
+  "nondeterministic": false,
+  "javap": {
+    "Hello": "public class Hello {\n  public Hello();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 1: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LHello;\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: getstatic     #7                  // Field java/lang/System.out:Ljava/io/PrintStream;\n       3: ldc           #13                 // String Hello, Bookshelf!\n       5: invokevirtual #15                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V\n       8: return\n    LineNumberTable:\n      line 3: 0\n      line 4: 8\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       9     0  args   [Ljava/lang/String;\n}\n"
+  }
+}

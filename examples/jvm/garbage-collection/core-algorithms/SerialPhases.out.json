@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/core-algorithms/SerialPhases.java",
+  "command": "javac SerialPhases.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xmx64m -Xlog:gc,gc+phases -cp <classes> SerialPhases   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:44.529Z",
+  "exitCode": 0,
+  "stdout": "[0.004s][info][gc] Using Serial\n[0.017s][info][gc] GC(0) Pause Young (Allocation Failure) 18M->2M(61M) 0.521ms\n[0.019s][info][gc] GC(1) Pause Young (Allocation Failure) 19M->4M(61M) 0.470ms\n[0.020s][info][gc,phases] GC(2) Phase 1: Mark live objects 0.540ms\n[0.020s][info][gc,phases] GC(2) Phase 2: Compute new object addresses 0.251ms\n[0.021s][info][gc,phases] GC(2) Phase 3: Adjust pointers 0.269ms\n[0.021s][info][gc,phases] GC(2) Phase 4: Move objects 0.245ms\n[0.021s][info][gc       ] GC(2) Pause Full (System.gc()) 11M->5M(61M) 1.341ms\nkept 4000 pages\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the number of young collections, heap sizes and timings vary between runs"
+}

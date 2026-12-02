@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/MutableKeyBug.java",
+  "command": "java MutableKeyBug.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:05.801Z",
+  "exitCode": 0,
+  "stdout": "Before change: 12 copies\nAfter change:  null\nStill stored?  size = 1\nOld ISBN works? null\n",
+  "stderr": "",
+  "nondeterministic": false
+}

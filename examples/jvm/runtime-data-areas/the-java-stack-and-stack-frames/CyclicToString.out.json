@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/CyclicToString.java",
+  "command": "javac CyclicToString.java   (JDK 21.0.11)\n$ java -cp <classes> CyclicToString   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:51:20.560Z",
+  "exitCode": 0,
+  "stdout": "StackOverflowError while printing an Author\ntoString() frames of Author and Book in the trace: more than 100? true\n",
+  "stderr": "",
+  "nondeterministic": false
+}

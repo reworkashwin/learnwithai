@@ -1,0 +1,401 @@
+code: M02
+slug: language
+order: 2
+title: Java Language Deep Dive
+shortTitle: Java Language Deep Dive
+evolutionStage: 1
+why: "Collections, concurrency and every framework depend on these language mechanics. Examples: equals/hashCode for HashMap, generics for type-safe APIs, lambdas for streams and CompletableFuture, reflection and dynamic proxies for Spring."
+requires: M01
+chapters:
+  - code: C1
+    slug: javalangobject
+    title: java.lang.Object
+    lessons:
+      - code: L1
+        slug: the-object-class-and-its-methods
+        title: The Object class and its methods
+        status: planned
+        outline:
+          - What every class inherits and why
+      - code: L2
+        slug: equals
+        title: equals() — identity vs equality
+        status: planned
+        outline:
+          - == vs equals
+          - The equals contract (reflexive, symmetric, transitive, consistent, null)
+      - code: L3
+        slug: hashcode-and-the-equalshashcode-contract
+        title: hashCode() and the equals/hashCode contract
+        status: planned
+        outline:
+          - Why both
+          - What breaks if you override one
+          - Default identity hash (impl note)
+      - code: L4
+        slug: tostring-getclass-clone
+        title: toString, getClass, clone
+        status: planned
+        outline:
+          - Why clone is considered broken
+          - Copy constructors
+  - code: C2
+    slug: strings
+    title: Strings
+    lessons:
+      - code: L1
+        slug: string-immutability-and-why
+        title: String immutability and why
+        status: planned
+        outline:
+          - security, caching hash, thread safety, pool
+      - code: L2
+        slug: the-string-pool
+        title: The String pool
+        status: planned
+        outline:
+          - Literals vs new String
+          - intern()
+          - Pool lives in the heap (since JDK 7)
+        visualizations:
+          - string-pool
+      - code: L3
+        slug: string-internals
+        title: String internals
+        status: planned
+        outline:
+          - Compact strings (Latin-1/UTF-16 coder, JDK 9)
+          - hashCode caching
+          - Unicode, code points, char limits
+      - code: L4
+        slug: concatenation-internals
+        title: Concatenation internals
+        status: planned
+        outline:
+          - + → StringBuilder (old) → invokedynamic StringConcatFactory (JDK 9+)
+      - code: L5
+        slug: stringbuilder-vs-stringbuffer
+        title: StringBuilder vs StringBuffer
+        status: planned
+        outline:
+          - Growth strategy
+          - Synchronization cost
+      - code: L6
+        slug: text-blocks-formatting-and-common-string-pitfalls
+        title: Text blocks, formatting, and common string pitfalls
+        status: planned
+  - code: C3
+    slug: primitives-and-wrappers
+    title: Primitives and wrappers
+    lessons:
+      - code: L1
+        slug: wrapper-classes
+        title: Wrapper classes
+        status: planned
+        outline:
+          - Why they exist (generics, collections, null)
+      - code: L2
+        slug: autoboxingunboxing-internals
+        title: Autoboxing/unboxing internals
+        status: planned
+        outline:
+          - valueOf, Integer cache (-128..127), == trap, NPE on unboxing
+        visualizations:
+          - integer-cache
+      - code: L3
+        slug: numeric-pitfalls
+        title: Numeric pitfalls
+        status: planned
+        outline:
+          - Floating point, BigDecimal for money, integer overflow
+  - code: C4
+    slug: exceptions
+    title: Exceptions
+    lessons:
+      - code: L1
+        slug: why-exceptions-exist
+        title: Why exceptions exist
+        status: planned
+        outline:
+          - Error codes vs exceptions
+      - code: L2
+        slug: the-exception-hierarchy
+        title: The exception hierarchy
+        status: planned
+        outline:
+          - Throwable, Error, Exception, RuntimeException
+      - code: L3
+        slug: checked-vs-unchecked
+        title: Checked vs unchecked
+        status: planned
+        outline:
+          - The debate
+          - How frameworks (Spring) chose unchecked
+      - code: L4
+        slug: how-an-exception-propagates
+        title: How an exception propagates
+        status: planned
+        outline:
+          - Stack unwinding through frames
+          - Exception table in bytecode
+        visualizations:
+          - exception-propagation
+      - code: L5
+        slug: trycatchfinally-and-try-with-resources
+        title: try/catch/finally and try-with-resources
+        status: planned
+        outline:
+          - AutoCloseable
+          - Suppressed exceptions
+          - Desugaring
+      - code: L6
+        slug: custom-exceptions-and-good-practices
+        title: Custom exceptions and good practices
+        status: planned
+        outline:
+          - wrapping/chaining causes
+          - don't swallow
+          - Meaningful messages
+  - code: C5
+    slug: generics
+    title: Generics
+    lessons:
+      - code: L1
+        slug: why-generics
+        title: Why generics
+        status: planned
+        outline:
+          - raw-type ArrayList and ClassCastExceptions
+      - code: L2
+        slug: generic-classes-methods-and-bounds
+        title: Generic classes, methods and bounds
+        status: planned
+        outline:
+          - <T extends Comparable<T>>
+      - code: L3
+        slug: wildcards-and-pecs
+        title: Wildcards and PECS
+        status: planned
+        outline:
+          - "? extends / ? super"
+          - Why List<Integer> is not a List<Number>
+      - code: L4
+        slug: type-erasure
+        title: Type erasure
+        status: planned
+        outline:
+          - What the bytecode contains
+          - Bridge methods
+          - What you can't do (new T(), instanceof List<String>)
+        visualizations:
+          - type-erasure
+      - code: L5
+        slug: reifiable-types-heap-pollution-safevarargs
+        title: Reifiable types, heap pollution, @SafeVarargs
+        status: planned
+        depth: deep-dive
+  - code: C6
+    slug: functional-java
+    title: Functional Java
+    lessons:
+      - code: L1
+        slug: lambdas-and-functional-interfaces
+        title: Lambdas and functional interfaces
+        status: planned
+        outline:
+          - From anonymous classes to lambdas
+          - java.util.function
+      - code: L2
+        slug: how-lambdas-work-inside
+        title: How lambdas work inside
+        status: planned
+        outline:
+          - Invokedynamic + LambdaMetafactory
+          - Capture
+          - Effectively final
+        prerequisites:
+          - jvm/bytecode-and-class-files/invokedynamic
+      - code: L3
+        slug: method-references
+        title: Method references
+        status: planned
+      - code: L4
+        slug: streams-the-pipeline-model
+        title: "Streams: the pipeline model"
+        status: planned
+        outline:
+          - Source → intermediate → terminal
+          - Laziness
+          - short-circuiting
+        visualizations:
+          - stream-pipeline
+      - code: L5
+        slug: collectors-grouping-and-reduction
+        title: Collectors, grouping and reduction
+        status: planned
+      - code: L6
+        slug: optional
+        title: Optional — intended use and misuse
+        status: planned
+      - code: L7
+        slug: streams-internals
+        title: Streams internals
+        status: planned
+        depth: deep-dive
+        outline:
+          - Spliterator, stream flags, why order matters
+          - Parallel (forward M04)
+  - code: C7
+    slug: types-modern-java-and-the-type
+    title: Types, modern Java and the type system
+    lessons:
+      - code: L1
+        slug: enums-and-their-internals
+        title: Enums and their internals
+        status: planned
+        outline:
+          - Enums as classes
+          - values()
+          - EnumMap/EnumSet (forward M03)
+          - Enum singletons
+      - code: L2
+        slug: records
+        title: Records
+        status: planned
+        outline:
+          - What the compiler generates
+          - canonical/compact constructors
+          - Immutability limits
+      - code: L3
+        slug: sealed-classes-and-interfaces
+        title: Sealed classes and interfaces
+        status: planned
+      - code: L4
+        slug: pattern-matching
+        title: Pattern matching
+        status: planned
+        outline:
+          - Instanceof patterns, switch expressions & patterns, record patterns
+          - Exhaustiveness
+      - code: L5
+        slug: var-flexible-constructor-bodies-module-import-declarations
+        title: var, flexible constructor bodies (JDK 25), module import declarations (JDK 25) and other modern features
+        status: planned
+        outline:
+          - With "since" badges
+      - code: L6
+        slug: date-time-api
+        title: Date & Time API (java.time)
+        status: planned
+        outline:
+          - Why Date/Calendar failed
+          - Instant, LocalDateTime, ZonedDateTime
+          - Time zones in servers
+  - code: C8
+    slug: annotations-reflection-and-dynamic-proxies
+    title: Annotations, reflection and dynamic proxies
+    lessons:
+      - code: L1
+        slug: annotations
+        title: Annotations
+        status: planned
+        outline:
+          - Declaring them
+          - Retention (SOURCE/CLASS/RUNTIME)
+          - Targets
+          - meta-annotations
+      - code: L2
+        slug: reflection
+        title: Reflection
+        status: planned
+        outline:
+          - Class, Method, Field, Constructor
+          - Invoking
+          - Performance & MethodHandles
+      - code: L3
+        slug: building-a-mini-annotation-processor-at-runtime
+        title: Building a mini annotation processor at runtime
+        status: planned
+        outline:
+          - Scan a class, find @MyInject, set fields. This is a "baby Spring" foreshadowing M09
+      - code: L4
+        slug: dynamic-proxies
+        title: Dynamic proxies (java.lang.reflect.Proxy)
+        status: planned
+        outline:
+          - InvocationHandler
+          - interface-only limitation
+        related:
+          - design
+        visualizations:
+          - dynamic-proxy
+      - code: L5
+        slug: bytecode-generation-libraries
+        title: Bytecode generation libraries
+        status: planned
+        depth: deep-dive
+        outline:
+          - CGLIB/ByteBuddy concept
+          - The Class-File API (JDK 24+)
+        related:
+          - spring
+      - code: L6
+        slug: compile-time-annotation-processing
+        title: Compile-time annotation processing
+        status: planned
+        depth: optional
+        outline:
+          - How Lombok/MapStruct-type tools work
+  - code: C9
+    slug: java-io-and-serialization
+    title: Java I/O and serialization
+    lessons:
+      - code: L1
+        slug: streams-of-bytes-and-characters
+        title: Streams of bytes and characters
+        status: planned
+        outline:
+          - InputStream/OutputStream, Reader/Writer, encodings
+      - code: L2
+        slug: buffering-and-the-decorator-design-of-javaio
+        title: Buffering and the decorator design of java.io
+        status: planned
+        outline:
+          - Foreshadows Decorator pattern (M08)
+      - code: L3
+        slug: files-with-nio2
+        title: Files with NIO.2
+        status: planned
+        outline:
+          - Path, Files, directory walking, file attributes
+      - code: L4
+        slug: serialization
+        title: Serialization
+        status: planned
+        outline:
+          - Serializable, serialVersionUID, why Java serialization is dangerous
+          - JSON as the modern alternative (forward M05)
+  - code: C10
+    slug: java-platform-module-system
+    title: Java Platform Module System
+    lessons:
+      - code: L1
+        slug: why-modules
+        title: Why modules
+        status: planned
+        outline:
+          - Classpath hell
+          - Strong encapsulation
+      - code: L2
+        slug: module-infojava
+        title: module-info.java
+        status: planned
+        outline:
+          - requires, exports, opens (and why reflection frameworks need opens)
+      - code: L3
+        slug: modules-in-practice
+        title: Modules in practice
+        status: planned
+        outline:
+          - Jlink custom runtimes
+          - Most Spring apps still on classpath, and why

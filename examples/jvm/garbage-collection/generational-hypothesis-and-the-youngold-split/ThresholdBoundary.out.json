@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/ThresholdBoundary.java",
+  "command": "javac ThresholdBoundary.java   (JDK 21.0.11)\n$ java -cp <classes> ThresholdBoundary   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:14:32.531Z",
+  "exitCode": 0,
+  "stdout": "== 370 Books = 384800 bytes\n   [gc,age] GC(1) Desired survivor size 393216 bytes, new threshold 15 (max threshold 15)\n   [gc,age] GC(1) Age table with threshold 15 (max threshold 15)\n   [gc,age] GC(1) - age   1:     388160 bytes,     388160 total\n   [gc,age] GC(2) Desired survivor size 393216 bytes, new threshold 15 (max threshold 15)\n   [gc,age] GC(2) Age table with threshold 15 (max threshold 15)\n   [gc,age] GC(2) - age   1:       1064 bytes,       1064 total\n   [gc,age] GC(2) - age   2:     387096 bytes,     388160 total\n== 390 Books = 405600 bytes\n   [gc,age] GC(1) Desired survivor size 393216 bytes, new threshold 1 (max threshold 15)\n   [gc,age] GC(1) Age table with threshold 1 (max threshold 15)\n   [gc,age] GC(1) - age   1:     409040 bytes,     409040 total\n   [gc,age] GC(2) Desired survivor size 393216 bytes, new threshold 15 (max threshold 15)\n   [gc,age] GC(2) Age table with threshold 15 (max threshold 15)\n   [gc,age] GC(2) - age   1:       1064 bytes,       1064 total\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the JVM's own few-KB objects in the age table can vary slightly; the threshold decision is stable"
+}

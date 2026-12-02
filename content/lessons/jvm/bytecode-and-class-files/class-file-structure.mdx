@@ -1,0 +1,591 @@
+<Layer n={1} title="A file nobody opens, that everything depends on">
+
+<Scenario title="The constant that wouldn't change">
+
+Bookshelf has a shared library with `public static final int MAX_PAGES = 5000;` in a class called `Book`. The team raises it to `8000`, rebuilds the library JAR, and deploys it. But the order service, which uses `Book.MAX_PAGES` and wasn't recompiled, still rejects books over 5000 pages. Its code says `Book.MAX_PAGES`, and the new library says 8000. How can it still be 5000?
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The answer is <em>inside the order service's own class file</em>. Because <code>MAX_PAGES</code> is a compile-time constant (<code>final</code>, initialized with a constant expression), <code>javac</code> copied the <strong>value 5000</strong> straight into the order service's bytecode instead of a reference to <code>Book.MAX_PAGES</code>. The new library is never even asked. The tempting guess, "the JVM cached the old library", is wrong: a fresh JVM loads the new <code>Book</code>. You'll see exactly where that copy lives in Layer 4.
+</>}>
+
+The order service's source code clearly refers to `Book.MAX_PAGES`. Where could the old value 5000 still be coming from?
+
+</ThinkFirst>
+
+This isn't a story we made up. The program below replays it on a real JDK: it compiles `Book` (5000) and `Orders` together, then changes `Book` to 8000 and recompiles **only** `Book`, the way the team did:
+
+<CodeExample src="jvm/bytecode-and-class-files/class-file-structure/StaleConstant.java" output />
+
+The new `Book.class` really says 8000, and the old `Orders.class` really answers 5000. To understand why, you need to know what's inside a class file. Class files are the JVM's only input, the thing the JVM specification actually defines. Knowing how they're organized explains puzzles like this one, makes `javap -v` readable, and prepares you for class loading, verification and frameworks (Spring, Hibernate and Mockito all read or generate class files).
+
+</Layer>
+
+<Layer n={2} title="The idea: a precisely organized parcel">
+
+<Analogy
+  title="An international shipping parcel"
+  breaks={<>A parcel's label is for humans; a class file is read only by machines, so it uses numbers instead of words almost everywhere. And the "extra notes" are more formal than on a parcel: some attributes are required (every non-abstract method needs its Code), some are optional (debug tables), and a JVM must silently ignore any attribute it doesn't recognize.</>}
+>
+
+An international parcel has a fixed layout so any post office in the world can process it:
+
+1. A **barcode** proving it's a genuine parcel from this postal system.
+2. A **format version**.
+3. A **dictionary** of every name and address used anywhere on the parcel, numbered, so the rest of the paperwork can say "see entry 7" instead of repeating long text.
+4. The **sender and type** of the parcel.
+5. The **contents list**: each item, with its own paperwork.
+6. **Extra notes** that some offices use and others ignore.
+
+</Analogy>
+
+A class file has exactly that structure, in this order:
+
+| # | Part | What's in it |
+|---|---|---|
+| 1 | **magic** | `0xCAFEBABE`: "this is a class file" |
+| 2 | **minor_version, major_version** | Which class-file version it is (65 = Java 21) |
+| 3 | **constant pool** | Every name, type and literal the class uses, numbered from #1 |
+| 4 | **access_flags, this_class, super_class, interfaces** | public/final/interface…, the class's own name, its superclass and interfaces (as constant-pool numbers) |
+| 5 | **fields** | Each field: flags, name, <Term id="descriptor">descriptor</Term> (type), attributes |
+| 6 | **methods** | Each method: flags, name, descriptor, and attributes, including its **Code** |
+| 7 | **attributes** | Extra information about the whole class, such as `SourceFile` |
+
+<Spec source={{ label: "JVMS (Java SE 21) §4.1 The ClassFile Structure", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1" }}>
+
+The specification defines the layout as a C-like structure, where `u4` is a 4-byte unsigned number and `u2` a 2-byte one, always stored big-endian (most significant byte first):
+
+```text
+ClassFile {
+    u4             magic;
+    u2             minor_version;
+    u2             major_version;
+    u2             constant_pool_count;
+    cp_info        constant_pool[constant_pool_count-1];
+    u2             access_flags;
+    u2             this_class;
+    u2             super_class;
+    u2             interfaces_count;
+    u2             interfaces[interfaces_count];
+    u2             fields_count;
+    field_info     fields[fields_count];
+    u2             methods_count;
+    method_info    methods[methods_count];
+    u2             attributes_count;
+    attribute_info attributes[attributes_count];
+}
+```
+
+Notice `constant_pool[constant_pool_count-1]`: the count is one more than the number of entries.
+
+</Spec>
+
+<Recap>
+
+- Fixed order: magic → version → constant pool → class info → fields → methods → attributes.
+- Every variable-length part is preceded by a count, so a reader always knows how far to go.
+- The **constant pool** is a numbered dictionary; almost everything else refers to it by number.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you can see with your own tools">
+
+A program can read its own class file. This one prints the first ten bytes and decodes the first four fields:
+
+<CodeExample src="jvm/bytecode-and-class-files/class-file-structure/HexDump.java" output />
+
+- `ca fe ba be`: the magic number.
+- `00 00`: minor version 0.
+- `00 41`: major version 0x41 = **65** = Java 21.
+- `00 6c`: constant pool count 0x6c = **108**. Entries are numbered from **#1**, so this class has entries #1 to #107. (Entry 0 is deliberately unused.)
+
+### Walking further: the first constant-pool entries, byte by byte
+
+Ten bytes is only the beginning. We'll dissect this small class:
+
+<CodeExample src="jvm/bytecode-and-class-files/class-file-structure/Book.java" output />
+
+The next program compiles `Book.java` with plain `javac` (no options), then reads `Book.class` the way the JVM does: it walks the constant pool entry by entry, using each entry's first byte (its **tag**) to know how long that entry is. It prints the first four entries, then the three header values that follow the pool (`access_flags`, `this_class`, `super_class`):
+
+<CodeExample src="jvm/bytecode-and-class-files/class-file-structure/ClassFileWalk.java" output />
+
+Decode each entry with the tag table below:
+
+- **#1 = `0a 00 02 00 03`**: tag 10 is `Methodref`; then two 2-byte numbers, `00 02` (the class is entry #2) and `00 03` (the name and type are entry #3).
+- **#2 = `07 00 04`**: tag 7 is `Class`; its name is entry #4.
+- **#3 = `0c 00 05 00 06`**: tag 12 is `NameAndType`; the name is entry #5, the descriptor entry #6.
+- **#4 = `01 00 10 6a 61 76 …`**: tag 1 is `Utf8`; `00 10` = 16 bytes of text follow: `6a 61 76` are the letters `j a v`, and the 16 bytes spell `java/lang/Object`.
+
+So #1 means "the method whose class is #2 (`java/lang/Object`) and whose name and type are #3". That's the superclass constructor every constructor calls. The pool ends at byte 451; then come `access_flags = 0x0021`, `this_class = #8` and `super_class = #2`.
+
+<Spec source={{ label: "JVMS (Java SE 21) §4.4 The Constant Pool (Table 4.4-B)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.4" }}>
+
+Each entry starts with a one-byte tag. The ones in this lesson:
+
+| Tag | Kind | Followed by |
+|---|---|---|
+| 1 | `CONSTANT_Utf8` | u2 length, then that many bytes of text |
+| 3 | `CONSTANT_Integer` | u4 value |
+| 5 / 6 | `CONSTANT_Long` / `CONSTANT_Double` | u8 value (two slots, see below) |
+| 7 | `CONSTANT_Class` | u2 index of a Utf8 name |
+| 8 | `CONSTANT_String` | u2 index of a Utf8 text |
+| 9 / 10 | `CONSTANT_Fieldref` / `CONSTANT_Methodref` | u2 class index, u2 NameAndType index |
+| 12 | `CONSTANT_NameAndType` | u2 name index, u2 descriptor index |
+
+Two quirks. Longs and doubles count twice (§4.4.5): *"All 8-byte constants take up two entries in the constant_pool table of the class file."* And `Utf8` text is in **modified UTF-8** (§4.4.7), a variant in which, for example, the character `\u0000` is written as two bytes so the text never contains a zero byte.
+
+</Spec>
+
+Reading the header is plain arithmetic. Every **access flag** is one bit:
+
+| Flag | Bit | Flag | Bit |
+|---|---|---|---|
+| `ACC_PUBLIC` | 0x0001 | `ACC_FINAL` | 0x0010 |
+| `ACC_PRIVATE` | 0x0002 | `ACC_SUPER` | 0x0020 |
+| `ACC_STATIC` | 0x0008 | `ACC_INTERFACE` | 0x0200 |
+
+`0x0021` = 0x0020 + 0x0001 = `ACC_SUPER` + `ACC_PUBLIC`: a public class. (`ACC_SUPER` is a historical flag, explained in Layer 8.)
+
+For a readable view of the **whole** file, use `javap -v -p`. The `javap` listings in this lesson were compiled with **`javac -g`**, so `constant_pool_count` goes from 46 to 51 (entries #1–#45 → #1–#50), as the last line of `ClassFileWalk` shows; Layer 9 and the exercise explain the difference. Here is the header:
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/Book.java" section="header" title="javap -v -p Book (compiled with javac -g): the class header" />
+
+- **`flags: (0x0021) ACC_PUBLIC, ACC_SUPER`**: the same bits you just decoded by hand.
+- **`this_class: #8`** and **`super_class: #2`**: the class's own name and its superclass are constant-pool numbers: entry #8 is `Book`, #2 is `java/lang/Object`.
+- **`interfaces: 0, fields: 3, methods: 3, attributes: 1`**: the counts of everything that follows.
+
+</Layer>
+
+<Layer n={4} title="The constant pool: the class's dictionary">
+
+<ThinkFirst answer={<>
+Store each piece of text <strong>once</strong>, give it a number, and let everything else refer to the number. A field reference becomes "class number 8, name-and-type number 9", and the name-and-type becomes "text number 11, text number 12". Long names like <code>java/lang/String</code> are written once no matter how often they're used. That's the constant pool.
+</>}>
+
+`Book` mentions the word `title` in a field declaration, in the constructor's `this.title = …`, in the method `title()`, and in `main`'s call to it. Bytecode needs to name that field and that method precisely, with their class and type. How would you store those names in a compact file?
+
+</ThinkFirst>
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/Book.java" section="constant-pool" title="javap -v -p Book (compiled with javac -g): the constant pool" highlight="8-13" />
+
+Read it like a dictionary where entries refer to other entries:
+
+- **`Utf8`** entries hold actual text: `#10 = Utf8 Book`, `#11 = Utf8 title`.
+- **`Class`** entries point to a Utf8 name: `#8 = Class #10` means "the class named `Book`".
+- **`NameAndType`** combines a name and a descriptor: `#9 = NameAndType #11:#12` is "`title` of type `Ljava/lang/String;`".
+- **`Fieldref` / `Methodref`** combine a class with a NameAndType: `#7 = Fieldref #8.#9` is "field `Book.title`, a String". That's what `putfield #7` in the constructor refers to.
+- **`String`** and **`Integer`** hold literals: `#23 = String #24` is the literal `"Dune"`; `#39 = Integer 5000` is `MAX_PAGES`'s value.
+
+Follow the highlighted entry #7 all the way down to text:
+
+<Figure caption="Resolving #7 by hand: every arrow is an index into the same table, and the chain always ends in Utf8 text. Read each row left to right.">
+
+| Start | Points to | Points to | Meaning |
+|---|---|---|---|
+| `#7 Fieldref` | class `#8 Class` | `#10 Utf8 Book` | the field lives in class `Book` |
+| `#7 Fieldref` | name and type `#9 NameAndType` | `#11 Utf8 title` and `#12 Utf8 Ljava/lang/String;` | it's called `title` and its type is `String` |
+
+</Figure>
+
+Why so much indirection? Because each piece of text is stored **once**. The name `title` (#11) is shared by two NameAndType entries, #9 (the field) and #29 (the method), which the field reference #7 and the method reference #28 point to. And `<init>` (#5) is shared by every constructor reference. In a plain `javac` build, `ClassFileWalk` measured `Book`'s constant pool at **442 of its 678 bytes**: the dictionary is most of the file, so sharing pays.
+
+<Recap>
+
+- The constant pool is a numbered table; entries point to other entries by number.
+- Every chain ends in `Utf8` text: Fieldref → Class + NameAndType → names and descriptors.
+- Text is stored once and shared, which matters because the pool is most of a small class file.
+
+</Recap>
+
+### Back to the constant that wouldn't change
+
+Look at the field `MAX_PAGES` in `Book`:
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/Book.java" method="MAX_PAGES" />
+
+Its `ConstantValue: int 5000` attribute marks a **<Term id="constant-variable">constant variable</Term>**. Now let's see what happens in the class that **uses** such a constant. This order service reads three limits from a `Limits` class, one per method:
+
+<CodeExample src="jvm/bytecode-and-class-files/class-file-structure/OrderService.java" output />
+
+Here is what `javac` wrote into `OrderService.class` for each comparison:
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/OrderService.java" method="static boolean accept(" highlight="8" />
+
+`sipush 5000`: the value is **inside the instruction itself** (two bytes after the opcode). There's no constant-pool entry, no mention of `Limits` or `MAX_PAGES`. Nothing in this method would ever ask `Limits` for its value.
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/OrderService.java" method="static boolean acceptWords(" highlight="7" />
+
+70000 doesn't fit in `sipush` (which holds −32768 to 32767), so `javac` put `Integer 70000` into **OrderService's own** constant pool, as entry #15, and loads it with `ldc #15`. Still a copy, just stored differently.
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/OrderService.java" method="static boolean acceptBoxed(" highlight="7-8" />
+
+`BOXED_MAX = Integer.valueOf(5000)` is **not** a constant expression (it's a method call), so this time `javac` emits `getstatic Limits.BOXED_MAX`, a real run-time read of the field, followed by `intValue()`. Change `BOXED_MAX` in the library, and the order service sees the new value without being recompiled.
+
+The difference is visible in `Limits` too. `MAX_PAGES` and `MAX_WORDS` have a `ConstantValue` attribute, so the JVM assigns them itself when `Limits` is initialized, before any initializer code runs (JVMS §4.7.2); no bytecode is needed. `BOXED_MAX` has none, so `javac` generated a static initializer (`<clinit>`, shown by `javap` as `static {}`) that computes it:
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/OrderService.java" cls="Limits" method="static {}" />
+
+<Spec source={{ label: "JLS (Java SE 21) §4.12.4 final Variables and §13.4.9 final Fields and static Constant Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html#jls-13.4.9" }}>
+
+§4.12.4: *"A constant variable is a final variable of primitive type or type String that is initialized with a constant expression (§15.29)."* It doesn't have to be `static`: a `final int` local initialized with `5000` is a constant variable too.
+
+§13.4.9, for constant variables that are also `static`: changing the value *"will not break compatibility with pre-existing binaries by causing them not to run, but they will not see any new value for a usage of the field unless they are recompiled."* That's the order-service incident, in the specification's words.
+
+</Spec>
+
+<Recap>
+
+- A `final` primitive or String initialized with a constant expression is a **constant variable**; `javac` copies its value into every class that uses it.
+- Small ints are copied **into the instruction** (`iconst`, `bipush`, `sipush`); bigger ones and Strings go into the **user's** constant pool (`ldc`).
+- A `static final` initialized by a method call is read at run time with `getstatic`, and needs a `<clinit>`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Fields and methods, entry by entry">
+
+Every field and method gets the same kind of entry: **flags**, a **name**, a **descriptor**, and **attributes**.
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/Book.java" method="private final java.lang.String title" />
+
+`flags: (0x0012)` = 0x0010 + 0x0002 = `ACC_FINAL` + `ACC_PRIVATE`. And `MAX_PAGES` had `0x0019` = 0x0010 + 0x0008 + 0x0001 = final + static + public. The name and the descriptor are constant-pool indexes; `javap` prints the text.
+
+<Bytecode src="jvm/bytecode-and-class-files/class-file-structure/Book.java" method="public Book(java.lang.String, int)" />
+
+Before stepping through it, two words from inside a running method. Each method call gets a workspace with **numbered slots** (one box per parameter or local variable: slot 0, slot 1…) and an **operand stack**, a scratch pile where instructions take their inputs and leave their results. `aload_1` copies slot 1 onto the pile; `putfield` takes values off it.
+
+<Preview to="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables">
+Slots and the operand stack get the whole next lesson, with a stepper that runs this kind of bytecode instruction by instruction.
+</Preview>
+
+<Steps>
+<Step title="descriptor: (Ljava/lang/String;I)V">
+**What:** parameters in parentheses (a `String`, then an `int`), then the return type `V`, void. **Why:** the JVM identifies a method by name *and* descriptor. **Notice:** constructors are methods named `<init>` that return void.
+</Step>
+<Step title="flags: (0x0001) ACC_PUBLIC">
+**What:** only the `public` bit is set. **Why:** the constructor is declared `public` and nothing else. **Notice:** there's no "constructor" flag; the special name `<init>` is what makes it a constructor.
+</Step>
+<Step title="Code: stack=2, locals=3, args_size=3">
+**What:** the **Code attribute** holds the bytecode plus the sizes the JVM needs: at most 2 values on the operand stack at once, 3 local-variable slots. **Why:** the JVM allocates a workspace of exactly that size for each call. **Notice:** the 3 arguments are `this`, `title` and `pages`. For instance methods `this` is a hidden first argument in slot 0.
+</Step>
+<Step title="The bytecode">
+**What:** `aload_0` / `invokespecial #1` calls the superclass constructor (`Object.<init>`, entry #1 from Layer 3); `aload_0, aload_1, putfield #7` sets `this.title`; `aload_0, iload_2, putfield #13` sets `this.pages`; `return`. **What changed:** after offset 11, the new object's two fields hold the arguments. **Notice:** the call to `super()` you never wrote is right there at offset 1.
+</Step>
+<Step title="LineNumberTable and LocalVariableTable">
+**What:** debug information: bytecode offset 4 is source line 7, offset 9 is line 8; slot 1 is called `title`. **Why:** stack traces and debuggers translate offsets and slots back to your source. **Notice:** `LocalVariableTable` only exists when compiled with `javac -g`; `LineNumberTable` is there by default.
+</Step>
+</Steps>
+
+### Decoding descriptors
+
+<Term id="descriptor">Descriptors</Term> are the JVM's compact type language (JVMS §4.3):
+
+| Descriptor | Java type | Descriptor | Java type |
+|---|---|---|---|
+| `I` | int | `J` | long |
+| `Z` | boolean | `D` | double |
+| `B`, `C`, `S`, `F` | byte, char, short, float | `V` | void (return only) |
+| `Ljava/lang/String;` | String | `[I` | int[] |
+| `[Ljava/lang/String;` | String[] | `(II)I` | method taking two ints, returning int |
+
+A memory aid for the odd ones: `Z` for boolean and `J` for long, because `B` (byte) and `L` (class names) were already taken. (That's a mnemonic, not an official explanation.)
+
+Let's decode one by hand, character by character: `(Ljava/lang/String;[IJ)Ljava/util/List;`
+
+1. `(` starts the parameters.
+2. `L` means "a class name follows, up to `;`": `java/lang/String;` → first parameter `String`.
+3. `[` means "array of the next type"; `I` is int → second parameter `int[]`.
+4. `J` → third parameter `long`.
+5. `)` ends the parameters; what follows is the return type: `Ljava/util/List;` → `List`.
+
+So it's a method like `List find(String, int[], long)`. Note what's missing: parameter names, and generics (`List<Book>` is just `List`).
+
+So `([Ljava/lang/String;)V` is `void main(String[] args)`. The same method name can appear several times in one class with different descriptors: that's how **overloading** is stored. The JVM even allows two methods that differ only in their **return** type, which Java source forbids; `javac` uses this for **bridge methods** it generates for generics and covariant return types.
+
+<Recap>
+
+- Fields and methods: flags (bits), name, descriptor, attributes.
+- The **Code** attribute holds bytecode, `max_stack` and `max_locals`; debug tables map offsets to lines and slots to names.
+- Descriptors read left to right: `L…;` class, `[` array, one letter per primitive, `(…)` then return type.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What Java concepts become in the class file">
+
+| Java concept | In the class file |
+|---|---|
+| Modifiers (`public`, `static`, `final`…) | Bit flags (`ACC_…`) on the class, fields and methods |
+| Overloaded methods | Same name, different descriptors |
+| Constructors | Methods named `<init>` |
+| A `static { … }` block and non-constant static initializers | One special method named `<clinit>` (like `Limits` above; the class-loading chapter covers it) |
+| Constant variables | A `ConstantValue` attribute on the field, plus copies in every user |
+| `extends` / `implements` | `super_class` and `interfaces` entries |
+| Nested classes | **Separate class files** (`OrderService$Line.class`), linked by the `InnerClasses` and `NestHost` / `NestMembers` attributes |
+| Generic types like `List<String>` | Erased to `List` in descriptors; kept only in an optional `Signature` attribute for reflection and compilers |
+| Annotations with `@Retention(RUNTIME)` | A `RuntimeVisibleAnnotations` attribute, which reflection can read |
+| Annotations with the default `CLASS` retention | A `RuntimeInvisibleAnnotations` attribute: in the file, but not returned by reflection (`SOURCE` retention: not in the file at all) |
+
+<WhatIf q="a class has a nested class?">
+
+Each class, nested or not, gets **its own** class file. Compiling `OrderService.java` above produced three: `OrderService.class`, `OrderService$Line.class` (the nested record) and `Limits.class` (a second top-level class in the same file). The `javap` snapshot for the example lists exactly these three. `OrderService.class` names its nest member with a `NestMembers: OrderService$Line` attribute, and `OrderService$Line.class` points back with `NestHost: class OrderService`. That's why build outputs contain files with `$` in their names.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="What the JVM does with this file">
+
+When a class loader hands the JVM the bytes of a class file (the class-loader chapter covers it in detail), the JVM derives a class from them. What's **guaranteed**, and what's one JVM's **choice**, are different things:
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §5.3.5 Deriving a Class from a class File Representation, §5.4 Linking", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3.5" }}>
+
+- **Format check:** a malformed file gives `ClassFormatError`; a version the JVM doesn't support gives `UnsupportedClassVersionError`.
+- **Once per loader:** *"First, the Java Virtual Machine determines whether L has already been recorded as an initiating loader of a class or interface denoted by N. If so, this derivation attempt is invalid and derivation throws a LinkageError."* A loader can define a given class name at most once.
+- **Verification** of the bytecode happens before the class is initialized (Layer 8).
+- **Resolution timing is flexible:** *"This specification allows an implementation flexibility as to when linking activities (and, because of recursion, loading) take place"*. A JVM may resolve symbolic references like `Methodref Book.title` "lazily", one at a time when first used, or "eagerly", as long as errors appear where the program uses the reference.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)" source={{ label: "HotSpot oops/constantPool.hpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/constantPool.hpp" }}>
+
+- HotSpot parses the file into its own internal structures, stored in **metaspace** (native memory outside the Java heap, used since JDK 8; before that, the "permanent generation").
+- It builds a **runtime constant pool** from the file's constant pool.
+- It resolves references **lazily**: `Methodref Book.title` stays symbolic until an instruction that uses it first runs; then HotSpot looks up the real method (in [interpreter/linkResolver.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/linkResolver.cpp)) and caches the result.
+- From then on, HotSpot works with its internal structures, not the file. It may still keep a copy of the original bytes, for example so a JVMTI agent can retransform the class later (see `set_cached_class_file` in [classfile/klassFactory.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/klassFactory.cpp)).
+
+</Impl>
+</SpecVsImpl>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: StackMapTable and verification">
+
+**Verification** means proving, before a method ever runs, that its bytecode is **type-safe**: every instruction always gets the kinds of values it needs. For example, `iadd` must find two ints on the operand stack, never an int and a reference; `getfield Book.title` must find a `Book` reference, not a number. To prove that, the verifier must know the type of every slot and every stack entry at every instruction, including where branches **join**, such as the top of a loop that can be reached from two places.
+
+Methods with branches or loops therefore carry one more attribute. Here's `sumTo` from the next lesson's program, with its loop (real `javap -v`). It adds up 1 to `n` (`for (int i = 1; i <= n; i++) sum += i;`), so `sumTo(4)` returns 10:
+
+<Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static int sumTo(" highlight="30-35" />
+
+Read the highlighted `StackMapTable` like the verifier does:
+
+1. **The implicit first frame.** It isn't stored: the verifier computes it from the descriptor `(I)I` (a static method taking one int). At offset 0, the locals are `[int]` (slot 0, `n`) and the stack is empty.
+2. **`frame_type = 253 /* append */`, `offset_delta = 4`.** Types 252–254 are `append_frame`: "same as the previous frame, plus k more locals", with k = 253 − 251 = **2**, listed as `[ int, int ]` (`sum` in slot 1 and `i` in slot 2). For the first explicit frame, the offset is the delta itself: **offset 4**, the loop's start, where `goto` jumps back to. Locals there: `[int, int, int]`.
+3. **`frame_type = 250 /* chop */`, `offset_delta = 14`.** Types 248–250 are `chop_frame`: "same as the previous frame, minus the last k locals", with k = 251 − 250 = **1**, so `i` is gone. Each later frame's offset is *previous offset + delta + 1*: 4 + 14 + 1 = **19**, where the loop exits. Locals there: `[int, int]`.
+
+<Spec source={{ label: "JVMS (Java SE 21) §4.7.4 The StackMapTable Attribute and §4.10.1 Verification by Type Checking", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10.1" }}>
+
+§4.7.4: *"The first stack map frame of a method is implicit, and computed from the method descriptor by the type checker (§4.10.1.6)."* The offset of each later frame is found *"by taking the value offset_delta specified in the frame (either explicitly or implicitly), and adding offset_delta + 1 to the bytecode offset of the previous frame, unless the previous frame is the initial frame of the method."*
+
+§4.10.1: *"A class file whose version number is 50.0 or above (§4.1) must be verified using the type checking rules given in this section."* and *"If, and only if, a class file's version number equals 50.0, then if the type checking fails, a Java Virtual Machine implementation may choose to attempt to perform verification by type inference (§4.10.2)."*
+
+</Spec>
+
+Why store frames at all? Without them, the verifier would have to **infer** the types itself: a slow analysis that revisits instructions until nothing changes. With them, it only **checks** the compiler's answer, in one pass. Class version 50 (Java 6) introduced stack map frames, with the old inference allowed as a fallback; from version 51 (Java 7) on, there's no fallback. That makes loading and verifying classes faster, and it's why tools that generate bytecode (bytecode libraries, agents) must compute stack map frames correctly.
+
+You saw two more frame types in `OrderService`: `frame_type = 14 /* same */` (types 0–63: same locals, empty stack, offset delta = the type number itself) and `frame_type = 64 /* same_locals_1_stack_item */` (one value, the `int` result, on the stack where the two `if` branches meet).
+
+All frame types at a glance (JVMS §4.7.4). The number 251 is the pivot: a chop frame removes 251 − type locals, an append frame adds type − 251.
+
+| `frame_type` | Name | Meaning |
+|---|---|---|
+| 0–63 | `same_frame` | Same locals as before, empty stack; the type is the offset delta |
+| 64–127 | `same_locals_1_stack_item_frame` | Same locals, exactly one value on the stack |
+| 128–246 | (reserved) | Not used |
+| 247 | `same_locals_1_stack_item_frame_extended` | As 64–127, with an explicit `offset_delta` |
+| 248–250 | `chop_frame` | Remove the last 3, 2 or 1 locals; empty stack |
+| 251 | `same_frame_extended` | As `same_frame`, with an explicit `offset_delta` |
+| 252–254 | `append_frame` | Add 1, 2 or 3 locals; empty stack |
+| 255 | `full_frame` | List every local and every stack entry explicitly |
+
+### How the JDK itself reads a constant pool
+
+Remember `ClassFileWalk`, which skipped through the pool using each tag to compute the entry's length? The JDK contains a class-file reader that does exactly that. <Fidelity level="impl" label="OpenJDK 21" /> In JDK 21 it's an internal class in `java.base`, used by the JDK itself; it later became the standard Class-File API (final in JDK 24, JEP 484):
+
+<SourceExcerpt id="classfile-reader-cp-walk" />
+
+Line 94 checks the magic number, line 97 reads `constant_pool_count` at byte 8, and the loop records where each entry starts. `TAG_DOUBLE, TAG_LONG` advance `i` an extra time: the two-slot rule. After the loop, `p` points at `access_flags`, followed by `this_class` (the same layout `ClassFileWalk` printed).
+
+<DeepDive title="Attributes you'll meet in javap -v">
+
+- **Code**: bytecode, max stack/locals, and the **exception table** (which offsets are covered by which `catch`).
+- **LineNumberTable**, **LocalVariableTable**: debug information.
+- **StackMapTable**: for the type-checking verifier.
+- **ConstantValue**: for constant variables.
+- **Signature**: generic type information.
+- **SourceFile**: the `.java` file name for stack traces.
+- **BootstrapMethods**: for `invokedynamic` (lesson 5 of this chapter).
+- **NestHost / NestMembers**, **InnerClasses**: for nested classes.
+- **RuntimeVisibleAnnotations** / **RuntimeInvisibleAnnotations**: annotations with `RUNTIME` / `CLASS` retention.
+
+<Spec source={{ label: "JVMS (Java SE 21) §4.1 access_flags and §4.7.1 Defining and Naming New Attributes", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7.1" }}>
+
+On unknown attributes, §4.7.1: *"Java Virtual Machine implementations are required to silently ignore attributes they do not recognize."* That's why compilers and tools can add custom ones.
+
+On `ACC_SUPER`, §4.1: *"In Java SE 8 and above, the Java Virtual Machine considers the ACC_SUPER flag to be set in every class file, regardless of the actual value of the flag in the class file and the version of the class file."* It's a leftover from JDK 1.0.2, when it changed how `invokespecial` behaves; `javac` still sets it.
+
+</Spec>
+
+</DeepDive>
+
+<Recap>
+
+- The verifier proves type safety (e.g. `iadd` only ever sees two ints) before code runs.
+- `StackMapTable` stores the types at jump targets, as deltas from the previous frame (append / chop / same…); the first frame comes from the descriptor.
+- Class files of version 51+ must pass type checking with these frames; there is no fallback.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Practical consequences and traps">
+
+<Mistake title="Changing a public constant without recompiling its users">
+
+As in Layer 1: `final` primitives and Strings initialized with constant expressions are **copied into every class that uses them**. Change the value and you must recompile the users (JLS §13.4.9). For values that may change between releases, don't use constant variables: use a `static final` field initialized by a method call (like `BOXED_MAX = Integer.valueOf(5000)`, which the order service reads with `getstatic`), or configuration.
+
+</Mistake>
+
+<Mistake title="Shipping class files without debug information, then debugging production">
+
+Stack traces need `LineNumberTable` and `SourceFile` to show `Book.java:8`. `javac` includes them by default, and build tools usually add `-g`; stripping them makes production stack traces much harder to read. (`LocalVariableTable` is what debuggers use to show variable names.) The cost is modest: for `Book`, `-g` added 140 bytes (678 → 818).
+
+</Mistake>
+
+**Size:** class files are compact, but the constant pool grows with every distinct name, string literal and referenced method. Very large methods hit a hard limit: JVMS §4.7.3 requires `code_length` to be *"greater than zero (as the code array must not be empty) and less than 65536"*, so one method's bytecode must stay under 64 KB, a classic problem for code generators.
+
+</Layer>
+
+<Layer n={10} title="Where class files matter in real projects">
+
+<Scenario title="&quot;Which version of Book does the service actually have?&quot;">
+
+During an incident, the team suspects the deployed JAR contains an older `Book`. Instead of guessing, Meera extracts `Book.class` from the production JAR and runs `javap -v`: the major version, the fields, the `ConstantValue` of `MAX_PAGES` and the method signatures answer the question in a minute, with no source code needed. Then she runs `javap -c` on the order service, finds `sipush 5000`, and knows it must be recompiled.
+
+</Scenario>
+
+- **Frameworks read and write class files:** <Fidelity level="impl" label="Spring" /> Spring's component scanning reads class files to find `@Component` **without loading** the classes: [`ClassPathScanningCandidateComponentProvider`](https://github.com/spring-projects/spring-framework/blob/v7.1.0/spring-context/src/main/java/org/springframework/context/annotation/ClassPathScanningCandidateComponentProvider.java) is "based on Spring's MetadataReader facility, backed by an ASM ClassReader", and [`MetadataReader`](https://github.com/spring-projects/spring-framework/blob/v7.1.0/spring-core/src/main/java/org/springframework/core/type/classreading/MetadataReader.java) can also use the `java.lang.classfile` API on Java 24+ (Spring Framework 7.1.0). Only the matching classes are loaded later, when their beans are created. Hibernate and Mockito generate new classes at run time; Java agents rewrite bytecode as it loads.
+- **Build tools:** `javac --release N` sets the major version it writes (and checks you only use Java N APIs); tools like the Maven Enforcer plugin can check the major versions of your dependencies' class files.
+- **Security and auditing** tools inspect class files for dependencies and vulnerable APIs.
+- Since JDK 24 the JDK includes a standard **Class-File API** for reading and writing class files. It's a newer-Java feature (not in this course's Java 21 baseline); in Java 21 projects, libraries such as ASM fill that role.
+
+### Check your understanding
+
+<Quiz
+  id="classfile-descriptor"
+  options={[
+    { text: "String find(int, String[])", why: "Descriptors list parameters in order; this one has a String first, then an int, then an int array." },
+    { text: "int find(String, int, int[])", correct: true, why: "(Ljava/lang/String;I[I) = String, int, int[]; the I after the parenthesis is the return type, int." },
+    { text: "void find(String, long, int[])", why: "J would be long, and V would be void. Here it's I (int) in both places." }
+  ]}
+>
+
+Which Java method has the descriptor `(Ljava/lang/String;I[I)I`?
+
+</Quiz>
+
+<Quiz
+  id="classfile-constant"
+  options={[
+    { text: "The JVM cached the old Book class", why: "Each new JVM loads the new library's Book; StaleConstant even read 8000 from it. The old value isn't coming from Book at all." },
+    { text: "The constant's value was copied into the order service's own class file when it was compiled", correct: true, why: "Constant variables are inlined into the classes that use them (JLS §13.4.9): sipush 5000 sits in the order service's bytecode. Recompiling the order service fixes it." },
+    { text: "static final fields can't be changed", why: "They can't be reassigned at run time, but a new library version can define a new value. The problem is the copy in the other class." }
+  ]}
+>
+
+Why does the order service still see `MAX_PAGES = 5000` after only the library was updated?
+
+</Quiz>
+
+<Quiz
+  id="classfile-flags"
+  options={[
+    { text: "public final class", correct: true, why: "0x0031 = 0x0020 (ACC_SUPER) + 0x0010 (ACC_FINAL) + 0x0001 (ACC_PUBLIC). ACC_SUPER is set by javac on every class, so the Java-visible part is public final. The nested record OrderService$Line has exactly these flags." },
+    { text: "public static class", why: "ACC_STATIC is 0x0008, and 0x0031 doesn't contain that bit. (Nested classes record 'static' in the InnerClasses attribute, not in access_flags.)" },
+    { text: "public interface", why: "ACC_INTERFACE is 0x0200, which isn't part of 0x0031." }
+  ]}
+>
+
+A class file's `access_flags` is `0x0031`. Which declaration does it describe?
+
+</Quiz>
+
+<Quiz
+  id="classfile-stackmap"
+  options={[
+    { text: "title() is an instance method and sumTo is static", why: "Being static or not doesn't matter; the first frame is computed from the descriptor either way." },
+    { text: "sumTo has branch targets (a loop) and title() has none", correct: true, why: "Frames are only stored where control flow can jump to. title() runs straight from aload_0 to areturn, so the implicit first frame is all the verifier needs." },
+    { text: "title() was compiled without -g", why: "Both were compiled the same way; StackMapTable isn't debug information, and -g doesn't affect it." }
+  ]}
+>
+
+Why does `sumTo` have a `StackMapTable` attribute while `Book.title()` doesn't?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is in a Java class file?" level="Mid" followUp="What is the constant pool for?">
+
+In order: the magic number `0xCAFEBABE`, minor and major version, the constant pool, access flags, this class, super class, interfaces, fields, methods (each with flags, name, descriptor and attributes, such as Code with the bytecode, max stack and max locals), and class attributes such as SourceFile. For the follow-up: the constant pool is a numbered table of every literal and symbolic reference the class uses, including class names, field and method references, strings and numbers. Instructions and structures refer to it by index, so each name is stored once. At run time the JVM turns these symbolic references into real classes and methods; the JVMS lets each JVM choose when (HotSpot does it lazily, on first use).
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why does changing a public static final constant sometimes not take effect?" level="Senior" followUp="How would you make a value safe to change without recompiling users?">
+
+A `final` primitive or `String` initialized with a constant expression is a constant variable, and `javac` inlines its value into every class that uses it. A small int becomes an operand of the instruction itself (`iconst_…`, `bipush`, `sipush 5000`), with no constant-pool entry at all; a larger int or a String is copied into the **user's** constant pool and loaded with `ldc`. Either way, there's no run-time reference to the declaring class, so changing the value requires recompiling all users (JLS §13.4.9). For the follow-up: make it not a constant variable, for example `static final Integer MAX = Integer.valueOf(5000)` or a value from configuration. Users then compile to `getstatic`, a real read at run time.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Read a class file like a detective">
+
+Use `Book.java` from this lesson. **Expected outcome:** three short answers, each backed by a line of real output.
+
+1. Compile it with plain `javac Book.java` and read `constant_pool_count` (bytes 8–9, or the `ClassFileWalk` program). How many entries does the pool have? Then compile with `javac -g Book.java`: what changes, and why?
+2. With the `-g` build, run `javap -v -p Book`. Which constant-pool entry is the method reference used by `main` to call `title()`? Follow its references down to the Utf8 strings.
+3. Why does `title()` have `args_size=1` even though it takes no parameters?
+
+<Hint n={1}>For 1: the count is one more than the highest index. For 3: remember what slot 0 holds in instance methods.</Hint>
+
+<Hint n={2}>For 2: find the `invokevirtual` in `main` that mentions `title`, then follow `#28` to `#8` and `#29`, and keep going until every number has become text.</Hint>
+
+<Solution>
+
+1. Plain `javac`: `constant_pool_count` is **46** (`00 2e` at bytes 8–9), so entries #1 to #45. With `-g` it's **51** (#1 to #50): five more `Utf8` entries for the debug table, namely `LocalVariableTable`, `this`, `LBook;`, `args` and `[Ljava/lang/String;`. The file grows from 678 to 818 bytes.
+2. `invokevirtual #28` → `#28 = Methodref #8.#29` → `#8 = Class #10` (`Book`) and `#29 = NameAndType #11:#30` → `#11 = Utf8 title`, `#30 = Utf8 ()Ljava/lang/String;`. So: "method `title` of class `Book`, taking nothing and returning a String".
+3. Instance methods receive `this` as a hidden first argument in slot 0. `args_size` counts it.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`this.title = title;`}>
+
+1. **Source → bytecode:** `aload_0` (push `this`), `aload_1` (push the parameter `title`), `putfield #7`.
+2. **Constant pool:** `#7 = Fieldref #8.#9`: class #8 (`Book`, via Utf8 #10) and NameAndType #9 (`title` #11 + `Ljava/lang/String;` #12). The instruction refers to the field symbolically, by class, name and type.
+3. **Field entry:** `private final java.lang.String title;` with descriptor `Ljava/lang/String;` and flags `0x0012` = `ACC_PRIVATE, ACC_FINAL`.
+4. **Verification (spec):** before the constructor first runs, the verifier checks that `putfield #7` always finds a `String`-compatible value and a `Book` reference on the stack.
+5. **At run time:** the JVMS requires the symbolic reference to be resolved before `putfield` uses it, and lets the JVM choose when. HotSpot resolves it lazily, the first time `putfield #7` runs, and caches the result. Then `putfield` pops the value and the object reference and stores the value into the object's field.
+
+</TraceThisLine>
+
+<Summary>
+
+- A class file has a fixed layout: **magic** `CAFEBABE` → **version** → **constant pool** → flags, this/super class, interfaces → **fields** → **methods** → **attributes** (JVMS §4.1). You can decode it by hand: tags, u2 indexes, Utf8 lengths.
+- The **constant pool** is a numbered dictionary (Utf8, Class, NameAndType, Fieldref, Methodref, String, Integer…); bytecode and structures refer to entries by number. For a small class it's most of the file.
+- **Descriptors** encode types compactly: `I`, `J`, `Z`, `Ljava/lang/String;`, `[I`, `(II)I`.
+- Each method's **Code** attribute holds its bytecode plus `max_stack` and `max_locals`; debug tables map offsets to lines and slots to names (`-g` adds `LocalVariableTable`).
+- **Constant variables** are copied into their users (inside the instruction, or into the user's constant pool); **ConstantValue** marks them. Recompile users when they change.
+- **StackMapTable** lets the verifier check types in one pass; it's required for class version 51+.
+- What the JVM does with the file is partly specified (format checks, one definition per loader) and partly implementation choice (HotSpot: metaspace, lazy resolution).
+
+</Summary>
+
+</Layer>

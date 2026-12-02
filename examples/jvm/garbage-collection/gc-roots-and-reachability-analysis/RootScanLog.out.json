@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/gc-roots-and-reachability-analysis/RootScanLog.java",
+  "command": "javac RootScanLog.java   (JDK 21.0.11)\n$ java -XX:+UseG1GC -Xmx64m -Xlog:gc+phases=trace -cp <classes> RootScanLog | grep -E 'GC\\(0\\).*(Ext Root Scanning|Roots \\(ms\\))'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:45.978Z",
+  "exitCode": 0,
+  "stdout": "[0.020s][debug][gc,phases] GC(0)     Ext Root Scanning (ms):        Min: 0.04, Avg: 0.05, Max: 0.06, Diff: 0.02, Sum: 0.10, Workers: 2\n[0.020s][trace][gc,phases] GC(0)       Thread Roots (ms):             Min: 0.03, Avg: 0.05, Max: 0.06, Diff: 0.03, Sum: 0.09, Workers: 2\n[0.020s][trace][gc,phases] GC(0)       CLDG Roots (ms):               Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 1\n[0.020s][trace][gc,phases] GC(0)       CM RefProcessor Roots (ms):    Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 1\n[0.020s][trace][gc,phases] GC(0)       VM Global Roots (ms):          Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 2\n[0.020s][trace][gc,phases] GC(0)       Thread OopStorage Roots (ms):  Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 2\n[0.020s][trace][gc,phases] GC(0)       ThreadService OopStorage Roots (ms): Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 2\n[0.020s][trace][gc,phases] GC(0)       JVMTI OopStorage Roots (ms):   Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 2\n[0.020s][trace][gc,phases] GC(0)       JNI Global Roots (ms):         Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 2\n[0.020s][debug][gc,phases] GC(0)     Scan Heap Roots (ms):          Min: 0.03, Avg: 0.03, Max: 0.04, Diff: 0.01, Sum: 0.07, Workers: 2\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the timings differ on every run; the list of root categories is what matters"
+}

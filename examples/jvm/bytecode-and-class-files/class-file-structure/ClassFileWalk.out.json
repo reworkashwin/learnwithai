@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/class-file-structure/ClassFileWalk.java",
+  "command": "java ClassFileWalk.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:54:56.819Z",
+  "exitCode": 0,
+  "stdout": "Book.class: 678 bytes. First 10: ca fe ba be 00 00 00 41 00 2e\nconstant_pool_count = 46  (entries #1 to #45)\n#1 at byte  10: 0a 00 02 00 03             tag 10\n#2 at byte  15: 07 00 04                   tag  7\n#3 at byte  18: 0c 00 05 00 06             tag 12\n#4 at byte  23: 01 00 10 6a 61 76 ..       tag  1  \"java/lang/Object\"\nconstant pool = bytes 10 to 451: 442 of 678 bytes\nnext: access_flags = 0x0021, this_class = #8, super_class = #2\nwith -g: 818 bytes, constant_pool_count = 51\n",
+  "stderr": "",
+  "nondeterministic": false
+}

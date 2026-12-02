@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-big-picture/jdk-vs-jre-vs-jvm/WhatIsInstalled.java",
+  "command": "javac WhatIsInstalled.java   (JDK 21.0.11)\n$ java -cp <classes> WhatIsInstalled   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:46.800Z",
+  "exitCode": 0,
+  "stdout": "java.home        : /opt/homebrew/Cellar/openjdk@21/21.0.11/libexec/openjdk.jdk/Contents/Home\nrelease file     : IMPLEMENTOR=\"Homebrew\"\nrelease file     : JAVA_VERSION=\"21.0.11\"\nmodules in image : 69   (everything this JDK contains)\nresolved at start: 62   (the default root modules + what they require)\nhas java.base    : true\nhas jdk.compiler : true   (javac lives here)\ntool javac       : available\ntool jar         : available\ntool javap       : available\ntool jlink       : available\ntool jdeps       : available\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "The path, the module counts and the vendor depend on which JDK build is installed."
+}

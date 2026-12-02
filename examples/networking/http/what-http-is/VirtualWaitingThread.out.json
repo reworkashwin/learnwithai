@@ -1,0 +1,11 @@
+{
+  "file": "networking/http/what-http-is/VirtualWaitingThread.java",
+  "command": "java VirtualWaitingThread.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:40:18.451Z",
+  "exitCode": 0,
+  "stdout": "virtual-acceptor state while waiting in accept(): WAITING\nis it a virtual thread? true\naccept() ended with: java.net.SocketException: Socket closed\n",
+  "stderr": "",
+  "nondeterministic": false
+}

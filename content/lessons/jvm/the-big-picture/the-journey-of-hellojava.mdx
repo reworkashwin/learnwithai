@@ -1,0 +1,540 @@
+<Layer n={1} title="Three lines of code, and a mystery in between">
+
+<Scenario title="Priya's honest question">
+
+Priya has written Java for months. One afternoon a junior colleague asks her: *"When I type `java Hello`, what actually happens before the text appears?"* Priya starts: "Well… the JVM… runs it?" and then realizes she can't go any further. Between pressing Enter and seeing `Hello, Bookshelf!`, there's a whole journey she has never seen.
+
+</Scenario>
+
+Here's the program. You've written it a hundred times:
+
+```java
+public class Hello {
+    public static void main(String[] args) {
+        System.out.println("Hello, Bookshelf!");
+    }
+}
+```
+
+<ThinkFirst answer={<>
+Most people guess "a few": <code>Hello</code>, maybe <code>String</code> and <code>System</code>. In a real run of exactly this program on this course's JDK 21, the JVM's own log shows <strong>430 classes</strong> loaded before <code>Hello</code> itself was even loaded (you'll see the measurement in Layer 7, and why a naive way of measuring it gets a much bigger number). A huge amount of work happens before your first line runs, and understanding it is the first step to understanding the JVM.
+</>}>
+
+Before `main` runs its first line, how many classes do you think the JVM has already loaded into memory: about 3, about 30, or several hundred?
+
+</ThinkFirst>
+
+This lesson follows Hello.java all the way from **text in a file** to **pixels on your screen**. Each stop on the journey is a chapter of this module, so think of this lesson as the map you'll use for the rest of it.
+
+</Layer>
+
+<Layer n={2} title="The idea: a letter's journey through the post">
+
+<Analogy
+  title="Sending a letter abroad"
+  breaks={<>A letter is translated once and delivered once. The JVM keeps working while your program runs: it loads more classes on demand, compiles hot code into machine code along the way, and cleans up memory. And none of these "post offices" is a separate program. They all happen inside one process.</>}
+>
+
+1. **You write** a letter in your own words (`Hello.java`).
+2. **A translator** checks the grammar and translates it into a standard international format (`javac` → `Hello.class`).
+3. **The post office** receives it, inspects the envelope to make sure it's genuine and safe, and files it (class loading and verification).
+4. **A local reader** reads it out, instruction by instruction, in the local language (the execution engine).
+5. **The message reaches its destination** (the operating system prints the text).
+
+</Analogy>
+
+The whole journey has **two big halves**, done by two different programs at two different times:
+
+| | When | Program | Input → output |
+|---|---|---|---|
+| **Compile time** | Once, when you build | `javac` (in the JDK) | `Hello.java` → `Hello.class` |
+| **Run time** | Every time you run | `java` → the JVM | `Hello.class` → behavior (text on screen) |
+
+<Recap>
+
+- **Compile time:** `javac` checks your code and turns it into <Term id="bytecode">bytecode</Term>, once.
+- **Run time:** the JVM loads, checks and executes that bytecode, every time the program runs.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="The commands, and what each one hands to the next">
+
+```bash
+javac Hello.java     # produces Hello.class
+java Hello           # starts a JVM that runs Hello.class
+```
+
+<CodeExample src="jvm/the-big-picture/the-journey-of-hellojava/Hello.java" output />
+
+The banner shows both commands really ran: `javac` wrote `Hello.class` into a folder (shown as `<classes>`), and `java -cp <classes> Hello` started a JVM that found the class there.
+
+What each step hands over:
+
+- **You → `javac`:** text in a file, in the Java language.
+- **`javac` → the JVM:** a binary <Term id="class-file">class file</Term> with bytecode. The `.java` file is no longer needed: you could delete it and `java Hello` would still work.
+- **The JVM → the operating system:** a request to write 18 bytes to the terminal.
+
+<Note title="java Hello.java: one command instead of two">
+
+Since Java 11 you can also run `java Hello.java` directly (JEP 330). The launcher then compiles the file **in memory** and runs it, with no `.class` file written to disk. That's convenient for small programs and scripts, but it's the same two halves, just done back to back. (Many examples in this course use it. This lesson doesn't, because source-file mode adds a whole compiler run to the journey; Layer 7 measures how much.)
+
+</Note>
+
+</Layer>
+
+<Layer n={4} title="The map: every component on the journey">
+
+| Component | What it does here | Steps in Layer 5 | Chapter |
+|---|---|---|---|
+| **javac** | Parses, checks types, generates bytecode | 1 | Bytecode and class files |
+| **Hello.class** | Bytecode + constant pool (names, the string literal) | 2 | Bytecode and class files |
+| **java launcher** | Starts the process and creates the JVM | 3 | (this lesson) |
+| **Class loader subsystem** | Loads `Hello` and every class it needs; links and initializes them | 4, 5, 6 | The class loader subsystem |
+| **Runtime data areas** | The heap for objects, a stack per thread, class metadata | 3, 6 | Runtime data areas |
+| **Execution engine** | Interprets bytecode; JIT-compiles hot code; garbage collection | 7 | The execution engine, Garbage collection |
+| **Native interface + OS** | Turns "print" into a real system call | 8 | (covered where needed) |
+
+### Three class loaders
+
+You'll meet class loaders properly in their own chapter, but one idea is useful now. A **class loader** is the component that finds a class's bytes and hands them to the JVM. A JDK uses **different class loaders for different kinds of classes**.
+
+<ThinkFirst answer={<>
+Different ones. <code>Hello</code> comes from <em>your</em> class path, so the <strong>application</strong> class loader loads it. <code>String</code> is a core class in <code>java.base</code>, which the JVM's built-in <strong>bootstrap</strong> loader handles. The tempting guess is "one loader loads everything the program uses", but each loader is responsible for its own set of classes, and Layer 7 prints the real answer.
+</>}>
+
+`Hello` and `String` are both needed to run this program. Do you think the same class loader loads both of them? If not, which one is "special"?
+
+</ThinkFirst>
+
+<Fidelity level="impl" label="OpenJDK 21" /> The `ClassLoader` Javadoc describes three built-in loaders, and the JDK assigns each of its modules to one of them:
+
+- The **bootstrap** class loader is built into the JVM. It defines `java.base` (with `String`, `System`, `Object`) and about twenty other modules, such as `java.logging`, `java.xml`, `java.desktop` and `java.management`. In Java code it shows up as `null`.
+- The **platform** class loader defines another group of platform modules, such as `java.sql` and `java.net.http`.
+- The **application** (system) class loader, named `app`, loads *your* classes from the class path, and also defines some JDK tool modules, such as `jdk.compiler`.
+
+The JVM specification only requires a bootstrap loader; the Java SE API defines the platform and application loaders, but which module goes to which loader is the JDK's decision. Layer 7 prints the real split for this JDK.
+
+</Layer>
+
+<Layer n={5} title="Follow Hello.java, one stop at a time">
+
+Each step says **what happens**, **why**, **what changed**, and **what to notice**.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> Steps 3 to 8 describe how <Term id="hotspot">HotSpot</Term> does it: its background threads, which core classes it loads first, its interpreter. The specification requires the outcome (the initial class is loaded, linked and initialized, then `main` is invoked); Layer 7 shows exactly which parts it requires.
+
+Before you start, a prediction for steps 4 and 5:
+
+<ThinkFirst answer={<>
+<code>String</code> comes first, long before <code>Hello</code>, together with <code>Object</code> and <code>System</code>: the JVM can't even create a thread or run a constructor without them, and <code>Hello</code> extends <code>Object</code>. The tempting guess is "the JVM loads <code>Hello</code> first and then whatever <code>Hello</code> needs", which is the order in which you <em>read</em> the code, not the order in which the JVM <em>needs</em> it.
+</>}>
+
+Which is loaded first: `Hello` or `String`?
+
+</ThinkFirst>
+
+<StepThrough title="The journey of Hello.java" src="jvm/the-big-picture/the-journey-of-hellojava/Hello.java">
+
+<Frame title="1. javac reads and checks the source" lines="1-5">
+
+**What happens:** `javac` reads the text and breaks it into tokens (`public`, `class`, `Hello`, `{`…), builds a tree describing the program's structure, and then checks it: does `System` exist? Does it have a field `out`? Does `out` have a `println` method that accepts a `String`?
+
+**Why:** Catching mistakes now (a typo, a wrong type, a missing method) is far better than discovering them while the program is running in production.
+
+**What changed:** Nothing on disk yet. If anything were wrong, `javac` would print an error and stop.
+
+**Notice:** To check `System.out.println`, the compiler needs the class library. It reads `System`'s description from the JDK, which is one reason `javac` needs a JDK.
+
+</Frame>
+
+<Frame title="2. javac writes Hello.class" lines="2-4">
+
+**What happens:** `javac` generates bytecode for `main`, four instructions you'll read in Layer 8, plus a **constant pool**: a table of every name and literal the class uses (`java/lang/System`, `out`, `println`, `"Hello, Bookshelf!"`). It also adds a default constructor `Hello()` that you never wrote.
+
+**Why:** Bytecode is compact and simple to check and execute, and the constant pool means names are written once and referred to by number.
+
+**What changed:** `Hello.class` now exists on disk: it starts with `CAFEBABE` and version 65.
+
+**Notice:** Compile time is over. Everything after this happens each time you run the program.
+
+</Frame>
+
+<Frame title="3. The launcher starts a JVM" lines="">
+
+**What happens:** You type `java Hello`. The operating system starts the native `java` launcher, which loads the JVM library into the process and creates the JVM: it reserves memory for the heap, creates the **main thread** with its own stack, and starts the JVM's own background threads (for the garbage collector and the JIT compiler, for example).
+
+**Why:** Everything else needs a running JVM: memory to put objects in, and a thread to run code on.
+
+**What changed:** A process exists with a JVM inside it, but no code of yours has been loaded yet.
+
+**Notice:** Every `java` command creates a brand-new JVM, used by this one program and gone when it ends.
+
+</Frame>
+
+<Frame title="4. Core classes are loaded before yours" lines="">
+
+**What happens:** The JVM loads the classes it needs just to function, starting with `java.lang.Object`, `String`, `Class`, `System` and `Thread`, using the **bootstrap** class loader. Initializing `System` sets up `System.out`, a `PrintStream` connected to the terminal.
+
+**Why:** Your class extends `Object`, uses `String`, and calls `System.out`. These must exist first, and the JVM's own machinery is written partly in Java too.
+
+**What changed:** Hundreds of classes now exist in the JVM's memory: their metadata in the method area (in HotSpot, Metaspace) and their `Class` objects on the heap. In HotSpot most of them aren't parsed at all: they're mapped ready-made from the class data sharing (CDS) archive, a file of pre-parsed core classes.
+
+**Notice:** This is the answer to the Layer 1 puzzle, and the reason a JVM takes a moment to start.
+
+</Frame>
+
+<Frame title="5. The application class loader loads Hello" lines="1">
+
+**What happens:** The launcher asks the **application** class loader for a class named `Hello`. It searches the class path, finds `Hello.class`, reads its bytes and asks the JVM to define the class. Then comes **linking**, in three parts:
+
+- **Verify:** check that the bytecode follows the rules (types match, no treating a number as if it were an object reference, no jumping into the middle of an instruction).
+- **Prepare:** create the class's static fields and give them default values (`0`, `false`, `null`).
+- **Resolve:** turn symbolic names in the constant pool, such as `java/lang/System.out`, into direct references. HotSpot does this lazily, the first time each instruction uses a name.
+
+**Why:** The JVM never trusts a class file it hasn't checked, wherever it came from.
+
+**What changed:** `Hello` is a loaded, verified class in the JVM.
+
+**Notice:** If `Hello.class` were missing, this is the moment you'd see `Error: Could not find or load main class Hello`.
+
+</Frame>
+
+<Frame title="6. Initialize Hello, then call main" lines="2">
+
+**What happens:** The JVM **initializes** `Hello` (running any `static` initializers; `Hello` has none), finds `public static void main(String[] args)`, creates an empty `String[]` for `args`, and invokes `main` on the main thread. A **frame** for `main` is pushed onto the main thread's stack. A frame is the private workspace of one method call: it holds that call's local variables (here, `args`) and a small scratch area for intermediate values. It's created when the call starts and thrown away when it returns (<LessonLink to="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables">the bytecode chapter</LessonLink> looks inside one).
+
+**Why:** The language specification defines this as the program's entry point ([JLS §12.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.1)): *"invoking the method main of some specified class … passing it a single argument which is an array of strings."*
+
+**What changed:** Your code is finally running. `main`'s frame holds `args`.
+
+<MemoryDiagram
+  frames={[{ method: "main(String[] args)", current: true, slots: [{ name: "args", type: "String[]", ref: "1" }] }]}
+  heap={[{ id: "1", type: "String[] (length 0)" }, { id: "2", type: "PrintStream", note: "System.out, set up when System was initialized" }]}
+  metaspace={["Object", "String", "System", "PrintStream", "Hello", "…hundreds more"]}
+  caption="The moment main starts. Left: the main thread's stack holds one frame, main's, whose args slot points to an empty String array. Middle: the heap holds that array and the PrintStream that System.out refers to. Right: class metadata for the loaded classes, which the specification calls the method area and HotSpot stores in Metaspace."
+  fidelityNote="Teaching model: only a few of the hundreds of loaded classes and heap objects are shown. Object ids (#1, #2) stand in for real addresses. The Metaspace column is HotSpot's name for the method area."
+/>
+
+</Frame>
+
+<Frame title="7. The execution engine runs main's bytecode" lines="3">
+
+**What happens:** HotSpot's interpreter executes `main`'s four bytecode instructions: **get** the static field `System.out`; **load** the constant `"Hello, Bookshelf!"` (a `String` object created from the constant pool); **invoke** `println` on that `PrintStream`, which pushes new frames for `println` and the methods it calls; then **return**.
+
+**Why:** Bytecode is the instruction set of the virtual machine; the execution engine is the part that actually performs it.
+
+**What changed:** Inside `println`, the text is converted to bytes and handed down through Java's I/O classes toward the operating system.
+
+**Notice:** `main` and the `println` call run in the interpreter: this program is far too short for the JIT compiler to bother with them. (In HotSpot, the JIT does compile a handful of tiny JDK methods that run many times during startup, such as `String.hashCode`, which `-XX:+PrintCompilation` shows. The JIT really matters for code that runs thousands of times.)
+
+</Frame>
+
+<Frame title="8. The operating system prints, and the JVM shuts down" lines="4">
+
+**What happens:** At the bottom of the I/O classes, a **native** method asks the operating system to write the bytes to standard output, and your terminal shows `Hello, Bookshelf!`. `main` returns, its frame is popped, and the main thread finishes. A Java thread is either a **daemon** thread (a background helper, which never keeps the JVM alive by itself) or a **non-daemon** thread, like `main`. A new thread copies the daemon status of the thread that creates it, so threads started from `main` are non-daemon unless you say otherwise. With no non-daemon threads left, the JVM shuts down and the process exits with status 0.
+
+**Why:** Only the operating system can talk to the terminal, files or the network. The JVM's native layer is the bridge, and it's where differences between operating systems show up most directly.
+
+**What changed:** The process is gone, along with its heap, its stacks and every loaded class. The next `java Hello` starts the whole journey again from step 3.
+
+</Frame>
+
+</StepThrough>
+
+<Recap>
+
+- **javac** checks the source and writes bytecode + constant pool into `Hello.class`.
+- **java** creates a fresh JVM, which loads core classes, then loads, **verifies** and **initializes** `Hello`.
+- The **interpreter** runs `main`'s bytecode on the main thread's stack; a **native** call asks the OS to print.
+
+</Recap>
+
+Step 6 said the JVM *initializes* `Hello` before calling `main`. Here's a class where that's visible:
+
+<PredictOutput
+  id="journey-static-first"
+  src="jvm/the-big-picture/the-journey-of-hellojava/StaticFirst.java"
+  options={[
+    { text: "The static initializer's line, then main's line", correct: true, why: "Initialization (step 6) runs the class's static initializers before the JVM invokes main, so the static block prints first. The JLS requires a class to be initialized before a static method of it is invoked." },
+    { text: "Only main's line: static blocks run only when you create an object", why: "Static initializers belong to the class, not to objects. They run once, when the class is initialized, which here is just before main." },
+    { text: "main's line, then the static initializer's line", why: "That would mean main ran on an uninitialized class. The JVM initializes the class first; that's why step 6 comes before main's first line." }
+  ]}
+>
+
+What does this program print, and in what order?
+
+</PredictOutput>
+
+</Layer>
+
+<Layer n={6} title="What the compiler adds and checks for you">
+
+Compare what you wrote with what the class file contains:
+
+- **A constructor you didn't write.** `javac` adds `public Hello()`, which calls `Object`'s constructor. Every class has at least one constructor.
+- **Fully qualified names.** You wrote `System`; the class file says `java/lang/System`. `java.lang` is imported automatically by the compiler.
+- **Resolved overloads.** `PrintStream` has ten `println` methods (`println(int)`, `println(Object)`, `println(String)`…). The compiler picked `println(String)` at compile time and wrote that exact choice into the bytecode.
+- **Type checks.** `System.out.println(42)` and `System.out.println("42")` call *different* methods; `javac` decided which.
+
+Some decisions are left for run time. Which `println` *implementation* runs depends on the actual object in `System.out`. It could be an object of a **subclass** of `PrintStream`: a class that `extends PrintStream` and replaces (overrides) `println` with its own version, installed with `System.setOut(...)`. Choosing the method by the real object's class, not by the variable's declared type, is called **polymorphism**, and here it is at the bytecode level: `invokevirtual` looks up the method on the real object while the program runs.
+
+<WhatIf q="Hello.class is deleted, or Hello is misspelled?">
+
+Here the file is `Helo.java`, but the class inside is still `Hello`, so `javac` writes `Hello.class`. Then we run `java Helo`, exactly as if we'd mistyped the class name. (The class isn't `public` on purpose: `javac` requires a `public` class to live in a file with the same name, so a `public class Hello` in `Helo.java` wouldn't even compile.)
+
+<CodeExample src="jvm/the-big-picture/the-journey-of-hellojava/Helo.java" output />
+
+The application class loader searched the class path for `Helo.class` and didn't find it. This is a **run-time** error from step 5: `javac` was happy, but the JVM can't find the class when asked. Check the class name (it's case-sensitive), the folder you're in, and the `-cp` option.
+
+</WhatIf>
+
+<Recap>
+
+- `javac` adds a default constructor, writes fully qualified names, and picks the exact `println` overload at compile time.
+- Which *implementation* of that `println` runs is still decided at run time by `invokevirtual`.
+- A wrong class name compiles fine and fails only at run time, in the class-loading step.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Inside the JVM before your main runs">
+
+Let's measure what happened before `main`, without disturbing it. HotSpot can log every class it loads (`-Xlog:class+load`). This program compiles `Hello`, runs it in a **separate** JVM with that log switched on, and only reads the log, so nothing in `Hello` itself changes what's being measured. (`ClassLoadCount` itself is shown in source-file mode, but that doesn't matter: the `Hello` it measures is compiled first and then run as a plain `java -cp` in a child JVM, the same two-step journey as this lesson.)
+
+<CodeExample src="jvm/the-big-picture/the-journey-of-hellojava/ClassLoadCount.java" output />
+
+The program is long, but the lines that matter are few: `classLoadLog` starts the child JVM with `-Xlog:class+load` and collects its output, `indexOfClass` finds the line where a class was loaded, and the `println` lines count what came before. The rest writes and compiles the two tiny programs.
+
+- **430 classes** were loaded before `Hello` itself, and 445 in the whole run (the exact numbers depend on the JDK version, build and OS).
+- **441 of the 445** came from the "shared objects file": HotSpot's class data sharing (CDS) archive. Only 3 JDK classes were read from `lib/modules`, the JDK's single file holding the whole class library (the previous lesson opened it). The log names that source `jrt:/`, the JDK's own address scheme for classes inside `lib/modules`, followed by the module name, such as `jrt:/java.base`. `Hello` came from the class path folder (`file:`).
+- Ignore the `Counting` lines for a moment: the WhatIf below explains them.
+
+<WhatIf q="you ask the JVM itself how many classes are loaded?">
+
+The obvious way to measure is to call `ManagementFactory.getClassLoadingMXBean().getLoadedClassCount()` at the start of `main`. (An **MXBean** is a JDK object that reports statistics about the running JVM; this one counts loaded classes.) That's what `Counting` does, and it prints **726**, not about 430. Yet the log shows the same 430 classes loaded before `Counting`, and then 313 *more* after it.
+
+The difference is the measurement itself. `ManagementFactory` lives in the `java.management` module; using it loads a few hundred classes: the `java.management` classes themselves plus the streams, lambdas and file-system code they use, and those are counted too. 726 is the count at the moment of the call; some of the 313 are loaded afterwards, for example to build and print the message. **Measuring changes the result**, which is why the measurement above watches from outside, in a separate JVM.
+
+</WhatIf>
+
+Now let's ask *which* loader loaded what. This program is compiled and run the normal way (`javac`, then `java`):
+
+<CodeExample src="jvm/the-big-picture/the-journey-of-hellojava/BehindTheScenes.java" output />
+
+- **`BehindTheScenes`** was loaded by the **`app`** class loader: it's your class, found on the class path.
+- **`java.sql.Driver`** belongs to the `java.sql` platform module, so the **`platform`** loader loaded it.
+- **`String`**'s class loader is **`null`**, the way the bootstrap loader shows up in Java code (the `ClassLoader` Javadoc: *"typically represented as null"*).
+- **`main`** runs on a thread literally named `main`.
+- **The module split:** of the 62 modules resolved at startup, the bootstrap loader defines 21 (including `java.base`, `java.logging` and `java.xml`), the platform loader 22 (including `java.sql` and `java.net.http`) and the application loader 19 (including `jdk.compiler`).
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §5.2 Java Virtual Machine Startup", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.2" }}>
+
+*"The Java Virtual Machine starts up by creating an initial class or interface using the bootstrap class loader (§5.3.1) or a user-defined class loader (§5.3.2). The Java Virtual Machine then links the initial class or interface, initializes it, and invokes the public static method void main(String[])."* Loading, linking and initialization are the three phases every class goes through.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+In OpenJDK the initial class (`Hello`) is loaded by the **application** class loader. That loader is written in Java, so to the JVM it counts as a *user-defined* class loader, the second option in the specification's sentence, even though it's built into the JDK. Before that, HotSpot loads a few hundred core classes (430 before `Hello` in the measurement above), almost all mapped from its **class data sharing** (CDS) archive, `lib/server/classes.jsa`: core class metadata parsed once when the JDK was built, then memory-mapped at every startup instead of parsed from scratch, which makes startup faster.
+
+</Impl>
+</SpecVsImpl>
+
+<WhatIf q="Hello is run in source-file mode instead (java Hello.java)?">
+
+This program runs `java -Xlog:class+load Hello.java` in a child JVM and counts again. Its `Hello` also prints the name of the loader that loaded it:
+
+<CodeExample src="jvm/the-big-picture/the-journey-of-hellojava/SourceModeCount.java" output />
+
+- **More than 2,400 classes** are loaded before `Hello`, against 430 in the two-step run, and over a thousand of them come from `jdk.compiler`: in source-file mode the launcher first loads the Java compiler and compiles your file in memory.
+- **Hello's loader prints `null`.** That doesn't mean the bootstrap loader. In source-file mode, `Hello` is loaded by the launcher's own in-memory class loader, which has no name, and `getName()` returns `null` for an unnamed loader. (Printing the loader *object* instead of its name would show the difference.)
+
+That's why this lesson, and `BehindTheScenes` above, use `javac` + `java`: source-file mode changes both the numbers and the loaders.
+
+</WhatIf>
+
+<Recap>
+
+- Hello World makes HotSpot load about 430 classes before `Hello`, almost all from the CDS archive.
+- Measure from outside (`-Xlog:class+load`): asking from inside with the MXBean loads a few hundred more classes.
+- Bootstrap (`null`) loads `String`; `app` loads your class; `platform` loads modules like `java.sql`. To the JVM, `app` is a user-defined loader.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: Hello's real bytecode">
+
+This is what `javac` actually produced for `Hello` (real `javap` output):
+
+<Bytecode src="jvm/the-big-picture/the-journey-of-hellojava/Hello.java" method="void main(" highlight="3-6" />
+
+Read the four highlighted instructions as a sentence:
+
+| Instruction | Meaning |
+|---|---|
+| `getstatic #7` | Push the value of the static field `System.out` (constant pool entry 7) |
+| `ldc #13` | Push the constant `"Hello, Bookshelf!"` (entry 13) |
+| `invokevirtual #15` | Call `PrintStream.println(String)` on the object, with the string as its argument |
+| `return` | `main` is done |
+
+Notice that bytecode is a **stack machine**: instructions push values onto the frame's operand stack and pop them as arguments. Here is `main`'s operand stack after each instruction:
+
+| After | Operand stack (top on the right) | What happened |
+|---|---|---|
+| `getstatic #7` | `[PrintStream]` | The reference stored in `System.out` was pushed |
+| `ldc #13` | `[PrintStream, "Hello, Bookshelf!"]` | A reference to the literal's `String` object was pushed on top |
+| `invokevirtual #15` | `[]` | Both values were popped: the `PrintStream` becomes `this` and the string the argument of `println`; `println` returns nothing (`void`), so nothing is pushed back |
+
+And notice the constructor `javac` generated:
+
+<Bytecode src="jvm/the-big-picture/the-journey-of-hellojava/Hello.java" method="public Hello()" />
+
+`aload_0` pushes `this`, and `invokespecial Object."<init>"` calls the superclass constructor: the default constructor you never wrote.
+
+<Preview to="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables">
+
+How the operand stack and local-variable slots work, instruction by instruction, is the topic of the bytecode chapter, with an interactive stepper.
+
+</Preview>
+
+</Layer>
+
+<Layer n={9} title="Costs along the journey, and where things go wrong">
+
+| Stop | Typical problem | Error you'll see |
+|---|---|---|
+| javac | Syntax or type error | `error: cannot find symbol` and friends (compile time) |
+| Class loading | Class not on the class path | `Could not find or load main class`, `ClassNotFoundException`, `NoClassDefFoundError` |
+| Class file version | Compiled for a newer Java | `UnsupportedClassVersionError` |
+| Verification | Corrupted or tampered bytecode | `VerifyError` (rare for javac output) |
+| Initialization | A static initializer throws | `ExceptionInInitializerError` |
+| Execution | A bug in your logic | Exceptions with a stack trace |
+
+**Startup cost.** Creating a JVM and loading hundreds of classes takes time, often a fraction of a second for small programs and several seconds for big frameworks. That cost is paid once per process. That's fine for a server that runs for weeks; for a command-line tool started thousands of times a day, it's worth optimizing (class data sharing, smaller class paths, or ahead-of-time compilation).
+
+<Mistake title="Thinking javac's success means the program will run">
+
+`javac` checks against the classes available **when compiling**. If a JAR is on the compile class path but missing at run time, compilation succeeds, the program may even start, and then fails with `NoClassDefFoundError` the first time code needs the missing class (class loading, step 5 of the journey, happening for that class). Build tools keep separate compile and runtime class paths for this reason.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="The same journey, in every Java application">
+
+<Scenario title="Bookshelf starting in production">
+
+When Bookshelf's Spring Boot service starts, it takes exactly the same journey, just much bigger: the launcher creates a JVM, the class loaders load thousands more classes (Spring, Tomcat, Hibernate, your code), the frameworks initialize, and only then does the application accept requests. When the team sees a line like "Started BookshelfApplication in 4.2 seconds" (an illustrative number: say, about 4 seconds), the JVM's own startup (steps 3 to 6) is only a small part of it. The evidence is Hello World itself: the whole journey, JVM creation included, takes tens of milliseconds (the exercise below lets you time it). Most of those seconds are spent *inside* `main`, at step 7: Spring Boot's `main` scans for components, creates objects, and loads class after class on demand, each one going through this lesson's step 5.
+
+</Scenario>
+
+- **Stack traces** are snapshots of the frames from step 6 onward.
+- **"Class not found" in production** is almost always a class path problem at step 5.
+- **Startup tuning** targets loading and initialization: class data sharing speeds up steps 4 and 5, and lazy initialization in Spring reduces the work done inside `main`.
+- **Performance tuning** starts where this lesson ends: the JIT compiler turns long-running code into fast machine code.
+
+### Check your understanding
+
+<Quiz
+  id="journey-who-loads-string"
+  options={[
+    { text: "The application class loader", why: "The application loader loads classes from your class path. String is a core class from java.base." },
+    { text: "The bootstrap class loader (shown as null)", correct: true, why: "Core java.base classes are loaded by the JVM's built-in bootstrap loader, which Java code sees as null." },
+    { text: "javac", why: "javac doesn't load classes into a running JVM; it only reads class descriptions while compiling." }
+  ]}
+>
+
+Which class loader loads `java.lang.String` when `java Hello` runs?
+
+</Quiz>
+
+<Quiz
+  id="journey-when-error"
+  options={[
+    { text: "At compile time, from javac", why: "javac never sees the run-time class path. Its job was done when Hello.class was written." },
+    { text: "At run time, while the JVM is loading the class", correct: true, why: "The launcher asks the application class loader for the class; when it can't be found, the JVM reports \"Could not find or load main class\"." },
+    { text: "Only when main reaches its first line", why: "main can't start at all: the class must be loaded, linked and initialized first." }
+  ]}
+>
+
+You compile `Hello.java`, then delete `Hello.class` and run `java Hello`. When does the error happen?
+
+</Quiz>
+
+<Quiz
+  id="journey-bytecode"
+  options={[
+    { text: "invokestatic", why: "println is an instance method called on the PrintStream object System.out, not a static method." },
+    { text: "invokevirtual", correct: true, why: "Calling an instance method of a class compiles to invokevirtual. The JVM finds the real implementation on the actual object at run time." },
+    { text: "getstatic", why: "getstatic reads the static field System.out. It runs just before the call, but it isn't the call." }
+  ]}
+>
+
+Which bytecode instruction performs the call to `println`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What happens when you run a Java program, from javac to output?" level="Mid" followUp="Which of those steps is the JIT involved in?">
+
+`javac` parses and type-checks the source and writes bytecode and a constant pool into class files. Running `java` starts a native launcher, which creates a JVM in the process: it sets up the heap and the main thread, and loads core classes with the bootstrap loader. The application class loader loads the main class from the class path; it's linked (verified, prepared, resolved as needed) and initialized; then `main` is invoked on the main thread, which pushes a frame. The execution engine interprets the bytecode, and output goes through native code to the operating system. When `main` and all non-daemon threads finish, the JVM exits. For the follow-up: the JIT compiles frequently executed methods into machine code while the program runs; for a short Hello World, your `main` stays in the interpreter; the JIT compiles only a few tiny, frequently called JDK methods during startup.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What's the difference between ClassNotFoundException and NoClassDefFoundError?" level="Mid" followUp="A NoClassDefFoundError says 'Could not initialize class X', yet X.class is clearly on the class path. What happened? (Model answer: X was found, but its static initializer threw an exception the first time, giving ExceptionInInitializerError. The JVM marks the class as failed, and every later use throws NoClassDefFoundError. Look further back in the log for the first error.)">
+
+`ClassNotFoundException` is thrown when code explicitly asks for a class by name (`Class.forName`, or a class loader's `loadClass`) and it can't be found. `NoClassDefFoundError` is thrown when the JVM needs a class that was available at compile time (code refers to it directly) but can't load it at run time, or the class failed to initialize earlier. The launcher's "Could not find or load main class" is caused by a `ClassNotFoundException` for the main class. The class-loading chapter covers both in depth.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Watch the class loading yourself">
+
+1. Compile `Hello.java` and run it with `java -Xlog:class+load:file=classes.txt Hello`.
+2. Count the lines in `classes.txt` (`wc -l classes.txt`). How many classes were loaded?
+3. Search the file for `Hello`. Which classes were loaded just before and just after it?
+4. Run it again with `-Xshare:off` (class data sharing disabled) and time both runs with `time java Hello`. What changes?
+
+<Hint n={1}>Each line in the log is one loaded class, with where it came from: "shared objects file" means CDS, and "file:" means the class path.</Hint>
+
+<Hint n={2}>`grep -n " Hello " classes.txt` prints Hello's line number, which is how many classes came before it, plus one. For step 4, write the second log to a different file and compare the two `wc -l` results.</Hint>
+
+<Solution>
+
+You'll see several hundred classes. Almost all come from the "shared objects file" (CDS); `Hello` comes from the `file:` class path, after the core classes. With `-Xshare:off`, a similar set of classes (a few dozen more) is parsed from the module image instead of mapped from the archive, so startup is measurably slower (tens of milliseconds for Hello World; the exact timing depends on your machine). This program does the counting part of steps 1, 2 and 4 for you on this course's JDK 21 (it doesn't time the runs):
+
+<CodeExample src="jvm/the-big-picture/the-journey-of-hellojava/SharingOffCount.java" output />
+
+445 classes with CDS, 480 without: sharing doesn't change *which* classes the JVM needs much; it changes how cheaply it gets them. This is HotSpot-specific behavior, which is why the flags start with `-X`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`System.out.println("Hello, Bookshelf!");`}>
+
+1. **Compile time:** `javac` resolves `System` to `java.lang.System`, finds the static field `out` of type `PrintStream`, chooses the `println(String)` overload, and stores the names and the literal in the constant pool.
+2. **Bytecode:** `getstatic System.out`, `ldc "Hello, Bookshelf!"`, `invokevirtual PrintStream.println(String)`.
+3. **Run time, loading:** `System` was already loaded by the bootstrap loader and initialized at JVM startup, which is when `System.out` was created.
+4. **Execution:** the interpreter pushes the `PrintStream` reference and the `String` reference onto `main`'s operand stack, then invokes `println`, pushing a new frame (and more frames for the methods `println` calls).
+5. **Output:** deep in the I/O classes, the characters are encoded to bytes and a native method asks the operating system to write them to standard output, and the terminal shows the text.
+6. **Afterwards:** the frames are popped back to `main`, which then returns.
+
+</TraceThisLine>
+
+<Summary>
+
+- The journey has two halves: **compile time** (`javac`: source → bytecode + constant pool, with type checking) and **run time** (`java`: a fresh JVM runs the class).
+- At run time: the launcher creates the JVM → core classes load (bootstrap loader) → your class is **loaded** (application loader), **linked** (verified) and **initialized** → `main` runs on the main thread → native code talks to the OS → the JVM exits.
+- Even Hello World loads **hundreds of classes** before `main` (about 430 before `Hello` in this run, almost all from HotSpot's CDS archive). Measure from outside: asking with the MXBean loads hundreds more.
+- `main`'s bytecode is `getstatic`, `ldc`, `invokevirtual`, `return`: a stack machine at work.
+- Each stop has its own typical failures, from compile errors to `NoClassDefFoundError` to `ExceptionInInitializerError`, and its own chapter in this module.
+
+</Summary>
+
+</Layer>

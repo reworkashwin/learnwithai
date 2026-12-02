@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ContextLoader.java",
+  "command": "javac ContextLoader.java   (JDK 21.0.11)\n$ java -cp <classes> ContextLoader   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:40.500Z",
+  "exitCode": 0,
+  "stdout": "ServiceLoader's own loader: bootstrap\nmain thread's context loader: app\nworker thread's context loader: webapp-shop\na thread created by main inherits: app\n",
+  "stderr": "",
+  "nondeterministic": false
+}

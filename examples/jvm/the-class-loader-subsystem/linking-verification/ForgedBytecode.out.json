@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/linking-verification/ForgedBytecode.java",
+  "command": "javac --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED ForgedBytecode.java   (JDK 21.0.11)\n$ java --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED -cp <classes> ForgedBytecode   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:06:57.433Z",
+  "exitCode": 0,
+  "stdout": "Honest loaded (verification hasn't happened yet)\nHonest.title() returned: Dune\n\nIntAsString loaded (verification hasn't happened yet)\nIntAsString rejected: java.lang.VerifyError, thrown by getMethod\n  Bad type on operand stack\n  Exception Details:\n    Location:\n      IntAsString.title()Ljava/lang/String; @3: areturn\n    Reason:\n      Type integer (current frame, stack[0]) is not assignable to reference type\n\nEmptyStack loaded (verification hasn't happened yet)\nEmptyStack rejected: java.lang.VerifyError, thrown by getMethod\n  Operand stack underflow\n  Exception Details:\n    Location:\n      EmptyStack.title()Ljava/lang/String; @0: areturn\n    Reason:\n      Attempt to pop empty stack.\n\nNoReturn loaded (verification hasn't happened yet)\nNoReturn rejected: java.lang.VerifyError, thrown by getMethod\n  Control flow falls through code end\n  Exception Details:\n    Location:\n      NoReturn.title()Ljava/lang/String; @3: <invalid>\n    Reason:\n      Error exists in the bytecode\n\nNoStackMap loaded (verification hasn't happened yet)\nNoStackMap rejected: java.lang.VerifyError, thrown by getMethod\n  Expecting a stackmap frame at branch target 12\n  Exception Details:\n    Location:\n      NoStackMap.title()Ljava/lang/String; @6: if_icmple\n    Reason:\n      Expected stackmap frame at this location.\n\nWithStackMap loaded (verification hasn't happened yet)\nWithStackMap.title() returned: long book\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

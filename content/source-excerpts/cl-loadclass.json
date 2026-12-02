@@ -1,0 +1,160 @@
+{
+  "id": "cl-loadclass",
+  "file": "java/lang/ClassLoader.java",
+  "from": 570,
+  "to": 606,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ClassLoader.java#L570-L606",
+  "rows": [
+    {
+      "line": 570,
+      "text": "protected Class<?> loadClass(String name, boolean resolve)"
+    },
+    {
+      "line": 571,
+      "text": "    throws ClassNotFoundException"
+    },
+    {
+      "line": 572,
+      "text": "{"
+    },
+    {
+      "line": 573,
+      "text": "    synchronized (getClassLoadingLock(name)) {"
+    },
+    {
+      "line": 574,
+      "text": "        // First, check if the class has already been loaded"
+    },
+    {
+      "line": 575,
+      "text": "        Class<?> c = findLoadedClass(name);"
+    },
+    {
+      "line": 576,
+      "text": "        if (c == null) {"
+    },
+    {
+      "line": 577,
+      "text": "            long t0 = System.nanoTime();"
+    },
+    {
+      "line": 578,
+      "text": "            try {"
+    },
+    {
+      "line": 579,
+      "text": "                if (parent != null) {"
+    },
+    {
+      "line": 580,
+      "text": "                    c = parent.loadClass(name, false);"
+    },
+    {
+      "line": 581,
+      "text": "                } else {"
+    },
+    {
+      "line": 582,
+      "text": "                    c = findBootstrapClassOrNull(name);"
+    },
+    {
+      "line": 583,
+      "text": "                }"
+    },
+    {
+      "line": 584,
+      "text": "            } catch (ClassNotFoundException e) {"
+    },
+    {
+      "line": 585,
+      "text": "                // ClassNotFoundException thrown if class not found"
+    },
+    {
+      "line": 586,
+      "text": "                // from the non-null parent class loader"
+    },
+    {
+      "line": 587,
+      "text": "            }"
+    },
+    {
+      "line": 588,
+      "text": ""
+    },
+    {
+      "line": 589,
+      "text": "            if (c == null) {"
+    },
+    {
+      "line": 590,
+      "text": "                // If still not found, then invoke findClass in order"
+    },
+    {
+      "line": 591,
+      "text": "                // to find the class."
+    },
+    {
+      "line": 592,
+      "text": "                long t1 = System.nanoTime();"
+    },
+    {
+      "line": 593,
+      "text": "                c = findClass(name);"
+    },
+    {
+      "line": 594,
+      "text": ""
+    },
+    {
+      "line": 595,
+      "text": "                // this is the defining class loader; record the stats"
+    },
+    {
+      "line": 596,
+      "text": "                PerfCounter.getParentDelegationTime().addTime(t1 - t0);"
+    },
+    {
+      "line": 597,
+      "text": "                PerfCounter.getFindClassTime().addElapsedTimeFrom(t1);"
+    },
+    {
+      "line": 598,
+      "text": "                PerfCounter.getFindClasses().increment();"
+    },
+    {
+      "line": 599,
+      "text": "            }"
+    },
+    {
+      "line": 600,
+      "text": "        }"
+    },
+    {
+      "line": 601,
+      "text": "        if (resolve) {"
+    },
+    {
+      "line": 602,
+      "text": "            resolveClass(c);"
+    },
+    {
+      "line": 603,
+      "text": "        }"
+    },
+    {
+      "line": 604,
+      "text": "        return c;"
+    },
+    {
+      "line": 605,
+      "text": "    }"
+    },
+    {
+      "line": 606,
+      "text": "}"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/linking-verification/VerifiedClasses.java",
+  "command": "javac VerifiedClasses.java   (JDK 21.0.11)\n$ java -Xlog:class+init=debug:stdout:none -cp <classes> VerifiedClasses | grep -E '^(>>|Start class verification)'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:06:58.440Z",
+  "exitCode": 0,
+  "stdout": "Start class verification for: VerifiedClasses\nStart class verification for: VerifiedClasses$Book\n>> {DUNE=412}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

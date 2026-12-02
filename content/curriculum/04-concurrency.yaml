@@ -1,0 +1,343 @@
+code: M04
+slug: concurrency
+order: 4
+title: Concurrency
+shortTitle: Concurrency
+evolutionStage: 1
+why: Servers handle many users at once. Every web container, connection pool and Kafka consumer is concurrent code. Without this module, Servlet thread-safety, Spring singletons and @Async stay mysterious.
+requires: M01 (stacks per thread), M03
+chapters:
+  - code: C1
+    slug: foundations
+    title: Foundations
+    lessons:
+      - code: L1
+        slug: why-concurrency
+        title: Why concurrency
+        status: planned
+        outline:
+          - CPU cores, waiting on I/O, responsiveness
+          - Concurrency vs parallelism
+      - code: L2
+        slug: processes-vs-threads
+        title: Processes vs threads
+        status: planned
+        outline:
+          - Memory sharing
+          - per-thread stacks
+        related:
+          - jvm/runtime-data-areas
+      - code: L3
+        slug: creating-and-running-threads
+        title: Creating and running threads
+        status: planned
+        outline:
+          - Thread, Runnable, start() vs run(), join, daemon threads
+      - code: L4
+        slug: thread-lifecycle
+        title: Thread lifecycle
+        status: planned
+        outline:
+          - NEW, RUNNABLE, BLOCKED, WAITING, TIMED_WAITING, TERMINATED
+          - Transitions
+        visualizations:
+          - thread-lifecycle
+      - code: L5
+        slug: scheduling-sleep-yield-interruption
+        title: Scheduling, sleep, yield, interruption
+        status: planned
+        outline:
+          - OS scheduling (Java platform threads map 1:1 to OS threads, impl)
+          - Cooperative interruption
+  - code: C2
+    slug: the-shared-state-problem
+    title: The shared-state problem
+    lessons:
+      - code: L1
+        slug: race-conditions
+        title: Race conditions
+        status: planned
+        outline:
+          - count++ is three steps
+          - Lost updates
+        visualizations:
+          - race-condition
+      - code: L2
+        slug: critical-sections-and-atomicity
+        title: Critical sections and atomicity
+        status: planned
+      - code: L3
+        slug: visibility-and-reordering
+        title: Visibility and reordering
+        status: planned
+        outline:
+          - CPU caches, compiler reordering
+          - The "stuck loop" demo
+      - code: L4
+        slug: the-java-memory-model-and-happens-before
+        title: The Java Memory Model and happens-before
+        status: planned
+        outline:
+          - Program order, monitor lock rule, volatile rule, thread start/join
+          - Data races defined
+        visualizations:
+          - happens-before
+      - code: L5
+        slug: safe-publication-and-immutability
+        title: Safe publication and immutability
+        status: planned
+        outline:
+          - Final fields semantics
+          - Immutable objects as a concurrency tool
+  - code: C3
+    slug: locks-and-coordination
+    title: Locks and coordination
+    lessons:
+      - code: L1
+        slug: synchronized-and-intrinsic-locks
+        title: synchronized and intrinsic locks (monitors)
+        status: planned
+        outline:
+          - Methods vs blocks
+          - Reentrancy
+        visualizations:
+          - monitor-lock
+      - code: L2
+        slug: how-monitors-work-in-hotspot
+        title: How monitors work in HotSpot
+        status: planned
+        depth: deep-dive
+        outline:
+          - Object header lock bits
+          - Lightweight vs inflated monitors (biased locking removed)
+          - Labeled impl
+      - code: L3
+        slug: volatile
+        title: volatile
+        status: planned
+        outline:
+          - Visibility + ordering, not atomicity
+          - double-checked locking done right
+      - code: L4
+        slug: waitnotifynotifyall
+        title: wait/notify/notifyAll
+        status: planned
+        outline:
+          - Guarded blocks
+          - Spurious wakeups
+          - producer-consumer by hand
+      - code: L5
+        slug: deadlock
+        title: Deadlock
+        status: planned
+        outline:
+          - Four conditions
+          - Lock ordering
+          - Detection via thread dump
+        visualizations:
+          - deadlock
+      - code: L6
+        slug: livelock-and-starvation
+        title: Livelock and starvation
+        status: planned
+        outline:
+          - Fairness
+      - code: L7
+        slug: reentrantlock-and-condition
+        title: ReentrantLock and Condition
+        status: planned
+        depth: deep-dive
+        outline:
+          - tryLock, timeouts, fairness
+          - AQS overview
+      - code: L8
+        slug: readwritelock-and-stampedlock
+        title: ReadWriteLock and StampedLock
+        status: planned
+      - code: L9
+        slug: synchronizers
+        title: Synchronizers
+        status: planned
+        outline:
+          - CountDownLatch, CyclicBarrier, Semaphore, Phaser (brief)
+  - code: C4
+    slug: lock-free-programming
+    title: Lock-free programming
+    lessons:
+      - code: L1
+        slug: compare-and-swap
+        title: Compare-and-swap (CAS)
+        status: planned
+        outline:
+          - Hardware support
+          - Retry loops
+        visualizations:
+          - cas-loop
+      - code: L2
+        slug: atomic-variables
+        title: Atomic variables
+        status: planned
+        outline:
+          - AtomicInteger, LongAdder (striping), ABA problem
+      - code: L3
+        slug: varhandles
+        title: VarHandles
+        status: planned
+        depth: deep-dive
+  - code: C5
+    slug: executors-and-thread-pools
+    title: Executors and thread pools
+    lessons:
+      - code: L1
+        slug: why-not-one-thread-per-task
+        title: Why not one thread per task
+        status: planned
+        outline:
+          - Cost of threads
+          - Pooling
+      - code: L2
+        slug: executorservice-and-threadpoolexecutor-internals
+        title: ExecutorService and ThreadPoolExecutor internals
+        status: planned
+        outline:
+          - core/max size, work queue, keep-alive, rejection policies
+          - The task-flow decision
+        visualizations:
+          - thread-pool
+      - code: L3
+        slug: callable-and-future
+        title: Callable and Future
+        status: planned
+      - code: L4
+        slug: sizing-thread-pools
+        title: Sizing thread pools
+        status: planned
+        outline:
+          - CPU-bound vs I/O-bound
+          - Little's Law intuition
+      - code: L5
+        slug: scheduled-executors
+        title: Scheduled executors
+        status: planned
+      - code: L6
+        slug: shutdown-correctly
+        title: Shutdown correctly
+        status: planned
+        outline:
+          - shutdown, awaitTermination, close() (JDK 19+)
+  - code: C6
+    slug: asynchronous-composition
+    title: Asynchronous composition
+    lessons:
+      - code: L1
+        slug: completablefuture
+        title: CompletableFuture
+        status: planned
+        outline:
+          - thenApply/thenCompose/thenCombine, exception handling, which thread runs what
+      - code: L2
+        slug: forkjoinpool-and-work-stealing
+        title: ForkJoinPool and work stealing
+        status: planned
+        outline:
+          - Common pool
+        visualizations:
+          - work-stealing
+      - code: L3
+        slug: parallel-streams
+        title: Parallel streams — when they help and when they hurt
+        status: planned
+  - code: C7
+    slug: concurrent-collections-internals
+    title: Concurrent collections internals
+    lessons:
+      - code: L1
+        slug: blockingqueue-implementations
+        title: BlockingQueue implementations
+        status: planned
+        outline:
+          - ArrayBlockingQueue (one lock, two conditions), LinkedBlockingQueue (two locks)
+      - code: L2
+        slug: concurrenthashmap-internals
+        title: ConcurrentHashMap internals (JDK 8+)
+        status: planned
+        outline:
+          - CAS on empty bins, synchronized on bin head, volatile table reads, sizeCtl, cooperative resizing with ForwardingNode, LongAdder-style counting
+          - JDK 7 segments as history
+        visualizations:
+          - chm-internals
+      - code: L3
+        slug: copyonwritearraylist-and-concurrentlinkedqueue
+        title: CopyOnWriteArrayList and ConcurrentLinkedQueue
+        status: planned
+        outline:
+          - trade-offs
+      - code: L4
+        slug: threadlocal
+        title: ThreadLocal
+        status: planned
+        outline:
+          - per-thread map
+          - Leaks in thread pools
+  - code: C8
+    slug: modern-concurrency
+    title: Modern concurrency
+    lessons:
+      - code: L1
+        slug: virtual-threads
+        title: Virtual threads
+        status: planned
+        outline:
+          - The thread-per-request scalability problem
+          - mounting/unmounting on carriers
+          - Continuations (impl)
+          - Pinning and the JDK 24 synchronized fix (JEP 491)
+        visualizations:
+          - virtual-threads
+      - code: L2
+        slug: when-virtual-threads-help-and-when-they
+        title: When virtual threads help (I/O) and when they don't (CPU)
+        status: planned
+        outline:
+          - Pooling anti-pattern
+          - ThreadLocal caution
+      - code: L3
+        slug: scoped-values
+        title: Scoped values (final in JDK 25)
+        status: planned
+      - code: L4
+        slug: structured-concurrency
+        title: Structured concurrency
+        status: planned
+        outline:
+          - StructuredTaskScope
+          - Preview in JDK 21–27, final in JDK 28 (JEP 543)
+          - Version badge and update trigger
+  - code: C9
+    slug: diagnosing-concurrency
+    title: Diagnosing concurrency
+    lessons:
+      - code: L1
+        slug: thread-dumps
+        title: Thread dumps
+        status: planned
+        outline:
+          - jstack/jcmd Thread.print
+          - Reading states and lock owners
+          - Finding a deadlock
+      - code: L2
+        slug: common-concurrency-bugs-and-how-to-test
+        title: Common concurrency bugs and how to test them
+        status: planned
+        outline:
+          - Jcstress overview, stress testing
+      - code: L3
+        slug: performance-debugging
+        title: Performance debugging
+        status: planned
+        outline:
+          - contention, JFR lock events (intro)
+      - code: L4
+        slug: module-review-interview-questions
+        title: Module review & interview questions
+        status: planned

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-big-picture/the-journey-of-hellojava/SourceModeCount.java",
+  "command": "java SourceModeCount.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:49:30.838Z",
+  "exitCode": 0,
+  "stdout": "classes logged before Hello   : 2435\n  of them from jdk.compiler   : 1014\nHello printed                 : Hello's loader: null\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "The counts depend on the JDK build and operating system."
+}

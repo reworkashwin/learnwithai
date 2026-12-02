@@ -1,0 +1,30 @@
+{
+  "file": "_fixtures/spring-mvc/SpringMvcFixture.java",
+  "command": "java -cp <spring-context + spring-webmvc + tomcat jars> SpringMvcFixture.java",
+  "deps": [
+    "org.springframework:spring-context:7.1.0",
+    "org.springframework:spring-aop:7.1.0",
+    "org.springframework:spring-beans:7.1.0",
+    "org.springframework:spring-core:7.1.0",
+    "org.springframework:spring-expression:7.1.0",
+    "io.micrometer:micrometer-observation:1.18.0",
+    "io.micrometer:micrometer-commons:1.18.0",
+    "commons-logging:commons-logging:1.3.5",
+    "org.jspecify:jspecify:1.0.1",
+    "jakarta.annotation:jakarta.annotation-api:3.0.0",
+    "org.springframework:spring-web:7.1.0",
+    "org.springframework:spring-webmvc:7.1.0",
+    "tools.jackson.core:jackson-databind:3.3.0",
+    "tools.jackson.core:jackson-core:3.3.0",
+    "com.fasterxml.jackson.core:jackson-annotations:2.23",
+    "org.apache.tomcat.embed:tomcat-embed-core:11.0.29",
+    "org.apache.tomcat:tomcat-annotations-api:11.0.29"
+  ],
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T02:50:49.575Z",
+  "exitCode": 0,
+  "stdout": "CLIENT: GET /books/42\n  Filter: before GET /books/42\n  Interceptor.preHandle (handler: BookController#book())\n  BookController.book(id=42)\n  Interceptor.postHandle\n  Interceptor.afterCompletion\n  Filter: after (status 200)\nCLIENT: <- 200 application/json {\"id\":42,\"title\":\"Dune\",\"pages\":412}\nCLIENT: GET /books/999\n  Filter: before GET /books/999\n  Interceptor.preHandle (handler: BookController#book())\n  BookController.book(id=999)\n  @ExceptionHandler notFound(No book 999)\n  Interceptor.afterCompletion\n  Filter: after (status 404)\nCLIENT: <- 404 application/json {\"error\":\"No book 999\"}\nCLIENT: GET /authors/7\n  Filter: before GET /authors/7\n  Filter: after (status 404)\nCLIENT: <- 404 text/html;charset=utf-8 <!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type…\nCLIENT: GET /books/abc\n  Filter: before GET /books/abc\n  Interceptor.preHandle (handler: BookController#book())\n  Interceptor.afterCompletion\n  Filter: after (status 400)\nCLIENT: <- 400 text/html;charset=utf-8 <!doctype html><html lang=\"en\"><head><title>HTTP Status 400 – Bad Request</title><style ty…\n",
+  "stderr": "",
+  "nondeterministic": false
+}

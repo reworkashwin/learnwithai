@@ -1,0 +1,11 @@
+{
+  "file": "jvm/objects-inside-the-jvm/what-new-really-does/AllocationFlags.java",
+  "command": "java -XX:+PrintFlagsFinal AllocationFlags.java | grep -E '\\s(UseTLAB|ZeroTLAB|RegisterFinalizersAtInit)\\s'",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T08:27:10.085Z",
+  "exitCode": 0,
+  "stdout": "     bool RegisterFinalizersAtInit                 = true                                      {product} {default}\n     bool UseTLAB                                  = true                                      {product} {default}\n     bool ZeroTLAB                                 = false                                     {product} {default}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

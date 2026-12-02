@@ -1,0 +1,11 @@
+{
+  "file": "jvm/garbage-collection/generational-hypothesis-and-the-youngold-split/Nepotism.java",
+  "command": "javac Nepotism.java   (JDK 21.0.11)\n$ java -XX:+UseSerialGC -Xmx64m -Xmn8m -cp <classes> Nepotism   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:02:53.450Z",
+  "exitCode": 0,
+  "stdout": "after young GC 1: Dune alive? true, Emma alive? false\nafter young GC 2: Dune alive? true\nafter a full GC:  Dune alive? false\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,11 @@
+{
+  "file": "jvm/bytecode-and-class-files/what-javac-actually-produces/SwitchOnNull.java",
+  "command": "java SwitchOnNull.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:55:02.993Z",
+  "exitCode": 0,
+  "stdout": "\"sci-fi\".hashCode()  = -908011785\n\"classic\".hashCode() = 853620882\nshelf(\"poetry\") = 0\nshelf(null): Cannot invoke \"String.hashCode()\" because \"<local1>\" is null\n",
+  "stderr": "",
+  "nondeterministic": false
+}

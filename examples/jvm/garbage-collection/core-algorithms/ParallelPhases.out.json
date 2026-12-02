@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/core-algorithms/ParallelPhases.java",
+  "command": "javac ParallelPhases.java   (JDK 21.0.11)\n$ java -XX:+UseParallelGC -Xmx64m -Xlog:gc,gc+phases -cp <classes> ParallelPhases   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:09:44.098Z",
+  "exitCode": 0,
+  "stdout": "[0.004s][info][gc] Using Parallel\n[0.017s][info][gc] GC(0) Pause Young (Allocation Failure) 17M->2M(61M) 0.313ms\n[0.018s][info][gc] GC(1) Pause Young (Allocation Failure) 18M->4M(61M) 0.303ms\n[0.019s][info][gc] GC(2) Pause Young (System.gc()) 13M->5M(61M) 0.263ms\n[0.020s][info][gc,phases] GC(3) Marking Phase 0.481ms\n[0.020s][info][gc,phases] GC(3) Summary Phase 0.001ms\n[0.020s][info][gc,phases] GC(3) Adjust Roots 0.141ms\n[0.021s][info][gc,phases] GC(3) Compaction Phase 1.591ms\n[0.021s][info][gc,phases] GC(3) Post Compact 0.005ms\n[0.021s][info][gc       ] GC(3) Pause Full (System.gc()) 5M->5M(61M) 2.242ms\nkept 4000 pages\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the number of young collections, heap sizes and timings vary between runs"
+}

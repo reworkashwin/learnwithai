@@ -1,0 +1,419 @@
+<Layer n={1} title="When does a static block run?">
+
+<Scenario title="Rahul's slow first request">
+
+Bookshelf has a class `PriceTable` with a `static` block that reads all book prices from a file into an array. It takes about a second. Rahul expected that second at startup, but startup is instant. Instead, the **first** customer request after a deployment takes a second longer than all the others.
+
+He adds a print statement in the static block and experiments. Writing `PriceTable.class` doesn't run it. Declaring `PriceTable[] tables = new PriceTable[10];` doesn't run it. Reading a constant `PriceTable.CURRENCY_DIGITS` doesn't run it. Calling `PriceTable.priceOf(isbn)` does, but only the first time. And when eight requests arrive at once, the static block still runs only **once**. *"Who decides when it runs, and why is it so careful?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The JVM <strong>initializes</strong> a class (runs its static field initializers and <code>static</code> blocks) exactly once, <strong>immediately before its first active use</strong>: creating an instance, calling a static method, or using a static field that isn't a constant. The Java Language Specification lists these triggers precisely, and the JVM guarantees that even when many threads race, only one runs the initializer while the others wait. That's why Rahul's second is paid by the first request that calls <code>priceOf</code>, not at startup.
+</>}>
+
+Some of Rahul's experiments ran the static block and some didn't. Before reading on, try to state the rule: what do the "yes" cases have in common?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: set up a class right before it's used">
+
+<Analogy
+  title="A shop that opens on the first customer"
+  breaks={<>A shop might open early or close and reopen. A class is initialized at most once, and never "un-initialized". And the JVM's rule about who may enter while the shop is opening is exact: everyone else waits at the door until opening is complete.</>}
+>
+
+Imagine a pop-up shop that doesn't open at a fixed time. When the first real customer arrives, the owner unlocks the door, switches on the lights and fills the shelves; only then does the customer come in. People who just look at the sign outside (the shop's name, its opening hours) don't make it open. And if three customers arrive at the same moment, the owner opens once while the other two wait outside.
+
+How the pieces map:
+
+- **The shop** = a class.
+- **Opening up** (lights, shelves) = running the class's `<clinit>`, its static initialization code.
+- **The first real customer** = the first *active use* of the class (defined below).
+- **Reading the sign outside** = *passive* uses, such as `Book.class` or reading a constant, which don't open the shop.
+- **Customers waiting at the door** = other threads, blocked on the class's initialization lock until `<clinit>` has finished.
+
+</Analogy>
+
+**<Term id="class-initialization">Class initialization</Term>** is the last phase, after loading and linking. It runs the class's **<Term id="static-initializer">static initializer</Term>**: all the static field initializers (`static int count = 3;`) and `static { … }` blocks, **in the order they appear in the source**. javac compiles them all into one special method named `<clinit>`.
+
+Initialization happens exactly **once per class**, **immediately before the first** of these (JLS §12.4.1):
+
+1. an instance of the class is created (`new Book()`);
+2. a static method declared by the class is called;
+3. a static field declared by the class is assigned;
+4. a static field declared by the class is read, **unless it's a <Term id="constant-variable">constant variable</Term>** (like `static final int MAX = 5000`; you met these in the class-file lesson);
+5. plus certain reflective calls, like `Class.forName("Book")`.
+
+And before a class is initialized, **its superclass is initialized first**.
+
+People often call these five triggers the **active uses** of a class: an active use is one of the five actions above, nothing more. Everything else you can do with a class name (write `Book.class`, declare a `Book` variable, create a `Book[]` array, read a constant) is a *passive* use and doesn't initialize it.
+
+<Recap>
+
+- Initialization runs `<clinit>`: static field initializers and static blocks, in source order, once.
+- It happens right before the first active use: `new`, a static method call, or a static field use (not a constant).
+- Superclasses are initialized first; looking at a class (`Book.class`, `Book[]`, constants) doesn't initialize it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Test every trigger">
+
+This program performs ten actions, one after another, on classes whose static blocks print a line. Each action is printed before it runs:
+
+<PredictOutput id="init-triggers" src="jvm/the-class-loader-subsystem/initialization/Triggers.java">
+
+For each of the ten steps, predict: does a static block run, and which one(s)? Pay special attention to steps 3, 4, 6, 8 and 10.
+
+</PredictOutput>
+
+Now reveal the real output above and compare it with your predictions. Then try to explain each difference before you open the answer table:
+
+<ThinkFirst answer={<>
+<p>The real JVM's answers, step by step:</p>
+<table>
+<thead><tr><th>Step</th><th>Action</th><th>Initialized</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>Book.class</code></td><td>nothing</td><td>a class literal needs the <code>Class</code> object (loading), not initialization</td></tr>
+<tr><td>2</td><td><code>new Book[3]</code></td><td>nothing</td><td>creates an array object, not a <code>Book</code></td></tr>
+<tr><td>3</td><td><code>Book.MAX_PAGES</code></td><td>nothing</td><td>a constant variable: javac copied <code>5000</code> into <code>main</code></td></tr>
+<tr><td>4</td><td><code>Class.forName(name, false, loader)</code></td><td>nothing</td><td><code>false</code> means "load, but don't initialize"</td></tr>
+<tr><td>5</td><td><code>Book.printed</code></td><td><strong>Book</strong></td><td>reading a non-constant static field</td></tr>
+<tr><td>6</td><td><code>Book.reprint()</code></td><td>nothing new</td><td>Book is already initialized; it happens only once</td></tr>
+<tr><td>7</td><td><code>new Shelf()</code></td><td><strong>Furniture, then Shelf</strong></td><td>superclass first</td></tr>
+<tr><td>8</td><td><code>Manga.stock</code></td><td><strong>Comic only</strong></td><td><code>stock</code> is declared in <code>Comic</code>; only the declaring class is initialized</td></tr>
+<tr><td>9</td><td><code>Class.forName("Triggers$Magazine")</code></td><td><strong>Magazine</strong></td><td>the one-argument <code>forName</code> initializes</td></tr>
+<tr><td>10</td><td><code>new Manga()</code></td><td><strong>Manga</strong></td><td>creating an instance; its superclass <code>Comic</code> was already initialized</td></tr>
+</tbody>
+</table>
+<p>Step 8 surprises most people: the code says <code>Manga.stock</code>, but <code>Manga</code>'s static block doesn't run until step 10.</p>
+</>}>
+
+Which steps surprised you? For each one, which of the five triggers from Layer 2 is (or isn't) involved? Steps 3 and 8 are the ones most people get wrong.
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={4} title="The rule, word for word">
+
+<Spec source={{ label: "JLS (Java SE 21) §12.4.1 When Initialization Occurs", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.1" }}>
+
+*"A class or interface T will be initialized immediately before the first occurrence of any one of the following: T is a class and an instance of T is created. A static method declared by T is invoked. A static field declared by T is assigned. A static field declared by T is used and the field is not a constant variable (§4.12.4)."*
+
+*"When a class is initialized, its superclasses are initialized (if they have not been previously initialized), as well as any superinterfaces (§8.1.5) that declare any default methods (§9.4.3) (if they have not been previously initialized)."*
+
+*"A reference to a static field (§8.3.1.1) causes initialization of only the class or interface that actually declares it, even though it might be referred to through the name of a subclass, a subinterface, or a class that implements an interface."*
+
+*"Invocation of certain reflective methods in class Class and in package java.lang.reflect also causes class or interface initialization. A class or interface will not be initialized under any other circumstance."*
+
+</Spec>
+
+Every row of the answer table above follows from these sentences:
+
+- "**declared by T**" explains step 8: `stock` is declared by `Comic`.
+- "**not a constant variable**" explains step 3.
+- "**will not be initialized under any other circumstance**" explains steps 1, 2 and 4: they're simply not in the list.
+- The superclass sentence explains step 7. (Interfaces, and the exact rule for when they're initialized, are lesson 6.)
+
+The JVM's side of the same rule: the instructions `new`, `getstatic`, `putstatic` and `invokestatic` trigger initialization of the class they refer to (JVMS §5.5).
+
+</Layer>
+
+<Layer n={5} title="Step by step: what <clinit> runs, in which order">
+
+The initializers run **top to bottom**, fields and static blocks interleaved exactly as written. Each initializer here logs what it sees:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization/InitOrder.java" output />
+
+And here is the `<clinit>` method javac generated (javap shows it as `static {}`), with the two field assignments highlighted:
+
+<Bytecode src="jvm/the-class-loader-subsystem/initialization/InitOrder.java" cls="InitOrder$Catalog" method="static {}" highlight="6,14" />
+
+<Steps>
+<Step title="Main touches Catalog.authors">
+
+**What:** `getstatic Catalog.authors` needs `Catalog` initialized. **Why:** it's a non-constant static field (trigger 4). **What changed:** the JVM marks `Catalog` "being initialized by thread main" and calls `<clinit>`. **Notice:** before this moment, preparation already gave both fields the value 0.
+
+</Step>
+<Step title="Offsets 0–7: books = log(&quot;books field&quot;, 120)">
+
+**What:** `log` runs first and prints `books=0, authors=0`; then `putstatic books` stores 120. **Why:** the initializer's expression must be evaluated before the field is assigned. **What changed:** `books = 120`. **Notice:** inside the initializer of `books`, `books` itself was still 0.
+
+</Step>
+<Step title="Offsets 10–16: the first static block">
+
+**What:** the block calls `log`, which now prints `books=120, authors=0`. **Why:** static blocks are part of `<clinit>`, in their source position. **What changed:** nothing stored (`pop` discards the return value). **Notice:** `authors` is still 0: its initializer is further down.
+
+</Step>
+<Step title="Offsets 17–24: authors = log(&quot;authors field&quot;, 45)">
+
+**What:** `log` prints `books=120, authors=0`, then `putstatic authors` stores 45. **Why:** next in source order. **What changed:** `authors = 45`. **Notice:** the same pattern as `books`.
+
+</Step>
+<Step title="Offsets 27–34: the second static block, then return">
+
+**What:** `log` prints `books=120, authors=45`; `return` ends `<clinit>`. **Why:** last in source order. **What changed:** the JVM marks `Catalog` **initialized**, and `main` finally reads `authors`: 45. **Notice:** one method, run once, in exactly the order you wrote the code.
+
+</Step>
+</Steps>
+
+The pipeline visualization shows the same phases for its own classes (loaded → verified → prepared with zeros → `<clinit>` assigning the source values). Try the preset **"A subclass: the superclass goes first"**:
+
+<Viz id="class-loading-pipeline" preset="A subclass: the superclass goes first" />
+
+<WhatIf q="the second static block moved above the authors field?">
+
+Then it runs before `authors` is assigned, so it sees `authors=0`. Same class, same code, only the order changed:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization/InitOrderMoved.java" output />
+
+Compare with `InitOrder`'s output: there the second static block printed `authors=45`. `main` still reads `authors = 45`, because by the time `<clinit>` returns, every initializer has run. Order inside `<clinit>` is exactly source order, nothing more clever.
+
+</WhatIf>
+
+<Recap>
+
+- `<clinit>` = all static initializers and static blocks, in source order.
+- Code in an initializer can see later fields still at their default values.
+- The class is "being initialized" while `<clinit>` runs, and "initialized" only after it returns.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Thread safety: initialization happens exactly once">
+
+What if eight threads use a class for the first time at the same moment? The JVM guarantees that exactly one of them runs `<clinit>`, and the others **wait** until it's finished:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization/InitOnce.java" output />
+
+`PriceTable`'s static block takes 300 ms. A latch (`go`) releases all eight threads at the same moment, and each measures how long its read of `PriceTable.PRICES` took. Read the output line by line:
+
+- **The static block ran once.** One thread won the right to initialize; the other seven didn't run it again.
+- **Every thread waited at least 250 ms.** The seven losers didn't get a half-built class: they were *blocked* until the winner's `<clinit>` finished its 300 ms sleep. (The program prints a yes/no check rather than raw times, because exact milliseconds differ on every run. Even the check depends on timing: a thread the operating system happened to schedule only after the 300 ms were over would have waited less, and the line would print `false`. That's why the output is labelled "one possible output"; the first and the last two lines don't depend on timing.)
+- **Every thread saw the same array, and it was complete:** three prices, from 499 to 1299. No thread saw `null` or a partly filled array.
+
+Normally, sharing data safely between threads needs extra tools, which the Concurrency module teaches properly. In plain words: **`synchronized`** marks code that only one thread may run at a time; **`volatile`** marks a field whose writes every thread is guaranteed to see promptly. Here you needed neither: the JVM's initialization procedure does that work for you.
+
+<Preview to="concurrency/the-shared-state-problem/the-java-memory-model-and-happens-before">
+
+Why can one thread fail to see what another thread wrote? Because the CPU and the JIT (just-in-time) compiler, which turns frequently run bytecode into machine code, may keep values in registers and caches, or reorder writes. The **Java Memory Model** defines when a write by one thread is guaranteed to be visible to another; such a guarantee is called a **happens-before** relationship. Class initialization creates one: everything `<clinit>` wrote happens-before any other thread's use of the class.
+
+</Preview>
+
+### The holder idiom
+
+That guarantee gives you lazy, thread-safe **singletons** for free. A singleton is a class meant to have exactly one instance in the whole application, such as one shared configuration object. *Lazy* means it's created only when first needed, not at startup. Put the expensive object in a small nested class: it's created when the nested class is initialized, which happens only when you first ask for it:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization/Holder.java" output />
+
+- Step 1: calling `Settings.appName()` initializes `Settings`, but **not** `ConfigHolder`: `Config` isn't created.
+- Step 2: `config()` reads `ConfigHolder.INSTANCE`, the first use of `ConfigHolder`, so it's initialized now and `Config` is created.
+- Step 3: the same instance every time. Thread safety comes from the class initialization rules above.
+
+<Recap>
+
+- The JVM lets exactly one thread run a class's `<clinit>`; other threads that need the class wait until it's finished, then see everything it wrote.
+- The holder idiom puts a singleton in a static field of a tiny nested class, so it's created on first use (lazy) and safely (one thread, full visibility).
+- No locks or `volatile` in your code: the class initialization procedure is the lock.
+
+</Recap>
+
+<WhatIf q="a static initializer starts a thread that uses the same class, and waits for it?">
+
+Deadlock. The new thread finds the class "being initialized by another thread" and waits, while the first thread waits for the new thread. Both threads wait forever; nothing in the JVM breaks the cycle. Never start threads, or wait for other threads, inside a static initializer.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={7} title="The initialization procedure in the JVM">
+
+<SpecVsImpl>
+<Spec>
+
+JVMS §5.5 gives each class a state and a unique **initialization lock**. The states form a small outline:
+
+```text
+not initialized (verified and prepared)
+        │  first active use, by thread T
+        ▼
+being initialized by T  ──<clinit> throws──►  erroneous (permanent)
+        │  <clinit> returns
+        ▼
+fully initialized (permanent)
+```
+
+Lesson 6 turns this outline into a full table: what each state does with a request from the same thread versus another thread. The procedure, in outline:
+
+1. Acquire the lock. *"If the Class object for C indicates that initialization is in progress for C by some other thread, then release LC and block the current thread until informed that the in-progress initialization has completed, at which time repeat this procedure."* So a waiting thread wakes up and re-checks the state from the start.
+2. If it's in progress **by the current thread**, this is a recursive request: return immediately (lesson 6 shows what that means).
+3. If it's already initialized, or erroneous, return (or throw `NoClassDefFoundError`).
+4. Otherwise record "in progress by this thread", release the lock, set the `ConstantValue` fields, initialize the superclass (and superinterfaces that declare a non-abstract instance method, such as a default method; lesson 6), then run `<clinit>`.
+5. On success, mark it initialized and **notify all waiting threads**; on an exception, mark it **erroneous** and throw (lesson 6).
+
+JVMS §5.5 lets an implementation skip taking the lock once it knows the class is initialized, as long as the happens-before orderings still hold: *"A Java Virtual Machine implementation may optimize this procedure by eliding the lock acquisition in step 1 (and release in step 4/5) when it can determine that the initialization of the class has already completed, provided that, in terms of the Java memory model, all happens-before orderings (JLS §17.4.5) that would exist if the lock were acquired, still exist when the optimization is performed."* (Its step numbers are the specification's 12 steps, which the outline above condenses.)
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+HotSpot implements this procedure for each class (in `InstanceKlass::initialize_impl`), with a per-class state field. After a class is fully initialized, later uses don't take the lock again. The interpreter keeps a cache entry per constant-pool reference: when a `getstatic` or `putstatic` is first resolved, `InterpreterRuntime::resolve_get_put` always fills in the entry's field information, but marks the cache entry as resolved (stores the bytecode in it) **only if the field's class is already fully initialized** (its comment: *"we need to delay resolving getstatic and putstatic instructions until the class is initialized"*). Until then, every execution goes back through resolution and the initialization check; afterwards, the instruction uses the cached field directly. `invokestatic` works the same way, or, on CPUs with fast class-initialization checks (in JDK 21: x86-64, AArch64 and the other 64-bit ports), with a cheap inline "is it initialized?" test (`ConstantPoolCacheEntry::set_direct_or_vtable_call` in `cpCache.cpp`). Sources: [interpreterRuntime.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/interpreterRuntime.cpp) and [cpCache.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/cpCache.cpp), tag `jdk-21.0.11-ga`. This is the lock-skipping optimization the specification permits (the Spec part above). The real log in the pipeline fixture shows a line like `Initializing 'PipelineFixture$Book' … by thread "main"` for each class, exactly once.
+
+</Impl>
+</SpecVsImpl>
+
+The happens-before guarantee is the important part for concurrency: everything `<clinit>` wrote is **visible** to every thread that later uses the class. That's why `InitOnce`'s threads all saw the complete array (`3 prices, 499 to 1299: true`).
+
+</Layer>
+
+<Layer n={8} title="Under the hood: <clinit> and the order of everything">
+
+### What javac puts in `<clinit>`
+
+- Every static field initializer that isn't a compile-time constant, and every `static` block, concatenated in source order.
+- Not included: constant variables (you met these in the class-file lesson). `static final int MAX_PAGES = 5000;` gets a `ConstantValue` attribute instead, set at step 4 of the outline above (JVMS §5.5 step 6), before `<clinit>` runs (the previous lesson showed it).
+- If there's nothing to run, javac emits **no** `<clinit>` at all. The JVM still "initializes" the class, it just has no code to run: HotSpot's log then says `Initializing 'java/sql/Date'(no method)`, as in the pipeline fixture.
+
+You can't call `<clinit>` yourself: the name isn't a legal Java identifier, and the JVM refuses to invoke it from bytecode (JVMS §2.9.2). Only the initialization procedure runs it.
+
+### Forward references
+
+The JLS forbids a static initializer from *reading* a field declared later by its simple name (`static int a = b + 1; static int b = 2;` is a compile error, JLS §8.3.3). That's why `InitOrder` reads the fields **through a method**: the compiler can't see it, and the method sees the default value. That's also exactly how Gowtham's `capacity=0` happened in the previous lesson.
+
+### Initialization vs instance creation
+
+`new Book()` runs two different things: first, if needed, `<clinit>` (once per class); then the constructor `<init>` (once per object). Static blocks run once in the JVM's lifetime (per class loader); constructors run for every object.
+
+</Layer>
+
+<Layer n={9} title="Trade-offs and practical consequences">
+
+- **Lazy initialization is free and safe.** The holder idiom gives a lazily created, thread-safe singleton without locks in your code. An `enum` with one constant is another option with the same guarantees.
+- **Heavy static initializers slow the first use, not startup.** Rahul's first request pays for `PriceTable`. Either accept it, or trigger it deliberately at startup (call a static method from your startup code), so the cost is predictable.
+- **Static initializers are hard to test and debug.** They run at a time you don't choose, once, and if they fail, the class is unusable for the rest of the JVM's life (lesson 6). Keep them small: no network calls, no threads, no dependence on other classes' state.
+- **Order between classes is subtle.** Within a class, it's source order. Across classes, it's "first use", which can change when unrelated code changes. Don't let one class's static state depend on another's being initialized.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Making the first request fast again">
+
+Rahul decides the one-second `PriceTable` load belongs at startup, not in a customer's request. He adds `PriceTable.warmUp();` (an empty static method) to Bookshelf's startup code. Calling it initializes the class, so the static block runs during deployment, while the health check waits. The first customer now gets the same speed as everyone else, and the `InitOnce` guarantee means concurrent requests during startup are still safe.
+
+</Scenario>
+
+- **JDBC drivers:** old code used `Class.forName("com.mysql.jdbc.Driver")`, because the one-argument `forName` initializes the class, and the driver's static block registered it with `DriverManager`. Since JDBC 4, drivers register through `ServiceLoader` instead.
+- **Spring** creates singleton beans itself rather than through static initializers; you'll see in the Spring module why that's easier to test and configure.
+- **Interview classic:** "when is a static block executed?" and the holder idiom for singletons.
+
+### Check your understanding
+
+<Quiz
+  id="init-manga"
+  options={[
+    { text: "Manga and Comic", why: "Only the class that declares the field is initialized (JLS §12.4.1). The real run printed only 'Comic initialized' at step 8." },
+    { text: "Only Comic", correct: true, why: "stock is declared in Comic, so Comic is initialized; Manga's static block runs only later, at new Manga()." },
+    { text: "Only Manga", why: "The field belongs to Comic; a reference through a subclass name initializes the declaring class." }
+  ]}
+>
+
+`class Comic { static int stock = 3; }` and `class Manga extends Comic {}`. Which classes are initialized by reading `Manga.stock`?
+
+</Quiz>
+
+<Quiz
+  id="init-constant"
+  options={[
+    { text: "Yes: it reads a static field", why: "MAX_PAGES is a constant variable, which the JLS excludes; javac even copied its value into the caller." },
+    { text: "No: it's a constant variable", correct: true, why: "Step 3 printed nothing: static final primitives or Strings initialized with a constant expression don't trigger initialization." },
+    { text: "Only if Book is already loaded", why: "Loading isn't the issue; the reference doesn't even reach Book at run time." }
+  ]}
+>
+
+Does reading `Book.MAX_PAGES` (`static final int MAX_PAGES = 5000;`) initialize `Book`?
+
+</Quiz>
+
+<Quiz
+  id="init-threads"
+  options={[
+    { text: "Eight times, once per thread", why: "The real run printed 'times the static block ran: 1'." },
+    { text: "Once; the other threads wait until it finishes and then see its results", correct: true, why: "JVMS §5.5: threads that find initialization in progress by another thread block until it completes." },
+    { text: "Once, but some threads may see a null array", why: "The real run checked it: every thread saw the same array, complete with all three prices. Initialization creates a happens-before edge." }
+  ]}
+>
+
+Eight threads use a class with a slow static block for the first time, at the same moment. How many times does the static block run?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="When is a class initialized?" level="Mid" followUp="What doesn't trigger initialization?">
+
+Immediately before the first of: creating an instance, invoking a static method declared by the class, assigning a static field declared by it, or using such a static field unless it's a constant variable; also certain reflective calls like `Class.forName(name)`. Superclasses (and superinterfaces that declare a non-abstract instance method, such as a default method) are initialized first. Initialization runs `<clinit>`, the static initializers and static blocks in source order, exactly once. For the follow-up: class literals, creating arrays of the type, reading constant variables, `Class.forName(name, false, loader)`, and reading a superclass's static field through a subclass name (only the declaring class is initialized).
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why is the initialization-on-demand holder idiom thread-safe and lazy?" level="Senior" followUp="What happens if the holder's initializer throws?">
+
+The singleton is stored in a static final field of a private nested class. The nested class isn't initialized until its field is first read, which happens on the first call to the accessor, so creation is lazy. The JVM's class initialization procedure (JVMS §5.5) uses a per-class lock: only one thread runs `<clinit>`, others block until it completes, and completion happens-before any later use, so every thread sees the fully constructed instance without explicit synchronization or volatile. For the follow-up: the class becomes erroneous; the first caller gets `ExceptionInInitializerError` and every later caller `NoClassDefFoundError: Could not initialize class …`, so the singleton can never be created in that JVM (lesson 6).
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the initialization order">
+
+Without running it, write down what this prints, line by line:
+
+```java
+class A { static { System.out.println("A"); } static int x = 1; }
+class B extends A { static { System.out.println("B"); } static int y = 2; static void hello() { System.out.println("hello"); } }
+// in main:
+System.out.println(B.x);
+B.hello();
+System.out.println(B.y);
+```
+
+<Hint n={1}>`x` is declared in `A`. Which class does `B.x` initialize?</Hint>
+
+<Hint n={2}>`hello` is declared in `B`; initializing `B` first requires its superclass to be initialized. Is it already?</Hint>
+
+<Solution>
+
+`A`, `1`, `B`, `hello`, `2`. Reading `B.x` initializes only `A`, the class that declares `x` (like step 8 of `Triggers`). Calling `B.hello()` is a static method declared by `B`, so `B` is initialized; its superclass `A` already is. `B.y` is then just a field read. Here is the real run:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization/InitExercise.java" output />
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`int p = Book.printed;   // first use of Book`}>
+
+1. **Bytecode:** `getstatic #N // Field Triggers$Book.printed:I`, the first execution.
+2. **Resolution:** the field reference is resolved; `Book` is already loaded (step 1 loaded it via `Book.class`).
+3. **Linking:** `Book` is verified and prepared (`printed = 0`) if not done yet.
+4. **Initialization (JVMS §5.5):** lock, mark "in progress by main", set `MAX_PAGES` from its `ConstantValue`, initialize the superclass (`Object`, already done), run `<clinit>`: `printed = 0`, then the static block prints `-> Book initialized`. Mark initialized, notify waiters.
+5. **The read:** `getstatic` pushes `printed` (0). Later uses of `Book` skip all of this.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Initialization** runs a class's `<clinit>`: static field initializers and static blocks, **in source order**, **exactly once**.
+- It happens **immediately before the first** instance creation, static method call, static field assignment, or non-constant static field read (JLS §12.4.1), and for some reflective calls; never otherwise.
+- **Superclasses first**; a static field reference initializes only the **declaring** class; constants, class literals, arrays and `forName(…, false, …)` initialize nothing.
+- The JVM uses a per-class lock (JVMS §5.5): one thread initializes, others wait, and everyone then sees the complete state. The **holder idiom** builds on this.
+- Constants are set from `ConstantValue` attributes, not by `<clinit>`; a class with nothing to run has no `<clinit>` at all.
+
+</Summary>
+
+</Layer>

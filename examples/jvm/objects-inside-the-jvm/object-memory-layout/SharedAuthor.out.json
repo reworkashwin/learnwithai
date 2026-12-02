@@ -1,0 +1,14 @@
+{
+  "file": "jvm/objects-inside-the-jvm/object-memory-layout/SharedAuthor.java",
+  "command": "javac -cp <jol jars> SharedAuthor.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> SharedAuthor | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:51:28.635Z",
+  "exitCode": 0,
+  "stdout": "reachable from dune:          128 bytes\nreachable from messiah:       136 bytes\nreachable from both together: 208 bytes\nthe shared author:            56 bytes\ndune + the three literals:    288 bytes\nthe three literals alone:     160 bytes\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

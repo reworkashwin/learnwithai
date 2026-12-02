@@ -1,0 +1,12 @@
+{
+  "file": "jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer/TlabEvents.java",
+  "command": "javac TlabEvents.java   (JDK 21.0.11)\n$ java -cp <classes> TlabEvents   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:40:06.151Z",
+  "exitCode": 0,
+  "stdout": "== java -Xmx64m -XX:+UseTLAB\nnew TLAB of  81 KB, first object in it: Book (24 bytes)\nnew TLAB of 471 KB, first object in it: Book (24 bytes)\nnew TLAB of 471 KB, first object in it: Book (24 bytes)\nnew TLAB of  81 KB, first object in it: Book (24 bytes)\nnew TLAB of 471 KB, first object in it: Book (24 bytes)\nnew TLAB of 471 KB, first object in it: Book (24 bytes)\nnew TLAB of  81 KB, first object in it: Book (24 bytes)\noutside any TLAB:                 byte[] (100 KB)\noutside any TLAB:                 byte[] (600 KB)\n100000 Books + 2 arrays: 7 new-TLAB events, 2 outside-TLAB events\n== java -Xmx64m -XX:-UseTLAB\n100000 Books + 2 arrays: 0 new-TLAB events, 100002 outside-TLAB events\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "how eden's regions are carved into TLABs can differ between runs, which changes the TLAB sizes and the number of refills"
+}

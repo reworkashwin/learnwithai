@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-big-picture/java-version-history-and-release-cadence/VersionInfo.java",
+  "command": "java VersionInfo.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:43:41.726Z",
+  "exitCode": 0,
+  "stdout": "Runtime.version()     : 21.0.11\nfeature release       : 21\ninterim               : 0\nupdate                : 11\njava.specification    : 21\nclass file version    : 65.0\n",
+  "stderr": "",
+  "nondeterministic": false
+}

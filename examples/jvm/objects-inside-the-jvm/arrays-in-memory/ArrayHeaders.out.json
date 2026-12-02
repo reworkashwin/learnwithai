@@ -1,0 +1,14 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/ArrayHeaders.java",
+  "command": "javac -cp <jol jars> ArrayHeaders.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> ArrayHeaders | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:26.334Z",
+  "exitCode": 0,
+  "stdout": "[I object internals:\nOFF  SZ   TYPE DESCRIPTION               VALUE\n  0   8        (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\n  8   4        (object header: class)    0x00002708\n 12   4        (array length)            3\n 16  12    int [I.<elements>             N/A\n 28   4        (object alignment gap)    \nInstance size: 32 bytes\nSpace losses: 0 bytes internal + 4 bytes external = 4 bytes total\n\n[I object internals:\nOFF  SZ   TYPE DESCRIPTION               VALUE\n  0   8        (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\n  8   4        (object header: class)    0x00002708\n 12   4        (array length)            0\n 16   0    int [I.<elements>             N/A\nInstance size: 16 bytes\nSpace losses: 0 bytes internal + 0 bytes external = 0 bytes total\n\n[B object internals:\nOFF  SZ   TYPE DESCRIPTION               VALUE\n  0   8        (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\n  8   4        (object header: class)    0x00002318\n 12   4        (array length)            5\n 16   5   byte [B.<elements>             N/A\n 21   3        (object alignment gap)    \nInstance size: 24 bytes\nSpace losses: 0 bytes internal + 3 bytes external = 3 bytes total\n\n[J object internals:\nOFF  SZ   TYPE DESCRIPTION               VALUE\n  0   8        (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\n  8   4        (object header: class)    0x00002af8\n 12   4        (array length)            1\n 16   8   long [J.<elements>             N/A\nInstance size: 24 bytes\nSpace losses: 0 bytes internal + 0 bytes external = 0 bytes total\n\n[Ljava.lang.String; object internals:\nOFF  SZ               TYPE DESCRIPTION               VALUE\n  0   8                    (object header: mark)     0x0000000000000001 (non-biasable; age: 0)\n  8   4                    (object header: class)    0x0000ec20\n 12   4                    (array length)            2\n 16   8   java.lang.String String;.<elements>        N/A\nInstance size: 24 bytes\nSpace losses: 0 bytes internal + 0 bytes external = 0 bytes total\n\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

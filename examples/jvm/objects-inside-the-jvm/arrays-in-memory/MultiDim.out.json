@@ -1,0 +1,15 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/MultiDim.java",
+  "command": "javac -cp <jol jars> MultiDim.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> MultiDim | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:31.155Z",
+  "exitCode": 0,
+  "stdout": "[[I@4b67cf4dd footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         3        32        96   [I\n         1        32        32   [[I\n         4                 128   (total)\n\n\n[I@4b952a2dd footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         1        64        64   [I\n         1                  64   (total)\n\n\n[[I@3159c4b8d footprint:\n     COUNT       AVG       SUM   DESCRIPTION\n         2        32        64   [I\n         1        32        32   [[I\n         3                  96   (total)\n\n\ngrid[1] is an int[] of length 4\njagged[1] = null\n\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "JOL names each root object with its identity hash code ([[I@…), which can differ between runs"
+}

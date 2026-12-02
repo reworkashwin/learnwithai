@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/code-cache-and-direct-memory/DirectReuse.java",
+  "command": "javac DirectReuse.java   (JDK 21.0.11)\n$ java -XX:MaxDirectMemorySize=16m -XX:+DisableExplicitGC -cp <classes> DirectReuse   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T07:58:47.144Z",
+  "exitCode": 0,
+  "stdout": "processed 200 uploads of 1 MB\ndirect pool: 1 buffer(s), 1024 KB capacity\n",
+  "stderr": "",
+  "nondeterministic": false
+}

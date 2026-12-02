@@ -1,0 +1,518 @@
+<Layer n={1} title="Four bugs that look impossible">
+
+<Scenario title="A week of strange tickets">
+
+In one week, Bookshelf's team gets four bug reports that nobody can explain at first:
+
+1. **Meera:** two classes, `Author` and `Publisher`, compute their counters from each other. Depending on which one is used first, the numbers come out different.
+2. **Rahul:** the shopping cart limit was raised from 10 to 50 in the shared `Limits` library and redeployed. The cart still stops at 10, but the wishlist, changed the same way in the same file, correctly allows 50. (You met the cause of this one in the class-file lesson; here you'll see it from the class-loading side.)
+3. **Priya:** the tax service throws `ExceptionInInitializerError` once at startup, and after that every request fails with `NoClassDefFoundError: Could not initialize class TaxRates`, although `TaxRates.class` is definitely in the JAR.
+4. **Gowtham:** interface static fields are initialized at unexpected times: creating a `Book` (which implements `Priced`) doesn't initialize `Priced`, but creating an `Ebook` (which implements `Discounted`) initializes `Discounted` first.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+All four follow directly from the initialization rules of the previous lesson, applied to situations people rarely think about: a <strong>recursive</strong> initialization request (1), <strong>constant variables</strong> copied into other classes at compile time (2), a class left in an <strong>erroneous state</strong> after its initializer failed (3), and the special rules for <strong>interfaces</strong>, which are initialized when a non-constant field is used or a static method is called, and together with an implementing class only if they declare a non-abstract instance method, such as a default method (4).
+</>}>
+
+Pick one of the four reports and try to explain it with what you know about `<clinit>`, preparation and the initialization triggers. Which of the rules from the last two lessons could produce it?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The idea: the rules have corners">
+
+<Analogy
+  title="A to-do list with a rule for every situation"
+  breaks={<>Real procedures have exceptions people improvise; the JVM's initialization procedure has a precise answer for every case, which is why all four bugs are reproducible every time.</>}
+>
+
+A careful office manager has a written rule for every situation: what to do if two people each wait for the other to sign first ("the one already holding the pen signs with what's on the page"), what to do if a task failed ("mark it failed and refuse it from now on"), and which documents are photocopied into other files at printing time (and therefore never update).
+
+How the pieces map:
+
+- **Holding the pen** = the "being initialized by me" mark the JVM puts on a class while one thread runs its `<clinit>`.
+- **What's on the page** = the class's fields as they are right now, which for fields not yet assigned means their default values (0, `null`) from preparation.
+- **Marked failed, refused from now on** = the *erroneous* state after `<clinit>` threw.
+- **Photocopied at printing time** = a constant variable, copied by javac into every class that uses it.
+
+</Analogy>
+
+Four corners of class initialization:
+
+| Case | Rule | Effect |
+|---|---|---|
+| **Circular initialization** | a recursive request for a class *being initialized by the same thread* returns immediately (JVMS §5.5) | code sees the other class's fields still at default values |
+| **<Term id="constant-variable">Constant variables</Term>** | a `final` primitive or `String` initialized with a constant expression is copied into every class that uses it, at compile time | changing the constant doesn't affect classes that weren't recompiled |
+| **Failed initialization** | if `<clinit>` throws, the class is marked **erroneous** | first use: `ExceptionInInitializerError`; every later use: `NoClassDefFoundError` |
+| **Interfaces** | an interface is initialized when a non-constant field is used or a static method is called, and before an implementing class only if it declares a non-abstract instance method (a default method, or since Java 9 a private one: the JVMS rule; the JLS says only default methods) | implementing an interface usually doesn't initialize it |
+
+</Layer>
+
+<Layer n={3} title="Reproduce all four">
+
+### 1. Circular initialization
+
+<PredictOutput id="edge-circular" src="jvm/the-class-loader-subsystem/initialization-edge-cases/Circular.java">
+
+`Author.books = Publisher.authors + 1` and `Publisher.authors = Author.books + 1`. `main` uses `Author` first. What are the two values, and which class finishes initializing first?
+
+</PredictOutput>
+
+Hold on to your guess; Layer 5 walks through it step by step.
+
+### 2. The stale constant
+
+This program uses the real javac (through `javax.tools`) to compile two classes, changes and recompiles **only** `Limits`, and runs `Cart` again:
+
+<PredictOutput id="edge-stale" src="jvm/the-class-loader-subsystem/initialization-edge-cases/StaleConstant.java">
+
+Both limits change from 10 to 50 in version 2, and only `Limits` is recompiled. What does `Cart` print for `MAX_CART` and for `MAX_WISHLIST` in version 2? The only difference between them is `int` versus `Integer`.
+
+</PredictOutput>
+
+<ThinkFirst answer={<>
+<p><code>MAX_CART</code>, an <code>int</code> constant, stayed <strong>10</strong> after <code>Limits</code> changed to 50. <code>MAX_WISHLIST</code>, an <code>Integer</code> (not a constant variable), correctly became <strong>50</strong>. The tempting wrong guess is "both 50, because <code>Limits.class</code> was replaced". But <code>Cart</code> never asks <code>Limits</code> for <code>MAX_CART</code> at run time: javac already wrote <code>10</code> into <code>Cart.class</code>. Layer 6 shows exactly where.</p>
+</>}>
+
+Compare the real output with your guess. Why did one limit change and the other not, when both live in the same recompiled `Limits` class?
+
+</ThinkFirst>
+
+<Recap>
+
+- A constant variable is copied into the classes that use it when *they* are compiled.
+- Recompiling only the library changes nothing for those copies: `Cart` keeps printing 10.
+- A `static final` field that isn't a constant variable (`Integer` here) is read at run time, so it picks up the new value.
+
+</Recap>
+
+### 3. The failed initializer
+
+<PredictOutput id="edge-failed" src="jvm/the-class-loader-subsystem/initialization-edge-cases/FailedInit.java">
+
+`TaxRates`'s initializer throws every time it runs. `main` reads `TaxRates.GST` twice. Does the second attempt run the initializer again and get the same exception? What does each attempt print?
+
+</PredictOutput>
+
+<ThinkFirst answer={<>
+<p>The first attempt gets <code>ExceptionInInitializerError</code> wrapping the real <code>IllegalStateException</code>. The second attempt doesn't run the initializer again: it fails immediately with <code>NoClassDefFoundError: Could not initialize class FailedInit$TaxRates</code>. The stack trace of attempt 2 is what you'd find in a log: the <code>NoClassDefFoundError</code> at the line in <code>main</code>, then <code>Caused by:</code> the original failure, with the <code>&lt;clinit&gt;</code> frame and <code>[in thread "main"]</code> telling you where and in which thread it first happened (Layer 7 explains which JDKs add that cause). The last line shows the third error that people mix up with these two: <code>ClassNotFoundException</code>, for a name that doesn't exist at all.</p>
+</>}>
+
+Did attempt 2 behave like attempt 1? What does the `Caused by:` line in attempt 2's stack trace point to?
+
+</ThinkFirst>
+
+<Recap>
+
+- The first use of a class whose `<clinit>` throws gets `ExceptionInInitializerError`, wrapping the real exception.
+- The class is now marked failed (erroneous): every later use gets `NoClassDefFoundError: Could not initialize class …`, without running any code.
+- `ClassNotFoundException` is different: no class with that name could be found at all.
+
+</Recap>
+
+<WhatIf q="the initializer threw an Error, such as OutOfMemoryError, instead of an ordinary exception?">
+
+Then the JVM doesn't wrap it. JVMS §5.5 step 11 says: *"If the class of E is not Error or one of its subclasses, then create a new instance of the class ExceptionInInitializerError with E as the argument, and use this object in place of E in the following step."* An `Error` is passed on as it is. Here the initializer asks for an array larger than HotSpot allows:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/ErrorInInit.java" output />
+
+Attempt 1 gets the `OutOfMemoryError` itself, with no `ExceptionInInitializerError` around it. The class is still marked erroneous, so attempt 2 gets the usual `NoClassDefFoundError`. Its cause is an `ExceptionInInitializerError` naming the `OutOfMemoryError`, even though attempt 1 never saw one: since JDK 18, HotSpot records the first failure by building a new `ExceptionInInitializerError` that names the original, whatever its type ([`java_lang_Throwable::create_initialization_error` in javaClasses.cpp](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/classfile/javaClasses.cpp#L2779), jdk-21.0.11-ga). That's bookkeeping for later error messages, not the JVMS step 11 wrapping. (The message "Requested array size exceeds VM limit" is HotSpot's; the specification doesn't fix it.)
+
+</WhatIf>
+
+### 4. Interface initialization
+
+<PredictOutput id="edge-interface" src="jvm/the-class-loader-subsystem/initialization-edge-cases/InterfaceInit.java">
+
+`Book` implements `Priced` (only an abstract method); `Ebook` implements `Discounted` (a default method). Each interface has a field whose initializer prints a line. Which interfaces are initialized at step 1, step 2 and step 3, and in what order relative to the classes?
+
+</PredictOutput>
+
+<ThinkFirst answer={<>
+<p><code>new Book()</code> initialized <code>Book</code> but <strong>not</strong> the interface <code>Priced</code>; reading <code>Priced.CURRENCY_DIGITS</code> initialized it later. <code>new Ebook()</code> initialized the interface <code>Discounted</code> <strong>before</strong> <code>Ebook</code>, because <code>Discounted</code> declares a default method.</p>
+</>}>
+
+Which interface was initialized, and when? What does `Discounted` have that `Priced` doesn't?
+
+</ThinkFirst>
+
+Is it really about *default* methods? Layer 8 tests two more interfaces to find out.
+
+<Recap>
+
+- Implementing an interface doesn't, by itself, initialize it.
+- An interface is initialized when a non-constant field is used or one of its static methods is called.
+- It's initialized *before* an implementing class only if it declares a non-abstract instance method: a default method, or since Java 9 a private one (JVMS rule; the JLS says only default methods). Layer 8 shows the private case.
+
+</Recap>
+
+<WhatIf q="Ebook were only referenced as Ebook.class?">
+
+Nothing would be initialized: a class literal only needs the `Class` object, which loading creates (the previous lesson's step 1). You can even ask that `Class` object for its interfaces without initializing anything:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/EbookClassLiteral.java" output />
+
+Step 1 printed no "initialized" line at all. Only `new Ebook()` in step 2 initialized `Discounted`, then `Ebook`.
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={4} title="The rules behind each case">
+
+<Spec source={{ label: "JVMS (Java SE 21) §5.5 Initialization", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.5" }}>
+
+*"If the Class object for C indicates that initialization is in progress for C by the current thread, then this must be a recursive request for initialization. Release LC and complete normally."*
+
+*"If the Class object for C is in an erroneous state, then initialization is not possible. Release LC and throw a NoClassDefFoundError."*
+
+*"If the class of E is not Error or one of its subclasses, then create a new instance of the class ExceptionInInitializerError with E as the argument, and use this object in place of E in the following step. … Acquire LC, label the Class object for C as erroneous, notify all waiting threads, release LC, and complete this procedure abruptly with reason E or its replacement as determined in the previous step."*
+
+And among the causes of initialization (the same section): *"If C is an interface that declares a non-abstract, non-static method, the initialization of a class that implements C directly or indirectly."*
+
+</Spec>
+
+<Spec source={{ label: "JLS (Java SE 21) §4.12.4 and §13.4.9", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html#jls-13.4.9" }}>
+
+A *constant variable* is a `final` variable of primitive type or type `String` that is initialized with a constant expression (§4.12.4).
+
+*"If a field is a constant variable (§4.12.4), and moreover is static, then deleting the keyword final or changing its value will not break compatibility with pre-existing binaries by causing them not to run, but they will not see any new value for a usage of the field unless they are recompiled."*
+
+</Spec>
+
+<Spec source={{ label: "JLS (Java SE 21) §12.4.1", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.1" }}>
+
+*"When a class is initialized, its superclasses are initialized (if they have not been previously initialized), as well as any superinterfaces (§8.1.5) that declare any default methods (§9.4.3) (if they have not been previously initialized). Initialization of an interface does not, of itself, cause initialization of any of its superinterfaces."*
+
+</Spec>
+
+</Layer>
+
+<Layer n={5} title="Step by step: the circular case">
+
+Here is the real run again, for reference while you follow the steps:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/Circular.java" output title="Circular.java: the real run" />
+
+Here's exactly how the JVM got there:
+
+<Steps>
+<Step title="main reads Author.books">
+
+**What:** first use of `Author`. **Why:** a non-constant static field read is a trigger. **What changed:** `Author` is marked "being initialized by main"; its `<clinit>` starts. Preparation left `books = 0`. **Notice:** `Author` is not finished; it has only *started*.
+
+</Step>
+<Step title="Author's initializer reads Publisher.authors">
+
+**What:** `books = Publisher.authors + 1` needs `Publisher.authors`. **Why:** first use of `Publisher`, another trigger. **What changed:** `Publisher` is marked "being initialized by main"; its `<clinit>` starts with `authors = 0`. **Notice:** two classes are now "in progress" in the same thread.
+
+</Step>
+<Step title="Publisher's initializer reads Author.books">
+
+**What:** `authors = Author.books + 1` needs `Author`. **Why:** it's a use of `Author`, so the JVM runs the initialization procedure for `Author` again. **What changed:** `Author` is in progress **by the current thread**: a recursive request, so the procedure returns immediately (JVMS §5.5 step 3). `Author.books` is read as it is right now: **0**. **Notice:** no error, no wait, no deadlock: just a default value.
+
+</Step>
+<Step title="Publisher finishes">
+
+**What:** `authors = 0 + 1 = 1`; the static block prints `Publisher initialized: authors = 1`. **Why:** its `<clinit>` runs to the end. **What changed:** `Publisher` is initialized, with `authors = 1`. **Notice:** `Publisher` finished *before* `Author`, although `Author` started first.
+
+</Step>
+<Step title="Author finishes">
+
+**What:** back in `Author`'s initializer: `books = 1 + 1 = 2`; it prints `Author initialized: books = 2`. **Why:** the read of `Publisher.authors` returned 1. **What changed:** `Author` is initialized, `books = 2`. **Notice:** if `main` uses `Publisher` first, the results swap; the WhatIf below shows the real run.
+
+</Step>
+</Steps>
+
+<Recap>
+
+- A class that's being initialized by the current thread is treated as "available" with whatever values it has so far.
+- Circular static dependencies therefore never deadlock in one thread, but silently use default values.
+- The result depends on which class is used first, which may change when unrelated code changes.
+
+</Recap>
+
+<WhatIf q="main used Publisher first?">
+
+Then `Publisher` starts initializing, reads `Author.books`, and that starts `Author`. Inside `Author`'s initializer, `Publisher.authors` is a recursive request (`Publisher` is in progress by the same thread), so it reads 0: `books = 1`, then `authors = 2`. The same two classes, the opposite result:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/CircularReversed.java" output />
+
+</WhatIf>
+
+</Layer>
+
+<Layer n={6} title="What these mean for Java code">
+
+### Constant variables are copied, not referenced
+
+For `Limits.MAX_CART`, javac didn't write *"read field `MAX_CART` of class `Limits`"* into `Cart.class` at all. Here is the same `println` compiled in one file, with `javap -c -v -p`:
+
+<Bytecode src="jvm/the-class-loader-subsystem/initialization-edge-cases/InlinedConstant.java" method="void main(" highlight="7" />
+
+<Bytecode src="jvm/the-class-loader-subsystem/initialization-edge-cases/InlinedConstant.java" section="bootstrap-methods" title="javap -v InlinedConstant: the concatenation recipe" />
+
+There's a `getstatic` for `MAX_WISHLIST`, but **nothing** for `MAX_CART`. Because `"MAX_CART = " + Limits.MAX_CART` is itself a constant expression, javac folded it into the string concatenation recipe: **`MAX_CART = 10, MAX_WISHLIST = \u0001`**.
+
+In a recipe, the character `\u0001` marks a slot where a run-time argument is inserted, and everything else is fixed text (<LessonLink to="jvm/bytecode-and-class-files/invokedynamic">the invokedynamic lesson</LessonLink> showed how such recipes work). So the `10` is literally part of a string inside the user's class file, while `MAX_WISHLIST` fills the one slot at run time.
+
+(In other expressions, the value goes into an instruction such as `bipush 10`, as the class-file lesson showed with `sipush 5000`.) After recompiling only `Limits`, `Cart` still contains that old text. `MAX_WISHLIST` is a `static final Integer`: `Integer` isn't a primitive or `String`, so it's not a constant variable, and `Cart` reads it with `getstatic` at run time, picking up the new value.
+
+Rules that follow:
+
+- **Public constants are part of a library's binary API.** Changing them requires recompiling every user. Only make things constant variables if they truly never change (`MAX_DAYS_IN_WEEK`), not configuration (`MAX_CART`).
+- To keep a `static final` field from being inlined, make its initializer **not** a constant expression, for example `static final int MAX_CART = Integer.parseInt("10");` or a method call, or use a getter.
+- Case labels and annotation elements of primitive or `String` type must be constant expressions, so those values are always inlined. (Enum constants in `case` labels and `Class` values in annotations aren't constant variables; they're resolved differently.)
+
+<WhatIf q="Limits.MAX_CART were a String, like static final String REGION = &quot;ap-south-1&quot;?">
+
+Still inlined: a `final` `String` initialized with a constant expression is a constant variable too. Reading it doesn't even initialize `Limits`, whose static block would print a line:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/InlinedString.java" output />
+
+No `-> Limits initialized` line. The bytecode shows why: `main` loads the text itself with `ldc` from its own constant pool, and there's no `getstatic` for `Limits` at all:
+
+<Bytecode src="jvm/the-class-loader-subsystem/initialization-edge-cases/InlinedString.java" method="void main(" highlight="3" />
+
+</WhatIf>
+
+<Recap>
+
+- javac copies constant variables (primitives and `String`s) into the user's bytecode or constant pool, or folds them into a concatenation recipe.
+- There's no run-time reference to the declaring class, so it isn't even initialized.
+- To keep a value changeable, make its initializer a non-constant expression, or use a method.
+
+</Recap>
+
+### A failed initializer kills the class for good
+
+Once `<clinit>` has thrown, the class is **erroneous** for the rest of the JVM's life (more precisely, for as long as that class loader lives). Every later use fails with `NoClassDefFoundError: Could not initialize class …`, even if the problem that caused it (a missing config file) is fixed meanwhile. Restarting the application is the only cure.
+
+<Mistake title="Debugging the NoClassDefFoundError instead of the first error">
+
+Priya's logs were full of `NoClassDefFoundError: Could not initialize class TaxRates`, and she spent an hour checking the JAR. The real cause was the **first** error, an `ExceptionInInitializerError` caused by the missing tax configuration, logged once at startup. Always search the logs for the first `ExceptionInInitializerError`.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={7} title="How the JVM reports a failed initialization">
+
+<SpecVsImpl>
+<Spec>
+
+JVMS §5.5: if `<clinit>` throws an exception that isn't an `Error`, it's wrapped in `ExceptionInInitializerError`; the class is labelled erroneous; any later initialization attempt throws `NoClassDefFoundError`. The specification doesn't say what that later error's message or cause should contain.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21; since JDK 18, backported to 17.0.7)">
+
+The `NoClassDefFoundError` message is *"Could not initialize class X"*. Since JDK 18 ([JDK-8048190](https://bugs.openjdk.org/browse/JDK-8048190), "NoClassDefFoundError omits original ExceptionInInitializerError", backported to OpenJDK 17.0.7), HotSpot attaches the original failure as its **cause**: an `ExceptionInInitializerError` whose message names the original exception and the thread it happened in (`[in thread "main"]`). OpenJDK builds before 18 (other than 17.0.7 and later 17 updates) didn't; Oracle also backported it to its own 11.0.19 and 8u371 builds. Here's the same program compiled with `--release 17` and run on JDK 17:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/FailedInitOn17.java" output />
+
+The JDK 17.0.20.1 build includes the cause. And on JDK 11:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/FailedInitOn11.java" output />
+
+On OpenJDK 11.0.31 the second attempt's cause is `null`: the only way to find the real problem was the first error in the logs.
+
+</Impl>
+</SpecVsImpl>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: interfaces and the initialization procedure">
+
+### Why instance methods with a body change the rule
+
+Interface fields are implicitly `public static final`. If they're constant variables (`int MAX_DIGITS = 2;`), they're inlined and the interface needs no initialization for them at all. Only fields with non-constant initializers (like `= log(...)` in the example) give an interface a `<clinit>`.
+
+One way to see why: before Java 8, interfaces had no code that could run on an object, so there was no reason to initialize an interface when a class implementing it was initialized: the only way to observe its state was to read its fields, which triggers its initialization. Default methods changed that: a default method is code that can run on an instance of the implementing class, and it may read the interface's static fields. So the JVMS (§5.5 step 7) initializes, before the class, *"all superinterfaces of C (whether direct or indirect) that declare at least one non-abstract, non-static method"*. That's exactly `Discounted` (default method) versus `Priced` (only abstract methods) in the example.
+
+Is it really about *default* methods? Two more interfaces test the edges: `OnlyPrivate` has a private instance method (allowed since Java 9) but no default method, and `OnlyStatic` has only a static method:
+
+<PredictOutput id="edge-interface-more" src="jvm/the-class-loader-subsystem/initialization-edge-cases/InterfaceInitMore.java">
+
+Does creating an `Audiobook` initialize `OnlyPrivate`? Does creating a `Magazine` initialize `OnlyStatic`? And does calling `OnlyStatic.util()`?
+
+</PredictOutput>
+
+<ThinkFirst answer={<>
+<p>The real JVM initialized <code>OnlyPrivate</code> before <code>Audiobook</code>, although it has no default method: what counts for the JVM is a <strong>non-abstract instance method</strong>, and a private method has a body. <code>OnlyStatic</code> was <em>not</em> initialized with <code>Magazine</code> (a static method isn't an instance method), but calling <code>OnlyStatic.util()</code> initialized it, because invoking a static method is a trigger for interfaces just as for classes.</p>
+</>}>
+
+Which of the three steps initialized an interface? Check each against the JVMS sentence above: is there a method that is both non-abstract and non-static?
+
+</ThinkFirst>
+
+A private instance method is non-abstract and non-static, so it counts for the JVM even without the `default` keyword. Here the two specifications disagree:
+
+<SpecVsImpl>
+<Spec>
+
+The JLS and the JVMS genuinely disagree here. The JLS (the language), §12.4.2 step 7: *"Next, if C is a class rather than an interface, then let SC be its superclass and let SI1, ..., SIn be all superinterfaces of C that declare at least one default method."* And §12.4.1 states: *"A class or interface will not be initialized under any other circumstance."* So by the JLS, `OnlyPrivate` (no default method) must not be initialized with `Audiobook`.
+
+The JVMS (the virtual machine), §5.5 step 7: *"Next, if C is a class rather than an interface, then let SC be its superclass and let SI1, ..., SIn be all superinterfaces of C (whether direct or indirect) that declare at least one non-abstract, non-static method."* A private instance method is non-abstract and non-static, so by the JVMS, `OnlyPrivate` is initialized.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21.0.11)">
+
+HotSpot follows the JVMS rule: `InterfaceInitMore` printed `OnlyPrivate initialized` before `Audiobook initialized`. Strictly, the JLS says `OnlyPrivate` should not be initialized here. The difference rarely matters in practice (an interface's private instance methods can only be called from its own default or private instance methods), but it shows that the JVM implements the JVMS, even where the JLS says something else.
+
+</Impl>
+</SpecVsImpl>
+
+### The full state machine
+
+From JVMS §5.5, every class is in one of four states, and each initialization request does exactly one thing:
+
+| State of C | Request from the same thread | Request from another thread | Example in this lesson |
+|---|---|---|---|
+| not yet initialized | start initializing | start initializing (one thread wins the lock) | every first use |
+| being initialized | return immediately (recursive request) | wait until finished | `Circular` (same thread); `InitOnce` in the previous lesson (other threads) |
+| initialized | return | return | every later use |
+| erroneous | throw `NoClassDefFoundError` | throw `NoClassDefFoundError` | `FailedInit`, attempt 2 |
+
+The circular case is row 2, same-thread column; the thread-safety guarantee of the previous lesson is row 2, other-thread column; the failed initializer is row 4. And the dangerous combination: two **different** threads initializing `Author` and `Publisher` at the same time each wait for the other in row 2, other-thread column, which is a real **deadlock**, not just a default value:
+
+```text
+time   thread T1                                  thread T2
+ 1     uses Author: Author "being init by T1"
+ 2                                                uses Publisher: Publisher "being init by T2"
+ 3     Author's <clinit> needs Publisher
+       → in progress by another thread: T1 waits
+ 4                                                Publisher's <clinit> needs Author
+                                                  → in progress by another thread: T2 waits
+ 5     T1 holds Author, wants Publisher           T2 holds Publisher, wants Author
+       … both wait forever
+```
+
+In one thread, the cycle silently yields a default value; in two threads, it can hang. Circular static dependencies are a bug either way. (Teaching model: the timeline shows one possible interleaving; if T1 gets through steps 1 and 3 before T2 starts, there's no deadlock, which is what makes this bug intermittent.)
+
+<Recap>
+
+- Same thread, class in progress: return at once, with whatever values (often defaults) the class has so far.
+- Other thread, class in progress: wait until it's finished.
+- Two threads, each holding one class of a cycle: deadlock.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs">
+
+- **Inlining constants** makes code fast and lets `switch` and annotations use them, at the cost of binary compatibility: libraries can't change public constant values safely. Non-constant `static final` fields avoid that, at the cost of a field read at run time.
+- **Recursive requests returning immediately** prevents single-thread deadlocks, at the cost of letting code observe half-initialized classes silently. The JVM chose "never hang" over "always consistent", so it's your job to avoid circular dependencies.
+- **Erroneous is permanent:** simple and predictable (a class is never half-initialized twice), but a transient failure at startup (a slow database, a missing file) makes the class unusable until restart. Don't do anything in a static initializer that can fail for transient reasons; do it lazily in normal code, where you can retry.
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Closing the four tickets">
+
+The team fixes all four in an afternoon: `Author` and `Publisher` get their counts from a configuration object instead of from each other (no more circular static state). `Limits` exposes `maxCart()` methods instead of public `int` constants, so a library update changes behavior without recompiling every service. `TaxRates` loads its rates lazily, on first request, with a clear error message and a retry, instead of in a static initializer. And Gowtham documents why `Discounted`'s static field initializes when `Ebook` is first initialized: its default method.
+
+</Scenario>
+
+- **Logs:** `ExceptionInInitializerError` first, then many `NoClassDefFoundError: Could not initialize class`: the first one has the real cause.
+- **Libraries:** treat `public static final` primitives and Strings as permanent API. Recompile everything after changing them (build tools do this in a single project, but not across separately released JARs).
+- **Frameworks:** static state in general is what dependency injection replaces. Configuration objects created at startup can be retried, tested and changed; static initializers can't.
+
+### Check your understanding
+
+<Quiz
+  id="edge-circular-q"
+  options={[
+    { text: "Author.books = 2, Publisher.authors = 1", why: "That's the result when Author is used first. Here Publisher is used first, so the roles swap." },
+    { text: "Publisher.authors = 2, Author.books = 1", correct: true, why: "Publisher starts initializing, reads Author.books, which initializes Author; Author reads Publisher.authors as 0 (recursive request), so books = 1, then authors = 2. CircularReversed.java, run on JDK 21, prints exactly this (the WhatIf at the end of Layer 5)." },
+    { text: "The JVM throws an error because of the cycle", why: "A recursive request from the same thread completes normally (JVMS §5.5); no error is thrown." }
+  ]}
+>
+
+In `Circular`, what would the values be if `main` used `Publisher.authors` first?
+
+</Quiz>
+
+<Quiz
+  id="edge-constant-q"
+  options={[
+    { text: "static final int TIMEOUT = 30;", why: "A primitive initialized with a constant expression: a constant variable, inlined into callers." },
+    { text: "static final String REGION = \"ap-south-1\";", why: "String with a constant expression: also a constant variable, inlined." },
+    { text: "static final Integer RETRIES = 3;", correct: true, why: "Integer isn't a primitive or String, so it's not a constant variable: callers read the field at run time." }
+  ]}
+>
+
+A library changes all three values below and is released without recompiling its users. Which change will the users actually see?
+
+</Quiz>
+
+<Quiz
+  id="edge-erroneous-q"
+  options={[
+    { text: "The JVM retries the static initializer", why: "An erroneous class is never initialized again (JVMS §5.5 step 5)." },
+    { text: "NoClassDefFoundError: Could not initialize class TaxRates", correct: true, why: "After the first failure, the class is erroneous; every later use throws NoClassDefFoundError." },
+    { text: "ClassNotFoundException", why: "The class was found and loaded; it's its initialization that failed." }
+  ]}
+>
+
+`TaxRates`'s static initializer threw once. What does the *second* use of `TaxRates` throw?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="ExceptionInInitializerError, NoClassDefFoundError, ClassNotFoundException: when does each occur?" level="Mid" followUp="Why can NoClassDefFoundError occur when the class file is present?">
+
+`ClassNotFoundException` is a checked exception when code asks for a class by name (`Class.forName`, `loadClass`) and no loader finds it. `ExceptionInInitializerError` is thrown the first time a class's static initializer fails with an exception; it wraps that exception. `NoClassDefFoundError` is a linkage error thrown when compiled code needs a class that can't be provided: either it's missing at run time (with a `ClassNotFoundException` cause) or its initialization failed earlier, in which case the class is erroneous and every later use throws `NoClassDefFoundError: Could not initialize class X`. For the follow-up: the second case. The file is fine; the class's earlier initialization failed, and since JDK 18 (and 17.0.7) HotSpot attaches the original error as the cause.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why might changing a public static final constant in a library not take effect?" level="Senior" followUp="How do you avoid it?">
+
+Constant variables (final primitives or Strings initialized with constant expressions) are inlined by javac into every class that uses them, so the using classes contain the old value in their own bytecode and constant pool; they don't reference the library's field at all (JLS §13.4.9). They see the new value only after being recompiled. Avoid it by not exposing changeable values as constant variables: use a method, a non-constant initializer (e.g. a boxed type or a method call) or configuration, and recompile all dependants when a true constant changes.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Make the cart limit update without recompiling Cart">
+
+Change `StaleConstant.java` so that `MAX_CART` also updates when only `Limits` is recompiled, while keeping it `public static final int`. Run it to check.
+
+<Hint n={1}>The field must stop being a *constant variable*. What makes a variable a constant variable?</Hint>
+
+<Hint n={2}>Its initializer must be a constant expression. A method call is not a constant expression.</Hint>
+
+<Solution>
+
+Use an initializer that isn't a constant expression, for example `public static final int MAX_CART = Integer.parseInt("10");` (and the same with 50 in version 2). `MAX_CART` is then an ordinary static final field: `Cart` compiles to `getstatic Limits.MAX_CART`, `Limits` gets a `<clinit>` that assigns it, and after recompiling only `Limits`, `Cart` prints `MAX_CART = 50`, exactly like `MAX_WISHLIST`. Here is that experiment, run for real:
+
+<CodeExample src="jvm/the-class-loader-subsystem/initialization-edge-cases/StaleConstantFixed.java" output />
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`double gst = TaxRates.GST;   // first use, and the configuration is missing`}>
+
+1. **Trigger:** `getstatic TaxRates.GST`; `GST` isn't a constant variable (its initializer calls a method), so `TaxRates` must be initialized.
+2. **Procedure (JVMS §5.5):** mark "in progress by main", run `<clinit>`: `loadRate("gst")` throws `IllegalStateException`.
+3. **Wrapping:** it's not an `Error`, so the JVM wraps it in `ExceptionInInitializerError`, marks `TaxRates` **erroneous**, wakes any waiting threads and throws.
+4. **Second use:** `getstatic` again triggers the procedure; the class is erroneous, so it throws `NoClassDefFoundError: Could not initialize class FailedInit$TaxRates` without running any code (HotSpot 21 adds the original error as its cause).
+5. **Forever:** every later use in this JVM fails the same way. Only a restart, with the configuration fixed, helps.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Circular initialization** in one thread never deadlocks: a recursive request returns immediately, so code sees the other class's fields at default values, and results depend on which class is used first. In two threads it can deadlock.
+- **Constant variables** (`final` primitives/Strings with constant expressions) are copied into every user at compile time (JLS §13.4.9): changing them requires recompiling the users.
+- **A failing `<clinit>`** throws `ExceptionInInitializerError` once and leaves the class **erroneous**: every later use throws `NoClassDefFoundError: Could not initialize class …`. Look for the first error.
+- **Interfaces** are initialized when a non-constant field is used or a static method is called, and before an implementing class **only if they declare a non-abstract instance method** (a default method, or since Java 9 a private one: the JVMS rule, §5.5 step 7; the JLS says only default methods).
+- Avoid all four: no circular static state, no changeable public constants, no fallible work in static initializers, simple interface constants.
+
+</Summary>
+
+</Layer>

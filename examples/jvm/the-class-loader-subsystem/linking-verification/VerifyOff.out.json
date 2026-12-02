@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/linking-verification/VerifyOff.java",
+  "command": "java -Xverify:none VerifyOff.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:06:58.640Z",
+  "exitCode": 0,
+  "stdout": "running with verification turned off\n",
+  "stderr": "OpenJDK 64-Bit Server VM warning: Options -Xverify:none and -noverify were deprecated in JDK 13 and will likely be removed in a future release.\n",
+  "nondeterministic": false
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/zgc-and-low-latency-collection/ZgcCycle.java",
+  "command": "javac ZgcCycle.java   (JDK 21.0.11)\n$ java -cp <classes> ZgcCycle   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T16:00:39.839Z",
+  "exitCode": 0,
+  "stdout": "java -Xmx1g -XX:+UseZGC -XX:+ZGenerational -Xlog:gc,gc+phases   (lines of the first minor collection)\n[0.173s][info][gc       ] GC(2) Minor Collection (Allocation Rate)\n[0.173s][info][gc,phases] GC(2) y: Young Generation\n[0.173s][info][gc,phases] GC(2) y: Pause Mark Start 0.002ms\n[0.269s][info][gc,phases] GC(2) y: Concurrent Mark 96.570ms\n[0.270s][info][gc,phases] GC(2) y: Pause Mark End 0.013ms\n[0.270s][info][gc,phases] GC(2) y: Concurrent Mark Continue 0.100ms\n[0.270s][info][gc,phases] GC(2) y: Pause Mark End 0.007ms\n[0.270s][info][gc,phases] GC(2) y: Concurrent Mark Free 0.000ms\n[0.270s][info][gc,phases] GC(2) y: Concurrent Reset Relocation Set 0.009ms\n[0.273s][info][gc,phases] GC(2) y: Concurrent Select Relocation Set 3.082ms\n[0.273s][info][gc,phases] GC(2) y: Pause Relocate Start 0.003ms\n[0.279s][info][gc,phases] GC(2) y: Concurrent Relocate 5.663ms\n[0.279s][info][gc,phases] GC(2) y: Young Generation 236M(23%)->430M(42%) 0.106s\n[0.279s][info][gc       ] GC(2) Minor Collection (Allocation Rate) 236M(23%)->430M(42%) 0.106s\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "timestamps, phase durations, heap sizes and the id of the first minor collection differ between runs"
+}

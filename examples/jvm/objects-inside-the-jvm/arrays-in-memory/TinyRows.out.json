@@ -1,0 +1,14 @@
+{
+  "file": "jvm/objects-inside-the-jvm/arrays-in-memory/TinyRows.java",
+  "command": "javac -cp <jol jars> TinyRows.java   (JDK 21.0.11)\n$ java -Djol.skipHotspotSAAttach=true -Djol.skipDynamicAttach=true -cp <classes>:<jol jars> TinyRows | grep -E '^([^#]|#[^ ]|# [^W]|$)'   (JDK 21.0.11)",
+  "deps": [
+    "org.openjdk.jol:jol-core:0.17"
+  ],
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T15:44:32.090Z",
+  "exitCode": 0,
+  "stdout": "int[1_000_000][2]: 1000001 objects, 28000016 bytes\nint[2_000_000]   : 1 object,  8000016 bytes\n\n",
+  "stderr": "",
+  "nondeterministic": false
+}

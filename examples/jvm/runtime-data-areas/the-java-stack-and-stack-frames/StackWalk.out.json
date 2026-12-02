@@ -1,0 +1,11 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/StackWalk.java",
+  "command": "javac StackWalk.java   (JDK 21.0.11)\n$ java -cp <classes> StackWalk   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T17:47:57.371Z",
+  "exitCode": 0,
+  "stdout": "inside reserve(), the stack holds:\n  frame: printFrames  (line 8)\n  frame: reserve  (line 4)\n  frame: checkout  (line 3)\n  frame: main  (line 14)\n",
+  "stderr": "",
+  "nondeterministic": false
+}

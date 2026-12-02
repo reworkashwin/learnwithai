@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/g1/YoungPausePhases.java",
+  "command": "javac YoungPausePhases.java   (JDK 21.0.11)\n$ java -XX:+UseG1GC -Xmx64m -Xlog:gc,gc+phases=debug:stdout:tags -cp <classes> YoungPausePhases | grep -E '^>>|GC\\(1\\) (Pause Young|  Pre Evacuate Collection Set|  Merge Heap Roots|    Remembered Sets|      Merged Cards|      Dirty Cards|  Evacuate Collection Set|    Ext Root Scanning|    Scan Heap Roots|      Scanned Cards|    Object Copy|  Post Evacuate Collection Set)'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T03:12:58.797Z",
+  "exitCode": 0,
+  "stdout": ">> shelf is old; now storing new Books into every 7th slot\n[gc,phases] GC(1)   Pre Evacuate Collection Set: 0.02ms\n[gc,phases] GC(1)   Merge Heap Roots: 0.01ms\n[gc,phases] GC(1)     Remembered Sets (ms):          Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.01, Workers: 2\n[gc,phases] GC(1)       Merged Cards                   Min: 16, Avg: 16.0, Max: 16, Diff: 0, Sum: 32, Workers: 2\n[gc,phases] GC(1)       Dirty Cards:                   Min: 768, Avg: 787.0, Max: 806, Diff: 38, Sum: 1574, Workers: 2\n[gc,phases] GC(1)   Evacuate Collection Set: 0.50ms\n[gc,phases] GC(1)     Ext Root Scanning (ms):        Min: 0.01, Avg: 0.01, Max: 0.01, Diff: 0.01, Sum: 0.02, Workers: 2\n[gc,phases] GC(1)     Scan Heap Roots (ms):          Min: 0.27, Avg: 0.27, Max: 0.27, Diff: 0.00, Sum: 0.55, Workers: 2\n[gc,phases] GC(1)       Scanned Cards:                 Min: 779, Avg: 787.0, Max: 795, Diff: 16, Sum: 1574, Workers: 2\n[gc,phases] GC(1)     Object Copy (ms):              Min: 0.20, Avg: 0.21, Max: 0.21, Diff: 0.00, Sum: 0.41, Workers: 2\n[gc,phases] GC(1)   Post Evacuate Collection Set: 0.04ms\n[gc       ] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 15M->7M(27M) 0.764ms\n>> done: Book[title=New, pages=39]\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "card counts and times vary between runs"
+}

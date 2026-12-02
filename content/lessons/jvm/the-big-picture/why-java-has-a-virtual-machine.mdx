@@ -1,0 +1,538 @@
+<Layer n={1} title="One program, three computers, and nothing works">
+
+<Scenario title="Meera's price calculator">
+
+Before Bookshelf used Java, Meera wrote its price calculator in C. She compiled it on her MacBook and it worked perfectly. Then she sent the compiled program to the team:
+
+- The **operations team** tried to run it on the company's Linux servers. Error: *cannot execute binary file*.
+- The **support team** double-clicked it on their Windows laptops. Windows didn't recognize it as a program at all.
+
+So Meera compiled it three times, on three kinds of computer. Each version needed slightly different code (file paths, how to read the clock, how big C's `long` type was on that machine: 8 bytes on macOS and Linux, but 4 bytes on 64-bit Windows). Every bug had to be fixed three times, tested three times and shipped three times.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+A compiler like C's turns your code into <Term id="machine-code">machine code</Term>: the binary instructions of one specific CPU family. An Apple-silicon Mac speaks ARM64; most Linux servers and Windows laptops speak x86-64. They're different languages, so instructions for one are gibberish to the other.
+<br /><br />
+And even when two machines have the same CPU, the program also talks to the <strong>operating system</strong> (to open files, print, allocate memory), and Linux, Windows and macOS do those things differently and package programs in different file formats. So a compiled program is tied to <em>one CPU family and one operating system</em>.
+</>}>
+
+Why can't a program compiled on Meera's Mac simply run on a Linux server or a Windows laptop? Think about who actually *executes* the compiled program.
+
+</ThinkFirst>
+
+In the early 1990s this problem was about to get much worse. A small team at Sun Microsystems, led by James Gosling, was designing a language for devices that didn't exist yet, and then for the young web, where code would be **downloaded from the internet and run on whatever computer the visitor had**. Compiling a separate version for every possible machine was hopeless.
+
+Their answer, released as Java 1.0 in 1996, became one of the most important ideas in software: **don't compile for a real machine at all.** This lesson explains that idea, and the virtual machine at its heart, step by step.
+
+</Layer>
+
+<Layer n={2} title="The idea: one universal language, and a translator in every country">
+
+<Analogy
+  title="The universal recipe and the local chef"
+  breaks={<>A real JVM does much more than translate line by line: it also checks the code for safety before running it, manages memory for you, and compiles the parts that run most often into fast machine code while the program runs (you'll meet this in the execution-engine chapter). And unlike a chef, it never improvises: every JVM must produce the results the specification requires.</>}
+>
+
+Imagine a cookbook publisher who sells to restaurants in thirty countries, each with different kitchens, stoves and units of measure.
+
+- **Old way:** rewrite every recipe thirty times, once per kitchen. Every correction must be made thirty times.
+- **New way:** write each recipe **once**, in a precise universal recipe language. Then make sure every restaurant has a **trained chef who reads that language** and knows how to carry out each step with the local equipment.
+
+The publisher now ships one version of every recipe. Making the recipe work in each kitchen is the chef's job.
+
+</Analogy>
+
+Java works like this, in two steps:
+
+1. **Compile once.** The Java compiler, `javac`, doesn't produce machine code for your computer. It produces <Term id="bytecode">bytecode</Term>: instructions for an imaginary, idealized computer. Bytecode is saved in <Term id="class-file">class files</Term> (`Price.class`).
+2. **Run anywhere there's a JVM.** Every real machine gets a program called the <Term id="jvm">Java Virtual Machine</Term> (JVM). The JVM reads bytecode and makes the real CPU and operating system carry it out.
+
+| | C (compiled to machine code) | Java (compiled to bytecode) |
+|---|---|---|
+| What the compiler produces | Machine code for **one** CPU + OS | Bytecode for the **virtual** machine |
+| How many builds you ship | One per platform | **One** `.class`/`.jar` for every platform |
+| What each machine needs | Nothing extra | A JVM built for that machine |
+| Who deals with CPU/OS differences | You, in your code and builds | The JVM's makers, once, for everyone |
+
+The famous slogan was **"write once, run anywhere."** The work of supporting each kind of computer moved from every application developer to the few teams who build JVMs.
+
+<Recap>
+
+- Machine code only runs on the CPU and operating system it was compiled for.
+- Java compiles to **bytecode** instead: instructions for a *virtual* machine.
+- Each real machine runs a **JVM**, which executes that same bytecode. One build runs everywhere a JVM exists.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you do as a developer">
+
+You already know the two commands, maybe without knowing why there are two:
+
+```bash
+javac WhereAmI.java      # compile: source → WhereAmI.class (bytecode)
+java WhereAmI            # run: start a JVM, which runs WhereAmI.class
+```
+
+Here's a program that asks the JVM where it's running. The **same `.class` file** would run unchanged on Windows, Linux or macOS; only its output would differ:
+
+<CodeExample src="jvm/the-big-picture/why-java-has-a-virtual-machine/WhereAmI.java" output />
+
+The output banner shows the two real commands: `javac` wrote `WhereAmI.class` into a folder, and `java` started a JVM that ran it. On this machine the JVM says it's running on macOS, on an `aarch64` CPU (ARM64), and that the JVM itself is "OpenJDK 64-Bit Server VM".
+
+<ThinkFirst answer={<>
+Only the <strong>output</strong> changes. The bytecode inside <code>WhereAmI.class</code> is identical byte for byte. On a Windows laptop it would print something like <code>Windows 11</code> and <code>amd64</code>, because the JVM <em>there</em> answers the questions differently. Your program asked "where am I?"; it didn't have to know in advance.
+</>}>
+
+You copy `WhereAmI.class` (not the `.java` file) to a Windows laptop that has a JVM, and run `java WhereAmI`. What changes: the class file, the output, or both?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={4} title="What a JVM really is: a specification, and many implementations">
+
+Here's a subtle idea that this whole course relies on. "The JVM" means two different things:
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) Chapter 1", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html" }}>
+
+**The JVM specification** (JVMS) is a document. It defines the class file format, every bytecode instruction, how classes are loaded and checked, and what must happen when code runs. In its own words, the JVM is the component *"responsible for its hardware- and operating system-independence"*, and it *"knows nothing of the Java programming language, only of a particular binary format, the class file format."*
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21)">
+
+**A JVM implementation** is a real program that follows the specification. The most widely used is <Term id="hotspot">HotSpot</Term>, developed in the <Term id="openjdk">OpenJDK</Term> project. It's inside the Oracle JDK, Eclipse Temurin, Amazon Corretto, Microsoft's build, and the Homebrew build used for this course. Others include Eclipse OpenJ9. (GraalVM runs on HotSpot, swapping in its own JIT compiler.)
+
+</Impl>
+</SpecVsImpl>
+
+Why does the difference matter? Because **any behavior the specification guarantees works on every JVM**, while things an implementation happens to do can differ or change. Throughout this course you'll see labels like **Spec**, **Implementation** (naming which one, such as HotSpot) and **Teaching model**, so you always know which kind of fact you're reading.
+
+### The parts of a JVM
+
+Most descriptions of a JVM, including this course, split it into four parts. <Fidelity level="model" /> This split is a teaching decomposition: the specification describes *behavior* (loading, linking, the instruction set) and names the run-time data areas, but it doesn't require a JVM to be built from these four boxes. Each part has its own chapter in this module:
+
+| Part | Its job | Chapter |
+|---|---|---|
+| **Class loader subsystem** | Finds class files, loads them, checks them, prepares them | The class loader subsystem |
+| **Runtime data areas** | The memory the program runs in: JVM stacks, heap, method area (in HotSpot: Metaspace) | Runtime data areas |
+| **Execution engine** | Actually runs bytecode: an interpreter, a JIT compiler, and the garbage collector | The execution engine, Garbage collection |
+| **Native interface** | Lets Java call the operating system and C libraries | (covered where needed) |
+
+Two words in that table are new, so here's a one-line gloss for each (both get their own chapters):
+
+- A **JIT (just-in-time) compiler** translates bytecode that runs often into real machine code *while the program is running*, so it runs faster.
+- The **garbage collector** (GC) finds objects your program can no longer reach and frees their memory, so you never free memory yourself.
+
+<Spec source={{ label: "JVMS (Java SE 21) §2.5 Run-Time Data Areas", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5" }}>
+
+The specification's own list of run-time data areas is: the pc register, Java Virtual Machine stacks, the heap, the method area, the run-time constant pool and native method stacks. It says *"This specification does not mandate the location of the method area or the policies used to manage compiled code."* That's why each implementation can store it its own way.
+
+</Spec>
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> HotSpot keeps the method area's class metadata in native memory (outside the Java heap) that it calls **Metaspace**. It replaced the older "PermGen" in JDK 8 (JEP 122).
+
+<Note title="The JVM isn't only for Java">
+
+Since the JVM only understands class files, any language whose compiler produces bytecode can run on it: **Kotlin**, **Scala**, **Groovy** and **Clojure** all do. They all get the JVM's portability, memory management and speed for free. (Android is different: it converts bytecode into its own format and runs it on a different virtual machine called ART.)
+
+</Note>
+
+<Recap>
+
+- The **JVM specification** says what must happen; **implementations** like HotSpot make it happen.
+- This course describes a JVM as class loader subsystem + runtime data areas + execution engine (+ native interface). That split is a teaching model; the spec defines the behavior.
+- Bytecode is the JVM's real language, which is why other languages can target it too.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="What happens when you type java WhereAmI">
+
+Here is the journey, simplified. The next lesson but one ("The journey of Hello.java") follows every step in detail. Each step says **what happens**, **why**, **what changed**, and **what to notice**.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> Steps 2 to 4 describe how HotSpot does it. The specification requires the *results* (the class is loaded, verified and run; `main` is invoked), not this exact sequence of internal work.
+
+<Steps>
+<Step title="The operating system starts the java launcher">
+
+**What happens:** `java` is a small native program (a real machine-code program built for your OS). The operating system starts it like any other program.
+
+**Why:** Something has to run on the real machine before any bytecode can. The launcher is that first, ordinary, platform-specific program.
+
+**What changed:** A new operating-system process exists. No JVM yet, and none of your code.
+
+**Notice:** This is the one part you'd see in a list of running programs as `java`. Everything after it happens *inside* this process.
+
+</Step>
+<Step title="The launcher creates the JVM">
+
+**What happens:** The launcher loads the JVM itself (in HotSpot, the native library `libjvm`) into the same process and starts it. The JVM sets up its memory: a heap for objects, and a stack for the main thread.
+
+**Why:** Bytecode needs a virtual machine to run on, and that machine needs memory to put objects in and a thread to run code on.
+
+**What changed:** The process now contains a running JVM with an empty heap and a main thread that isn't running your code yet.
+
+**Notice:** The JVM is a library loaded into the launcher's process, not a separate background service. Every `java` command creates its own fresh JVM.
+
+</Step>
+<Step title="The JVM loads, checks and prepares WhereAmI">
+
+**What happens:** The JVM finds `WhereAmI.class` on the class path, reads its bytes, and **verifies** the bytecode, refusing it if it breaks the rules (for example, by using a value with the wrong type). Core classes it depends on, like `System` and `String`, were already loaded while the JVM started, by the JVM's built-in bootstrap class loader (in HotSpot, mostly mapped from a pre-built archive rather than read one by one).
+
+**Why:** The JVM never trusts a class file, wherever it came from. Checking it once, before it runs, is what lets the JVM run untrusted code safely.
+
+**What changed:** `WhereAmI` is now a loaded, verified class in the JVM's memory, ready to run.
+
+**Notice:** This is where `UnsupportedClassVersionError` (Layer 6) would stop you: the version check happens before a single instruction runs. The journey lesson measures how many core classes were loaded before this step.
+
+</Step>
+<Step title="The execution engine runs main">
+
+**What happens:** The JVM starts executing the bytecode of `main`. HotSpot first interprets it, instruction by instruction. Code that runs often is compiled into real machine code for this CPU while the program runs.
+
+**Why:** Interpreting starts immediately; compiling takes time and is only worth it for code that runs many times.
+
+**What changed:** Your program is running. `System.getProperty("os.name")` is answered by the JVM, which knows which OS and CPU it was built for.
+
+**Notice:** `WhereAmI` never contains the answer. It *asks* the JVM, and each platform's JVM answers differently. That's why the same class file prints different output on different machines.
+
+</Step>
+<Step title="The JVM talks to the operating system for you">
+
+**What happens:** `System.out.println` eventually needs the OS to write to the terminal. The JVM makes that native call in the way this particular OS expects.
+
+**Why:** Only the operating system can write to a terminal, a file or the network, and each OS has its own way of being asked.
+
+**What changed:** The text appears on screen. When `main` returns, the JVM shuts down and the process ends.
+
+**Notice:** Your code never had to know which OS it was. The platform-specific work lives in the JVM, written once by the JVM's makers.
+
+</Step>
+</Steps>
+
+### Look at a real class file
+
+The JVM recognizes a class file by its first bytes. This program reads the first 8 bytes of the real `String.class` inside this JDK: 4 bytes of "magic number", then 2 bytes of minor version and 2 bytes of major version.
+
+<ThinkFirst answer={<>
+Every class file in the world starts with the same four bytes, <code>0xCAFEBABE</code>, whatever it contains and whoever compiled it. The version is the other half: this JDK's own <code>String.class</code> was compiled for Java 21, so it carries version <strong>65.0</strong>. A tempting guess is "21", but the class file has its own numbering, which started at 45 for Java 1.0.
+</>}>
+
+Before you look: will the first four bytes be different for `String.class` than for your own `WhereAmI.class`? And what number would you expect for the version of a class shipped with Java 21?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/the-big-picture/why-java-has-a-virtual-machine/ClassFileHeader.java" output />
+
+- **`0xCAFEBABE`** is the "magic number". Any file that doesn't start with it isn't a class file, and the JVM refuses it.
+- **`65.0`** is the class file **version** (major 65, minor 0). Version 65 means "made for Java 21". Keep that number in mind for Layer 6.
+
+<Recap>
+
+- `java` starts a native launcher, which creates a JVM inside the same process.
+- The JVM loads and verifies your class, then runs `main`, first by interpreting it.
+- Every class file starts with `0xCAFEBABE` and a version number the JVM checks before running anything.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The Java language and the JVM are two different things">
+
+Java is really **two specifications**:
+
+- The **Java Language Specification (JLS)** defines the *language* you write: syntax, types, what `for`, `new` and `instanceof` mean.
+- The **JVM specification (JVMS)** defines the *machine* that runs bytecode.
+
+`javac` is the bridge: it checks your code against the JLS and translates it into JVMS bytecode. Many language features exist **only in the compiler**. For example, generic types like `List<String>` are checked by `javac` and then mostly *erased*: the bytecode just works with objects (the Generics chapter of the language module explains this).
+
+### "Run anywhere"… on a new enough JVM
+
+Each Java release can add new bytecode features, so class files carry a version number, and a JVM refuses class files newer than itself:
+
+| Java version | Class file major version |
+|---|---|
+| Java 8 | 52 |
+| Java 11 | 55 |
+| Java 17 | 61 |
+| Java 21 | 65 |
+| Java 25 | 69 |
+
+There's a pattern: since Java 1.2 (major 46), **major version = 44 + the Java version**, so 8 → 52 and 21 → 65. The official list is Table 4.1-A in JVMS §4.1, which pairs every Java SE release with its major version.
+
+Here is a real experiment. A tiny program is compiled with JDK 21, then run on a JDK 17 that's also installed on this machine:
+
+<CodeExample src="jvm/the-big-picture/why-java-has-a-virtual-machine/BuiltFor21.java" output />
+
+The JDK 17 JVM reads the header, sees version **65** ("Java 21"), knows it only understands up to **61** ("Java 17"), and refuses with `UnsupportedClassVersionError`. That's a safety rule, not a bug: an older JVM can't know about features added after it was built.
+
+<WhatIf q="you need to support older JVMs?">
+
+Tell `javac` which Java version to target with `--release`. It then produces older-version class files **and** refuses to let you use any newer API that wouldn't exist there:
+
+<CodeExample src="jvm/the-big-picture/why-java-has-a-virtual-machine/BuiltForRelease17.java" output />
+
+Compiled by JDK 21, run on JDK 17: it works. Libraries that must support many Java versions are built exactly this way.
+
+</WhatIf>
+
+<Mistake title="Confusing the version you compile with and the version you run on">
+
+`javac` from JDK 21 produces Java 21 class files by default. If your production servers run Java 17, the build "works on my machine" and then fails at startup with `UnsupportedClassVersionError`. Set `--release` (or the build tool's equivalent, e.g. `maven.compiler.release`) to the **oldest** Java version you must run on.
+
+</Mistake>
+
+<Recap>
+
+- The **JLS** defines the language; the **JVMS** defines the machine; `javac` translates between them.
+- Class files carry a version, and a JVM refuses class files newer than itself (`UnsupportedClassVersionError`).
+- `javac --release N` builds class files (and checks API use) for Java N, so they run on older JVMs.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="A managed runtime: the JVM protects your memory">
+
+Running on a virtual machine brings a second big benefit besides portability: **safety**. The JVM specification describes this too: the JVM is responsible for *"its ability to protect users from malicious programs."*
+
+In C, an array is just a block of memory, and nothing stops you writing past its end. That silently overwrites whatever happens to be next in memory: another variable, a *return address* (the place in the code a function jumps back to when it finishes, so overwriting it can make the program jump anywhere), security data. It's one of the most common causes of crashes and security holes in C programs. In Java:
+
+<ThinkFirst answer={<>
+Java refuses the write. The program doesn't crash and no other memory changes: the JVM throws an <code>ArrayIndexOutOfBoundsException</code>, which the program catches, and its message even says what went wrong: index 5, length 3. The tempting guess, coming from C, is "it writes somewhere it shouldn't, and maybe nothing visible happens". In Java that's impossible.
+</>}>
+
+`pages` has room for 3 numbers (indexes 0, 1, 2). The program writes to `pages[5]`. What do you think happens: does the write land somewhere in memory, does the program crash, or something else?
+
+</ThinkFirst>
+
+<CodeExample src="jvm/the-big-picture/why-java-has-a-virtual-machine/SafeArray.java" output />
+
+<Spec source={{ label: "JLS (Java SE 21) §15.26.1 Simple Assignment Operator =", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.26.1" }}>
+
+`pages[5] = 412` is an *assignment* to an array element, and the language specification spells out what must happen: *"If the value of the index subexpression is less than zero, or greater than or equal to the length of the array, then no assignment occurs and an ArrayIndexOutOfBoundsException is thrown."* Note the words **"no assignment occurs"**: memory outside the array is never touched. *Reading* an element (`int n = pages[5];`) is checked the same way, by §15.10.4 (Run-Time Evaluation of Array Access Expressions).
+
+</Spec>
+
+The same "managed" approach shows up everywhere in the JVM:
+
+- **No pointer arithmetic.** You can't make up a memory address and read from it. References can only point to real objects (or `null`).
+- **Bytecode is verified** before it runs (JVMS §4.10, *Verification of class Files*), so even hand-crafted, malicious class files can't break the JVM's type rules.
+- **Memory is managed automatically.** You never free memory yourself; the garbage collector reclaims objects that can't be reached anymore, so a freed-but-still-used object can't happen.
+
+Here's a second example of the same idea, with two more mistakes that C would let through silently: using a reference that points to no object, and treating an object as a type it isn't.
+
+<PredictOutput
+  id="jvm-why-managed"
+  src="jvm/the-big-picture/why-java-has-a-virtual-machine/ManagedChecks.java"
+  options={[
+    { text: "Two exception messages: a NullPointerException naming the variable, then a ClassCastException naming both classes", correct: true, why: "Both mistakes are caught by the JVM before any memory is misused. Calling a method through null throws NullPointerException (HotSpot's helpful message even names the variable \"missing\"), and the cast is checked at run time: a String is not a Book, so the checkcast instruction throws ClassCastException." },
+    { text: "It prints \"null\", then \"Dune\"", why: "That's roughly what could happen in C: garbage read from wherever the pointer points, or a String's bytes reinterpreted as a Book. The JVM never reinterprets memory like that." },
+    { text: "The program crashes with a segmentation fault", why: "A segmentation fault is the operating system stopping a native program that touched memory it doesn't own. The JVM checks first and throws an ordinary Java exception that you can catch." },
+    { text: "It doesn't compile, because the cast can never succeed", why: "thing is declared as Object, and an Object might be a Book, so javac must accept the cast. Only at run time does the JVM see the real object is a String." }
+  ]}
+>
+
+What does this program print?
+
+</PredictOutput>
+
+The program was compiled with `javac -g` (which keeps local-variable names in the class file), so the `NullPointerException` message can name the variable `missing`. That detailed wording is HotSpot's "helpful NullPointerException" message (JEP 358, on by default since JDK 15); the *exception itself* is required by the specification on every JVM.
+
+These guarantees are why the JVM needs more machinery than a plain compiled program, and they're the subject of most of this module.
+
+<Recap>
+
+- Out-of-bounds array writes, `null` dereferences and bad casts all become ordinary Java exceptions. No memory is misused.
+- These checks are **spec** guarantees, so they hold on every JVM.
+- Verification and garbage collection close the remaining gaps: no forged references, no use of freed memory.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the class file and the hybrid engine">
+
+### The class file is a precise binary format
+
+The JVMS defines the class file byte by byte (§4.1). Here is a **simplified excerpt** of its `ClassFile` structure: the first eight fields are exactly as in the specification, and the rest are collapsed into one line:
+
+```text
+ClassFile {
+    u4             magic;               // 0xCAFEBABE
+    u2             minor_version;
+    u2             major_version;       // 65 for Java 21
+    u2             constant_pool_count;
+    cp_info        constant_pool[constant_pool_count-1];
+    u2             access_flags;
+    u2             this_class;
+    u2             super_class;
+    ...            interfaces, fields, methods, attributes
+}
+```
+
+`u4` means "4 bytes", `u2` means "2 bytes". The specification also fixes the byte order: multi-byte values are stored **big-endian** (most significant byte first), so a class file means exactly the same thing on every CPU, whatever byte order that CPU uses internally. That's why our program could read the magic number with a plain `readInt()`. The bytecode chapter takes this format apart field by field.
+
+### Interpreter and JIT: portable *and* fast
+
+If the JVM only interpreted bytecode one instruction at a time, Java would be portable but slow. HotSpot does both:
+
+- It starts by **interpreting**, so the program starts quickly.
+- It counts how often each method is called, and how often loops inside it jump back to their start (*loop back-edges*), so a long-running loop counts as hot even if its method is called only once. The "hot" code is compiled by the **JIT (just-in-time) compiler** into optimized machine code for *this exact CPU*, while the program keeps running. This is where the name HotSpot comes from.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> Interpreting first and counting calls and back-edges is how HotSpot works. The specification doesn't say how a JVM must execute bytecode, only what the results must be.
+
+<Preview to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">
+
+How HotSpot decides what's "hot", its two JIT compilers (C1 and C2), and why Java programs speed up after a "warm-up" period are covered in the execution-engine chapter.
+
+</Preview>
+
+</Layer>
+
+<Layer n={9} title="What the virtual machine costs, and where portability ends">
+
+**Startup and warm-up.** A JVM must start, load hundreds of classes and run in interpreted mode before the JIT kicks in. For long-running servers that's irrelevant; for tiny command-line tools or serverless functions it can matter. Technologies such as **class data sharing** (CDS: the JVM saves the already-parsed form of core classes into an archive file once, and maps that archive into memory at startup instead of reading and parsing those classes again; HotSpot does this for core JDK classes by default since JDK 12, JEP 341, and the journey lesson measures it) and GraalVM Native Image (which compiles ahead of time into a native executable, and so gives up "one build for all platforms") exist to trade some flexibility for faster startup.
+
+**Memory.** The JVM itself, its compiled code and its class metadata use memory on top of your objects.
+
+**Portability has limits.** The bytecode is portable, but your program can still make non-portable assumptions:
+
+- Hard-coded file paths like `C:\books\` or `/home/meera/` (use `Path.of(...)` and configuration instead).
+- Assuming a line separator (`\n` vs `\r\n`) or a default character encoding.
+- Calling native libraries (`.dll`, `.so`, `.dylib`), which are built per platform.
+
+<Mistake title="&quot;Java is slow because it's interpreted&quot;">
+
+This was partly true in the 1990s. Modern JVMs interpret only briefly, then run hot code as optimized machine code. For long-running programs that code can rival ahead-of-time compiled code, because the JIT can optimize for the actual CPU and the actual way the program behaves. (The execution-engine chapter shows how.)
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Why this matters in a real Java job">
+
+<Scenario title="Bookshelf today: one build, every machine">
+
+Today Meera develops Bookshelf on an Apple-silicon MacBook, the build server runs Linux on x86-64, and production runs Linux containers in the cloud. The build produces **one JAR file** of bytecode, and the same JAR is tested on the build server and deployed to production, unchanged. The only thing that differs per machine is which JVM is installed. That's "write once, run anywhere" doing its job every single day.
+
+</Scenario>
+
+Practical consequences you'll meet:
+
+- **Choosing a JDK** means choosing a vendor's build (Temurin, Corretto, Oracle, Microsoft…) of mostly the same OpenJDK code. What matters most is the **version** and the support you need, not the logo.
+- **Version alignment:** build with `--release` set to the Java version your servers run. `UnsupportedClassVersionError` in production almost always means this was missed.
+- **Container images** ship a JVM plus your JAR. The next lesson shows how small that runtime can be.
+
+### Check your understanding
+
+<Quiz
+  id="jvm-why-portable"
+  options={[
+    { text: "javac produces machine code that every CPU understands", why: "There's no machine code every CPU understands. javac produces bytecode for the virtual machine." },
+    { text: "javac produces bytecode, and each platform has its own JVM that runs it", correct: true, why: "One bytecode build, many platform-specific JVMs. The JVM absorbs the CPU and OS differences." },
+    { text: "The .java source is shipped and compiled again on each computer", why: "Normally only .class/.jar files are shipped. (Java can run single source files directly, but that's a convenience, not how portability works.)" },
+    { text: "Java programs only use features every operating system has", why: "The JVM handles OS differences for you; your code doesn't need to restrict itself, except for things like hard-coded paths." }
+  ]}
+>
+
+Why can the same `Price.class` run on Windows, Linux and macOS?
+
+</Quiz>
+
+<Quiz
+  id="jvm-why-ucve"
+  options={[
+    { text: "The server's JVM is older than the Java version the class was compiled for", correct: true, why: "The class file's major version is newer than the JVM supports (65 is Java 21 > 61 is Java 17). Compile with --release 17, or upgrade the server's Java." },
+    { text: "The class file is corrupted", why: "A damaged file would usually fail the magic-number or structure checks with a plain ClassFormatError. UnsupportedClassVersionError is in fact a subclass of ClassFormatError, but the message names the cause precisely: the file is well formed, its version is just too new for this JVM." },
+    { text: "The server is on a different CPU architecture", why: "Bytecode doesn't depend on the CPU. That's the whole point of the JVM." }
+  ]}
+>
+
+A deployment fails with: `UnsupportedClassVersionError … class file version 65.0 … only recognizes class file versions up to 61.0`. What's the cause?
+
+</Quiz>
+
+<Quiz
+  id="jvm-why-spec"
+  options={[
+    { text: "Guaranteed on every compliant JVM", correct: true, why: "The Java Language Specification requires it: for an assignment like a[5] = x, §15.26.1 says \"no assignment occurs and an ArrayIndexOutOfBoundsException is thrown\" (reads are covered by §15.10.4). So every JVM must do it." },
+    { text: "A HotSpot implementation detail", why: "It's a language rule, not an implementation choice." },
+    { text: "Only in debug mode", why: "The check is always on. (In HotSpot, the JIT may remove an individual check only when it can prove the index is always valid, which never changes the result.)" }
+  ]}
+>
+
+Is "writing `a[5]` on a 3-element array throws `ArrayIndexOutOfBoundsException`" guaranteed on every JVM, or a HotSpot detail?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How does Java achieve platform independence?" level="Junior" followUp="Is Java code always interpreted, then?">
+
+`javac` compiles source code into bytecode, a platform-neutral instruction set stored in class files. Each platform has a JVM built for it, which loads the class files, verifies them, and executes the bytecode, translating it to that CPU and operating system. The same class files therefore run anywhere a compatible JVM exists. For the follow-up: no. HotSpot starts by interpreting but compiles frequently used methods to native machine code with its JIT compiler at run time.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is the difference between the JVM specification and HotSpot?" level="Mid" followUp="Name one behavior you'd rely on everywhere and one you wouldn't. (Model answer: array bounds checks are required by the JLS, so they hold on every JVM; which garbage collector runs by default, or the exact wording of a NullPointerException message, is HotSpot's choice and can change.)">
+
+The JVM specification defines what a JVM must do: the class file format, the instruction set, loading and linking rules and run-time behavior. HotSpot is one implementation of that specification, from OpenJDK, used by most JDK distributions. Behavior required by the specification (or the Java Language Specification) is portable across JVMs; HotSpot-specific behavior, such as its particular garbage collectors, JIT heuristics or object layout, may differ in other JVMs or change between versions.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What does UnsupportedClassVersionError mean and how do you fix it?" level="Junior" followUp="If you compile with -source 17 -target 17 instead of --release 17, what can still go wrong? (Model answer: javac still compiles against the JDK 21 class library, so a call to an API added after 17 compiles fine and then fails on Java 17 with NoSuchMethodError or NoClassDefFoundError. --release also checks the API.)">
+
+The class was compiled for a newer Java version than the JVM running it supports; the class file's major version is too high. Either run it on a newer JVM, or compile with `javac --release N` (or the build tool's release setting) where N is the oldest Java version you need to support.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Become the JVM's version checker">
+
+1. Write `Hello.java`, compile it with `javac Hello.java`, and look at the first 8 bytes with `xxd Hello.class | head -1` (macOS/Linux). Find `cafe babe` and the version.
+2. Recompile with `javac --release 11 Hello.java`. What is the major version now?
+3. Which major version would you expect from `--release 8`?
+
+<Hint n={1}>The 4 bytes after `cafe babe` are minor (2 bytes) then major (2 bytes), in hexadecimal.</Hint>
+
+<Hint n={2}>Convert the major version from hex to decimal (`0x41` = 4 × 16 + 1). Then use the rule from Layer 6: major version = 44 + the Java version.</Hint>
+
+<Solution>
+
+1. With JDK 21 you'll see `cafe babe 0000 0041`: minor 0, major `0x41` = **65** (Java 21).
+2. `--release 11` gives `0x37` = **55**.
+3. Java 8 is **52** (`0x34`). Each Java version adds 1: 8 → 52, 11 → 55, 17 → 61, 21 → 65.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`java WhereAmI`}>
+
+1. **OS:** the operating system starts the native `java` launcher program.
+2. **Launcher:** it loads the JVM (HotSpot's native library) into the process and starts it, setting up the heap and the main thread's stack, and loading core classes such as `String` and `System`.
+3. **Loading:** the JVM finds `WhereAmI.class` on the class path, checks the magic number `0xCAFEBABE` and the version (65 is fine for a Java 21 JVM), and verifies the bytecode.
+4. **Execution:** it runs `main` by interpreting bytecode; `System.getProperty` asks the JVM, which knows the real OS and CPU.
+5. **Output:** `println` reaches the operating system through the JVM's native layer, which writes the text in the way this OS requires.
+6. **Portability:** on another OS or CPU, the class file and your code are identical. The JVM executing them is a different build, made for that OS and CPU, so the work inside steps 1 to 5 is done in that platform's way.
+
+</TraceThisLine>
+
+<Summary>
+
+- Machine code is tied to one CPU and OS. Shipping native programs means one build per platform.
+- Java compiles to **bytecode** in **class files**, and a **JVM** on each platform runs it: *write once, run anywhere*.
+- The **JVM specification** defines the rules; **HotSpot** (OpenJDK) is the most common implementation. Spec guarantees hold on every JVM.
+- Class files start with `0xCAFEBABE` and carry a **version**; an older JVM rejects newer class files (`UnsupportedClassVersionError`). Use `--release` to target older Java.
+- The JVM is a **managed runtime**: array bounds checks, no pointer arithmetic, bytecode verification and garbage collection make whole classes of bugs impossible.
+- It costs some startup time and memory, and the JIT makes long-running Java code fast.
+
+</Summary>
+
+</Layer>

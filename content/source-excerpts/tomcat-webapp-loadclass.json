@@ -1,0 +1,348 @@
+{
+  "id": "tomcat-webapp-loadclass",
+  "file": "org/apache/catalina/loader/WebappClassLoaderBase.java",
+  "from": 1209,
+  "to": 1314,
+  "trimmed": true,
+  "tag": "11.0.29",
+  "label": "Apache Tomcat",
+  "url": "https://github.com/apache/tomcat/blob/11.0.29/java/org/apache/catalina/loader/WebappClassLoaderBase.java#L1209-L1314",
+  "rows": [
+    {
+      "line": 1209,
+      "text": "    /*"
+    },
+    {
+      "line": 1210,
+      "text": "     * (0.2) Try loading the class with the bootstrap class loader, to prevent the webapp from overriding Java"
+    },
+    {
+      "line": 1211,
+      "text": "     * SE classes. This implements SRV.10.7.2"
+    },
+    {
+      "line": 1212,
+      "text": "     */"
+    },
+    {
+      "line": 1213,
+      "text": "    String resourceName = binaryNameToPath(name, false);"
+    },
+    {
+      "line": 1214,
+      "text": ""
+    },
+    {
+      "line": 1215,
+      "text": "    ClassLoader javaseLoader = getJavaseClassLoader();"
+    },
+    {
+      "line": 1216,
+      "text": "    boolean tryLoadingFromJavaseLoader;"
+    },
+    {
+      "line": 1217,
+      "text": "    try {"
+    },
+    {
+      "line": 1218,
+      "text": "// …"
+    },
+    {
+      "line": 1227,
+      "text": "        URL url = javaseLoader.getResource(resourceName);"
+    },
+    {
+      "line": 1228,
+      "text": "        tryLoadingFromJavaseLoader = url != null;"
+    },
+    {
+      "line": 1229,
+      "text": "    } catch (Throwable t) {"
+    },
+    {
+      "line": 1230,
+      "text": "// …"
+    },
+    {
+      "line": 1231,
+      "text": "        ExceptionUtils.handleThrowable(t);"
+    },
+    {
+      "line": 1232,
+      "text": "// …"
+    },
+    {
+      "line": 1235,
+      "text": "        tryLoadingFromJavaseLoader = true;"
+    },
+    {
+      "line": 1236,
+      "text": "    }"
+    },
+    {
+      "line": 1237,
+      "text": ""
+    },
+    {
+      "line": 1238,
+      "text": "    if (tryLoadingFromJavaseLoader) {"
+    },
+    {
+      "line": 1239,
+      "text": "        try {"
+    },
+    {
+      "line": 1240,
+      "text": "            clazz = javaseLoader.loadClass(name);"
+    },
+    {
+      "line": 1241,
+      "text": "            if (clazz != null) {"
+    },
+    {
+      "line": 1242,
+      "text": "                if (resolve) {"
+    },
+    {
+      "line": 1243,
+      "text": "                    resolveClass(clazz);"
+    },
+    {
+      "line": 1244,
+      "text": "                }"
+    },
+    {
+      "line": 1245,
+      "text": "                return clazz;"
+    },
+    {
+      "line": 1246,
+      "text": "            }"
+    },
+    {
+      "line": 1247,
+      "text": "        } catch (ClassNotFoundException e) {"
+    },
+    {
+      "line": 1248,
+      "text": "            // Ignore"
+    },
+    {
+      "line": 1249,
+      "text": "        }"
+    },
+    {
+      "line": 1250,
+      "text": "    }"
+    },
+    {
+      "line": 1251,
+      "text": ""
+    },
+    {
+      "line": 1252,
+      "text": "    boolean delegateLoad = delegate || filter(name, true);"
+    },
+    {
+      "line": 1253,
+      "text": ""
+    },
+    {
+      "line": 1254,
+      "text": "    // (1) Delegate to our parent if requested"
+    },
+    {
+      "line": 1255,
+      "text": "    if (delegateLoad) {"
+    },
+    {
+      "line": 1256,
+      "text": "// …"
+    },
+    {
+      "line": 1259,
+      "text": "        try {"
+    },
+    {
+      "line": 1260,
+      "text": "            clazz = Class.forName(name, false, parent);"
+    },
+    {
+      "line": 1261,
+      "text": "            if (clazz != null) {"
+    },
+    {
+      "line": 1262,
+      "text": "// …"
+    },
+    {
+      "line": 1265,
+      "text": "                if (resolve) {"
+    },
+    {
+      "line": 1266,
+      "text": "                    resolveClass(clazz);"
+    },
+    {
+      "line": 1267,
+      "text": "                }"
+    },
+    {
+      "line": 1268,
+      "text": "                return clazz;"
+    },
+    {
+      "line": 1269,
+      "text": "            }"
+    },
+    {
+      "line": 1270,
+      "text": "        } catch (ClassNotFoundException e) {"
+    },
+    {
+      "line": 1271,
+      "text": "            // Ignore"
+    },
+    {
+      "line": 1272,
+      "text": "        }"
+    },
+    {
+      "line": 1273,
+      "text": "    }"
+    },
+    {
+      "line": 1274,
+      "text": ""
+    },
+    {
+      "line": 1275,
+      "text": "    // (2) Search local repositories"
+    },
+    {
+      "line": 1276,
+      "text": "// …"
+    },
+    {
+      "line": 1279,
+      "text": "    try {"
+    },
+    {
+      "line": 1280,
+      "text": "        clazz = findClass(name);"
+    },
+    {
+      "line": 1281,
+      "text": "        if (clazz != null) {"
+    },
+    {
+      "line": 1282,
+      "text": "// …"
+    },
+    {
+      "line": 1285,
+      "text": "            if (resolve) {"
+    },
+    {
+      "line": 1286,
+      "text": "                resolveClass(clazz);"
+    },
+    {
+      "line": 1287,
+      "text": "            }"
+    },
+    {
+      "line": 1288,
+      "text": "            return clazz;"
+    },
+    {
+      "line": 1289,
+      "text": "        }"
+    },
+    {
+      "line": 1290,
+      "text": "    } catch (ClassNotFoundException e) {"
+    },
+    {
+      "line": 1291,
+      "text": "        // Ignore"
+    },
+    {
+      "line": 1292,
+      "text": "    }"
+    },
+    {
+      "line": 1293,
+      "text": ""
+    },
+    {
+      "line": 1294,
+      "text": "    // (3) Delegate to parent unconditionally"
+    },
+    {
+      "line": 1295,
+      "text": "    if (!delegateLoad) {"
+    },
+    {
+      "line": 1296,
+      "text": "// …"
+    },
+    {
+      "line": 1299,
+      "text": "        try {"
+    },
+    {
+      "line": 1300,
+      "text": "            clazz = Class.forName(name, false, parent);"
+    },
+    {
+      "line": 1301,
+      "text": "            if (clazz != null) {"
+    },
+    {
+      "line": 1302,
+      "text": "// …"
+    },
+    {
+      "line": 1305,
+      "text": "                if (resolve) {"
+    },
+    {
+      "line": 1306,
+      "text": "                    resolveClass(clazz);"
+    },
+    {
+      "line": 1307,
+      "text": "                }"
+    },
+    {
+      "line": 1308,
+      "text": "                return clazz;"
+    },
+    {
+      "line": 1309,
+      "text": "            }"
+    },
+    {
+      "line": 1310,
+      "text": "        } catch (ClassNotFoundException e) {"
+    },
+    {
+      "line": 1311,
+      "text": "            // Ignore"
+    },
+    {
+      "line": 1312,
+      "text": "        }"
+    },
+    {
+      "line": 1313,
+      "text": "    }"
+    },
+    {
+      "line": 1314,
+      "text": "}"
+    }
+  ]
+}

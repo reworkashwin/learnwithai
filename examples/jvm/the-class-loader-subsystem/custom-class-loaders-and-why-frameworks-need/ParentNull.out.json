@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need/ParentNull.java",
+  "command": "javac ParentNull.java   (JDK 21.0.11)\n$ java -cp <classes> ParentNull   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:07:42.133Z",
+  "exitCode": 0,
+  "stdout": "defined by: isolated, parent: bootstrap\nits superclass java.lang.Object comes from: bootstrap\ntitle: Dune\njava.sql.Date: java.lang.SecurityException: Prohibited package name: java.sql\n",
+  "stderr": "",
+  "nondeterministic": false
+}

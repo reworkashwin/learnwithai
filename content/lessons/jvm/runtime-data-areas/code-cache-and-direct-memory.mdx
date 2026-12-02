@@ -1,0 +1,582 @@
+<Layer n={1} title="Memory the heap doesn't know about">
+
+<Scenario title="Rahul's upload service">
+
+Rahul owns Bookshelf's cover-image upload service. It reads uploaded files and writes them to storage through `java.nio` channels, using `ByteBuffer.allocateDirect(1024 * 1024)` because a blog post said "direct buffers are faster for I/O". The service runs in a container with `-Xmx512m`.
+
+Under a load test, uploads start failing with:
+
+`java.lang.OutOfMemoryError: Cannot reserve 1048576 bytes of direct buffer memory (allocated: …, limit: …)`
+
+The heap graph is calm, at 30%. Meanwhile Meera, looking at the same service's memory from the operating system's side, asks a second question: *"The process uses far more memory than 512 MB. Where's the rest?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The JVM uses several memory areas <strong>outside the Java heap</strong>. Two of them matter here. <strong>Direct buffers</strong> are byte buffers whose contents live in native memory, so the operating system can read and write them without an extra copy; they have their own limit, and Rahul's buffers hit it. The <strong>code cache</strong> is where HotSpot stores the machine code its JIT compiler produces while the program runs. Neither counts against <code>-Xmx</code>, so both are part of "the rest" Meera sees.
+</>}>
+
+The heap is 30% full, yet a memory error mentions "direct buffer memory", and the process is bigger than its heap. Besides objects, Metaspace and thread stacks, what else might a running JVM need memory for? Think about what happens to hot code, and about where the operating system puts the bytes of a file it reads.
+
+</ThinkFirst>
+
+This is a **deep-dive** lesson. Neither area is in the JVM specification's list of run-time data areas: both are HotSpot and JDK implementation details. But they appear in every memory dashboard, every container sizing discussion, and in two very confusing `OutOfMemoryError`s.
+
+</Layer>
+
+<Layer n={2} title="The idea: a shelf of fast recipes, and a loading dock">
+
+<Analogy
+  title="The kitchen's laminated cards and the loading dock"
+  breaks={<>A cook's laminated card is written once and kept. The JVM may throw compiled code away and compile again ("made not entrant", Layer 5). And unlike a real dock, direct memory is not cleaned up by anyone who walks past: it's freed only after the garbage collector notices that the small Java object owning it is gone.</>}
+>
+
+A busy cook starts by reading each recipe from the book, step by step. For the dishes ordered fifty times a day, the cook writes a **laminated card** with a fast, condensed version, and pins it on a board by the stove. The board has limited space.
+
+Deliveries arrive at a **loading dock** at the back. Trucks unload straight onto the dock, and the cook takes things from there, instead of the driver carrying every box through the dining room into the kitchen.
+
+</Analogy>
+
+- **The recipe book** is bytecode, which the interpreter executes instruction by instruction.
+- **The laminated cards** are **machine code** produced by the **JIT (just-in-time) compiler**: when a method runs often, HotSpot compiles it into native instructions for your CPU. Those instructions need memory that the CPU is allowed to execute. That memory is the **<Term id="code-cache">code cache</Term>**: the board by the stove, with a fixed size.
+- **The loading dock** is **direct memory**: memory outside the heap where a **<Term id="direct-buffer">direct buffer</Term>** keeps its bytes. The operating system reads files and network data straight into it ("native I/O"), with no copy into a heap array.
+
+<Preview to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">
+
+HotSpot has two JIT compilers: C1, fast to compile, and C2, slower to compile but producing faster code. How the JIT decides what to compile, its tiers and warm-up are taught in the execution engine chapter. Here you only need: hot methods get compiled to machine code, and that code is stored in the code cache.
+
+</Preview>
+
+<Recap>
+
+- The **code cache** holds machine code the JIT compiler generated at run time. It has a fixed maximum size.
+- A **direct buffer** keeps its bytes in native memory outside the heap, so the OS can do I/O on them directly.
+- Both are **outside the Java heap**: `-Xmx` doesn't limit them.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="See both areas from Java">
+
+### The code cache, as memory pools
+
+`CodeCache` makes one small method hot, then prints the code cache's pools:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/CodeCache.java" output />
+
+- **Three pools named `CodeHeap '…'`**: on JDK 21 the code cache is split into three **CodeHeaps** (Layer 4 explains why).
+- **`non-nmethods`** already holds over a megabyte before your code is compiled at all: the JVM generates its own machine code at startup: the interpreter itself, **stubs** (small pieces of machine code for common jobs, such as copying arrays or calling into the JVM's C++ runtime) and **adapters** (glue code that lets interpreted and compiled methods call each other, since they pass arguments differently).
+- **`profiled` and `non-profiled nmethods`** hold compiled Java methods. HotSpot calls a compiled method an **nmethod**.
+- The numbers vary between runs, because compilation happens on background threads at slightly different moments. That's why the output is labeled "one possible output".
+
+### Watching a method get compiled
+
+HotSpot can log every compilation with `-XX:+PrintCompilation`. We keep only the lines about our hot method:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/CompilationLog.java" output />
+
+Each line is one piece of machine code being **added to** or **retired from** the code cache. The columns are: milliseconds since start, a compile ID, flags (`%` means "on-stack replacement", a version compiled to take over a loop that's already running), the **tier** (3 or 4), the method, and its bytecode size. HotSpot's own definitions of the tiers ([`compilerDefinitions.hpp`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compilerDefinitions.hpp#L55-L63)): tier 3 is *"C1, invocation & backedge counters + mdo"* (quick compilation that also collects a profile; an *mdo*, a "method data object", is the structure where that profile is stored) and tier 4 is *"C2 or JVMCI"* (the slow, highly optimized compiler). Layer 5 walks through the lines one by one.
+
+### Direct buffers
+
+<PredictOutput id="direct-memory-full" src="jvm/runtime-data-areas/code-cache-and-direct-memory/DirectMemory.java">
+
+The program runs with `-XX:MaxDirectMemorySize=16m`. It creates one small heap buffer and one small direct buffer, then keeps allocating 1 MB direct buffers. Before revealing: what do `isDirect` and `hasArray` print for each? How many 1 MB buffers fit? Is the heap involved in the error?
+
+</PredictOutput>
+
+- **`allocate()` gives a heap buffer**: `isDirect = false`, `hasArray = true`. Its bytes are an ordinary `byte[]` on the heap.
+- **`allocateDirect()` gives a direct buffer**: `isDirect = true`, `hasArray = false`. There is no Java array: the bytes are in native memory.
+- **The error is Rahul's exact message.** It names the request (1048576 bytes), how much is **allocated** (15729664 = fifteen 1 MB buffers plus the first 1 KB buffer) and the **limit** (16777216 = 16 MB). A sixteenth megabyte wouldn't fit next to that extra kilobyte.
+- **`BufferPoolMXBean`** reports the `direct` pool: 16 buffers alive (15 + the small one), 15361 KB of capacity. That's how monitoring tools see direct memory.
+
+<DeepDive title="A ByteBuffer's three numbers: capacity, position, limit">
+
+Every `ByteBuffer`, heap or direct, has three numbers. **Capacity** is its fixed size. **Position** is where the next `put` or `get` happens. **Limit** is where reading or writing must stop. `flip()` switches from filling to draining (limit = how much was written, position back to 0); `clear()` switches back to filling (position 0, limit = capacity; the bytes aren't erased). Watch them on a real run:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/BufferStates.java" output />
+
+| Step | position | limit | capacity |
+|---|---|---|---|
+| `allocateDirect(8)` | 0 | 8 | 8 |
+| `put` 3 bytes | 3 | 8 | 8 |
+| `flip()` | 0 | 3 | 8 |
+| `clear()` | 0 | 8 | 8 |
+
+These are the moves the exercise in Layer 10 uses to reuse one buffer. The NIO lesson in the Networking module covers buffers in full.
+
+</DeepDive>
+
+<Recap>
+
+- On JDK 21 the code cache appears as three `CodeHeap` pools; compiled methods (nmethods) appear in them as code gets hot.
+- `-XX:+PrintCompilation` shows code entering (tier 3, tier 4) and leaving ("made not entrant") the code cache.
+- Direct buffers have no backing array, are counted by the `direct` buffer pool, and have their own limit, independent of the heap.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="What's specified, and how HotSpot organizes it">
+
+### What the specifications say
+
+The JVMS lists the run-time data areas (pc register, JVM stacks, heap, method area, run-time constant pool, native method stacks); neither a code cache nor direct memory is among them. About compiled code it says only that it doesn't *"mandate the location of the method area or the policies used to manage compiled code"* (§2.5.4), and the introduction to JVMS chapter 2 says that internal optimizations of JVM instructions *"(for example, translating them into machine code) are left to the discretion of the implementor."*
+
+Direct buffers are defined by the **Java SE API**, in the `ByteBuffer` Javadoc:
+
+<Spec source={{ label: "Java SE 21 API: java.nio.ByteBuffer, Direct vs. non-direct buffers", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html" }}>
+
+*"A byte buffer is either direct or non-direct. Given a direct byte buffer, the Java virtual machine will make a best effort to perform native I/O operations directly upon it. That is, it will attempt to avoid copying the buffer's content to (or from) an intermediate buffer before (or after) each invocation of one of the underlying operating system's native I/O operations."*
+
+*"The buffers returned by this method typically have somewhat higher allocation and deallocation costs than non-direct buffers. The contents of direct buffers may reside outside of the normal garbage-collected heap, and so their impact upon the memory footprint of an application might not be obvious. It is therefore recommended that direct buffers be allocated primarily for large, long-lived buffers that are subject to the underlying system's native I/O operations."*
+
+</Spec>
+
+Notice the careful words: *"best effort"*, *"may reside outside"*, *"typically"*. The contract is about *behavior* (fewer copies), not location. And the last sentence is advice Rahul didn't follow: direct buffers are meant to be **large and long-lived**, not allocated per request.
+
+### HotSpot's code cache: three CodeHeaps (JDK 9+)
+
+Until JDK 8 the code cache was one big heap of code. [JEP 197](https://openjdk.org/jeps/197) (JDK 9) split it:
+
+<Impl source={{ label: "JEP 197: Segmented Code Cache (delivered in JDK 9)", url: "https://openjdk.org/jeps/197" }} version="HotSpot (JDK 9+)">
+
+*"Instead of having a single code heap, the code cache is segmented into distinct code heaps, each of which contains compiled code of a particular type."* The heaps are: *"A non-method code heap containing non-method code, such as compiler buffers and bytecode interpreter. This code type will stay in the code cache forever."* *"A profiled code heap containing lightly optimized, profiled methods with a short lifetime."* *"A non-profiled code heap containing fully optimized, non-profiled methods with a potentially long lifetime."*
+
+</Impl>
+
+(A JEP is an OpenJDK design document, not a specification: what it describes is HotSpot behavior.) The HotSpot source states the current layout in [`codeCache.hpp` (jdk-21.0.11-ga)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.hpp#L43-L65): non-nmethods (*"Buffers, Adapters and Runtime Stubs"*), profiled nmethods (*"executed at level 2 or 3"*), non-profiled nmethods (*"executed at level 1 or 4 and native methods"*), and *"All"* when segmentation is off. Note *"and native methods"*: the small machine-code wrappers HotSpot generates to call native methods (the previous lesson) live here too.
+
+Why split? Profiled code is temporary (it's replaced by tier-4 code), fully optimized code tends to stay. Keeping them apart reduces fragmentation and lets the JVM scan only the heaps it needs. JEP 197 lists *"Better control of JVM memory footprint"*, *"Decrease fragmentation of highly-optimized code"* and *"Improve code locality"* among its goals.
+
+<Figure caption="HotSpot JDK 21's code cache: one reserved range of native memory, divided into three fixed-size CodeHeaps. The sizes are the defaults measured on our test machine (Layer 7); the non-nmethods size depends on the machine's CPU count. (Implementation: HotSpot; layout simplified.)">
+
+```text
+ code cache (ReservedCodeCacheSize = 240 MB, native memory, executable)
+┌──────────────────────┬────────────────────────────────┬────────────────────────────────┐
+│ non-nmethods  ~5.6MB │ profiled nmethods    ~117 MB   │ non-profiled nmethods  ~117 MB │
+│ interpreter, stubs,  │ tier 2/3 code (C1 + profiling) │ tier 1/4 code (C1 simple, C2), │
+│ adapters, buffers    │ short-lived                    │ native method wrappers         │
+└──────────────────────┴────────────────────────────────┴────────────────────────────────┘
+```
+
+</Figure>
+
+<Recap>
+
+- **Spec:** the JVMS leaves compiled code entirely to the implementation; the `ByteBuffer` Javadoc defines direct buffers by behavior (best-effort native I/O, contents *may* be outside the heap).
+- **HotSpot JDK 9+:** the code cache is segmented into three CodeHeaps (JEP 197): non-method code, profiled methods, non-profiled methods.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: one method's code, one direct buffer's memory">
+
+### The life of `restock`'s machine code
+
+Follow the `CompilationLog` lines in order (one possible run):
+
+<Steps>
+<Step title="Interpreted first (no line printed)">
+
+**What:** `restock` starts out interpreted: bytecode, instruction by instruction, with nothing in the code cache. **Why:** compiling everything upfront would make startup slow, and most code never gets hot. **What changed:** HotSpot counts invocations and loop iterations (backedges). **Notice:** this is tier 0, "Interpreter" in HotSpot's enum. It never appears in the log, because nothing is compiled.
+
+</Step>
+<Step title="% 3 … restock @ 4: an OSR compilation by C1">
+
+**What:** each call of `restock` runs its loop only 1,000 times. But HotSpot's **backedge counter** (it counts jumps back to the start of a loop, that is, loop iterations) belongs to the method and keeps counting **across all calls**. Once it passed C1's OSR threshold, `Tier3BackEdgeThreshold` = 60,000 by default ([`compiler_globals.hpp`, line 193](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compiler_globals.hpp#L193)), C1 compiled a version that can **take over a loop that is already running**, at bytecode index 4 (the `%` flag and `@ 4`). 60,000 iterations at 1,000 per call is about the 60th call, and that's what a run that also prints the call number shows:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/OsrWhen.java" output />
+
+The `% 3 … @ 4` line appears just after call 60 starts (compilation runs on a background thread, so in another run it can land a few lines earlier or later). **Why:** a loop that is already running can't wait for the next call to switch to compiled code; OSR swaps it in the middle of the loop. **What changed:** new machine code in the **profiled** CodeHeap (tier 3 collects a profile). **Notice:** `@ 4` is a bytecode index, the same kind of position the pc register lesson showed. Here is `restock`'s real bytecode: index 4, `iload_3`, is the loop header, where every iteration starts, and `20: goto 4` is the backedge that the counter counts:
+
+<Bytecode src="jvm/runtime-data-areas/code-cache-and-direct-memory/CompilationLog.java" method="long restock(" highlight="7,18" />
+
+</Step>
+<Step title="3 … restock: the whole method, compiled by C1">
+
+**What:** after enough calls, C1 compiles the whole method at tier 3. **Why:** later calls can now start in machine code. **What changed:** a second nmethod in the profiled CodeHeap. **Notice:** it still collects profiling data (which branches are taken, which types appear) for the next step.
+
+</Step>
+<Step title="% 4 and 4: C2 takes over">
+
+**What:** with a profile in hand, C2 compiles an OSR version and then a full version at tier 4. **Why:** C2 is slower to compile but produces much faster code, using the profile. **What changed:** two nmethods in the **non-profiled** CodeHeap. **Notice:** now there are four versions of `restock` in the code cache at once.
+
+</Step>
+<Step title="made not entrant: the old versions are retired">
+
+**What:** the two tier-3 versions (look for their compile IDs from the first two lines) are marked **made not entrant**: no new call may enter them. **Why:** better code exists. **What changed:** threads already running in the old code can finish, but new calls go to tier 4; later the old code's space can be reclaimed. **Notice:** this is why the profiled heap holds "code with a short lifetime" (JEP 197), and why a code cache doesn't only grow.
+
+</Step>
+</Steps>
+
+### The life of one direct buffer
+
+Here is the real JDK 21 constructor that `ByteBuffer.allocateDirect` calls:
+
+<SourceExcerpt id="directbytebuffer-constructor" highlight="111,115,120,128" title="DirectByteBuffer.java (generated from Direct-X-Buffer.java.template): the constructor behind allocateDirect (OpenJDK 21)" />
+
+(`DirectByteBuffer.java` doesn't exist in the OpenJDK repository: the JDK build generates it, and its siblings for other element types, from a template. The link opens the template, whose line numbers match.)
+
+<Steps>
+<Step title="Reserve against the limit (line 111)">
+
+**What:** `Bits.reserveMemory(size, cap)` checks that `cap` more bytes fit under the direct-memory limit, and counts them. **Why:** native memory isn't managed by the GC, so the JDK keeps its own account. **What changed:** the reserved total grows; nothing is allocated yet. **Notice:** this is where Rahul's `OutOfMemoryError` came from (Layer 8 shows the method).
+
+</Step>
+<Step title="Allocate native memory (line 115)">
+
+**What:** `UNSAFE.allocateMemory(size)` asks for raw memory outside the heap and returns its address as a `long`. (`UNSAFE` is the JDK's internal `jdk.internal.misc.Unsafe` class: low-level operations, such as raw memory access, that ordinary Java code isn't allowed to use.) **Why:** the OS can then read and write those bytes directly. **What changed:** the process uses `size` more bytes of native memory. **Notice:** if this fails, the reservation is undone (lines 116–118) before the error is rethrown.
+
+</Step>
+<Step title="Zero it (line 120)">
+
+**What:** `UNSAFE.setMemory(base, size, (byte) 0)` fills the memory with zeros. **Why:** Java promises a new buffer contains zeros, just like a new array. **What changed:** every byte is written once. **Notice:** this is part of the "somewhat higher allocation" cost the Javadoc warns about.
+
+</Step>
+<Step title="Register a Cleaner (line 128)">
+
+**What:** `Cleaner.create(this, new Deallocator(base, size, cap))` asks to run a `Deallocator` once this buffer object becomes unreachable. A **Cleaner** is a JDK mechanism that runs a cleanup action after the garbage collector finds that an object is no longer reachable; it is built on *phantom references*, a kind of reference the GC lesson on reference types explains. **Why:** nothing else will ever free the native memory. **What changed:** the small `DirectByteBuffer` object on the heap now "owns" the native block. **Notice:** the heap object is tiny, so the GC has no reason to hurry. A few small objects can hold on to hundreds of MB of native memory.
+
+</Step>
+<Step title="Later: the GC finds the buffer unreachable">
+
+**What:** after a GC discovers the buffer object is unreachable, the `Cleaner` runs the `Deallocator`. **Why:** that's the only path back. **What changed:** the native block is freed and the reservation is subtracted. **Notice:** freeing direct memory **depends on garbage collection** of the heap.
+
+</Step>
+</Steps>
+
+<Preview to="jvm/garbage-collection/reference-types">
+
+How the GC notices that an object has become unreachable and hands its phantom reference to a Cleaner is taught in the reference types lesson.
+
+</Preview>
+
+<SourceExcerpt id="directbytebuffer-deallocator" title="DirectByteBuffer.java (generated from Direct-X-Buffer.java.template): what the Cleaner runs (OpenJDK 21)" />
+
+<Recap>
+
+- A hot method can have several machine-code versions in the code cache (tier 3 in the profiled heap, tier 4 in the non-profiled heap); old ones are "made not entrant".
+- `allocateDirect` = reserve against the limit → allocate native memory → zero it → register a `Cleaner`.
+- The native memory is freed only when the GC finds the small buffer object unreachable and its `Cleaner` runs.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Direct buffers and the garbage collector">
+
+If freeing depends on GC, what happens when you allocate many short-lived direct buffers? `DirectFreed` allocates 200 buffers of 1 MB, keeps none of them, with a 16 MB limit:
+
+<PredictOutput id="direct-freed" src="jvm/runtime-data-areas/code-cache-and-direct-memory/DirectFreed.java">
+
+200 MB in total, with a 16 MB limit, but each buffer becomes garbage immediately. The heap is almost empty, so no GC would normally run. Will this succeed? If so, who frees the memory?
+
+</PredictOutput>
+
+- **It succeeds**: 200 MB allocated in total.
+- **Full GCs happened**, although the heap was nearly empty. When a reservation fails, `Bits.reserveMemory` calls **`System.gc()`** itself (Layer 8). That GC discovers the dead buffers, their `Cleaner`s free the native memory, and the reservation is retried.
+
+So the JDK has a safety net: when direct memory runs out, it forces a GC. Now change one flag:
+
+<WhatIf q="the JVM runs with -XX:+DisableExplicitGC, as some tuning guides recommend?">
+
+`-XX:+DisableExplicitGC` makes `System.gc()` do nothing. Same loop, same limit:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/DirectNoExplicitGc.java" output />
+
+Buffer **#17** fails, even though the first 16 are all garbage. Nothing triggers a collection, so nothing frees them. This is a real production trap: a flag added to stop libraries from calling `System.gc()` also disables the JDK's own recovery path for direct memory.
+
+</WhatIf>
+
+<WhatIf q="nobody sets -XX:MaxDirectMemorySize?">
+
+Then the limit defaults to the **maximum heap size**. With `-Xmx64m`:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/DirectDefault.java" output />
+
+The flag's value is `0` (not set), and the limit in the error message is exactly `Runtime.maxMemory()`, 67108864 bytes. The JDK source that decides it:
+
+<SourceExcerpt id="vm-max-direct-memory-default" highlight="261" title="VM.java: the default direct-memory limit (OpenJDK 21)" />
+
+So a JVM with `-Xmx4g` may use up to 4 GB of heap **plus** up to 4 GB of direct buffers by default. That's half of Meera's "where's the rest?" question.
+
+</WhatIf>
+
+<Recap>
+
+- Direct memory comes back only through GC and `Cleaner`s; `Bits.reserveMemory` calls `System.gc()` when a reservation fails.
+- `-XX:+DisableExplicitGC` removes that safety net: dead buffers aren't freed and allocation fails.
+- The default limit is `Runtime.maxMemory()` (the max heap), on top of the heap itself.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Sizes, defaults and where they come from">
+
+<SpecVsImpl>
+<Spec>
+
+The JVMS doesn't define a code cache or direct memory. The `ByteBuffer` Javadoc says direct buffer contents *may* reside outside the garbage-collected heap and that native I/O on them is best-effort.
+
+</Spec>
+<Impl source={{ label: "Java SE 21 `java` launcher reference: -XX:ReservedCodeCacheSize, -XX:+SegmentedCodeCache, -XX:MaxDirectMemorySize", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html" }} version="HotSpot (OpenJDK 21)">
+
+- `-XX:ReservedCodeCacheSize` *"Sets the maximum code cache size (in bytes) for JIT-compiled code"*; *"The default maximum code cache size is 240 MB; if you disable tiered compilation with the option -XX:-TieredCompilation, then the default size is 48 MB."*
+- Segmentation *"is enabled by default if tiered compilation is enabled (-XX:+TieredCompilation ) and the reserved code cache size (-XX:ReservedCodeCacheSize) is at least 240 MB."* The segments *"are not resized at runtime."*
+- `-XX:MaxDirectMemorySize` *"Sets the maximum total size (in bytes) of the java.nio package, direct-buffer allocations"*; *"If not set, the flag is ignored and the JVM chooses the size for NIO direct-buffer allocations automatically"* (in the JDK 21 source: the max heap size, Layer 6).
+
+</Impl>
+</SpecVsImpl>
+
+Let's check the code cache numbers on a real JDK 21:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/CodeHeapSizes.java" output />
+
+The three heaps add up to exactly **240 MB**, the documented default. The split follows the plan of JEP 197, with JDK 21's numbers: the non-nmethods heap gets a base size plus space for the compilers' buffers, and the rest is shared evenly by the other two. JEP 197 (written for JDK 9) gave the base as 3 MB; in JDK 21 it is **5 MB** on x86-64 and ARM64 (`NonNMethodCodeHeapSize`, [`c2_globals_x86.hpp`, line 84](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/x86/c2_globals_x86.hpp#L84), [`c2_globals_aarch64.hpp`, line 74](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/c2_globals_aarch64.hpp#L74)), and [`CodeCache::initialize_heaps`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.cpp#L217-L232) adds a code buffer for each C1 and C2 compiler thread. HotSpot starts more compiler threads on machines with more CPUs, so the non-nmethods size (about 5.6 MB here) and the two halves vary a little between machines. That's why this output is marked "one possible output".
+
+Now reserve a little less than 240 MB:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/OneCodeHeap.java" output />
+
+With `-XX:ReservedCodeCacheSize=200m`, below the 240 MB threshold, segmentation is off and there's **one** pool, named `CodeCache`, of 200 MB. Monitoring dashboards that look for `CodeHeap '…'` pools by name will find nothing on such a JVM.
+
+<Recap>
+
+- **HotSpot JDK 21:** code cache default 240 MB (48 MB without tiered compilation); segmented into three CodeHeaps only with tiered compilation and at least 240 MB; segment sizes are fixed at startup.
+- Direct memory: `-XX:MaxDirectMemorySize`, default = the max heap size.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: the reservation loop and a full code cache">
+
+### `Bits.reserveMemory`: the accounting and the retry
+
+The limit check itself is a lock-free compare-and-set loop on a counter. **Compare-and-set** (CAS) is a single CPU-supported operation: "set this counter to the new value, but only if it still holds the value I read a moment ago". If another thread changed it in between, the CAS fails and the loop simply tries again. **Lock-free** means no thread ever waits for a lock; each one just retries until its CAS succeeds.
+
+<SourceExcerpt id="bits-try-reserve-memory" highlight="194,195" title="Bits.java: tryReserveMemory (OpenJDK 21)" />
+
+<Preview to="concurrency/lock-free-programming/compare-and-swap">
+
+How compare-and-swap works in hardware, and how Java code builds lock-free algorithms on it, is taught in the Concurrency module.
+
+</Preview>
+
+Line 194 is the whole limit: *"does `cap` still fit under `MAX_MEMORY`?"* If yes, `compareAndSet` adds it atomically (another thread may be reserving at the same moment, so it retries if the counter changed). Notice the comment: the limit counts **capacity**, not the exact native memory used.
+
+When that fails, `reserveMemory` tries much harder before giving up:
+
+<SourceExcerpt id="bits-reserve-memory" highlight="117,131,143,175" title="Bits.java: reserveMemory, the retry path (OpenJDK 21)" />
+
+Read it in order:
+
+1. **Line 117, "optimist!"**: the fast path. Usually the reservation fits and the method returns.
+2. **Lines 129–140**: wait for reference processing that's already happening (pending `Cleaner`s might free memory), retrying after each round.
+3. **Line 143, `System.gc()`**: force a collection, so dead buffers are discovered. This is the line `-XX:+DisableExplicitGC` silences.
+4. **Lines 154–172**: retry with exponential back-off sleeps. The source comment above `MAX_SLEEPS` says this adds up to *"total 511 ms ~ 0.5 s"*.
+5. **Lines 175–178**: give up with the exact message from Rahul's error: request size, `allocated`, `limit`.
+
+That half-second of retrying is also a performance warning: when direct memory is tight, every allocation can stall a thread for up to about half a second before failing.
+
+### When the code cache is full
+
+<Fidelity level="impl" label="HotSpot JDK 21" /> If a CodeHeap has no room for new compiled code, HotSpot prints a warning built in [`CodeCache::report_codemem_full` (`codeCache.cpp`, lines 1418–1448)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.cpp#L1418-L1448). With segmentation the format is `"%s is full. Compiler has been disabled."` followed by `"Try increasing the code heap size using -XX:%s="`; without it, `"CodeCache is full. Compiler has been disabled."` To see it, we start an almost idle program with a tiny 4 MB code cache and `-Xcomp` (compile every method before it first runs):
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/CodeCacheFull.java" output />
+
+The warning appears twice, once through the JVM's unified logging (`[warning][codecache]`, on standard output) and once as a plain VM warning (on standard error). HotSpot also prints a summary of every CodeHeap: the profiled heap is only 16 KB here, because a 4 MB cache leaves almost everything to the non-nmethods heap. And the program **kept running**.
+
+What does "disabled" really mean? In JDK 21 it's usually temporary. [`CompileBroker::handle_full_code_cache` (`compileBroker.cpp`, lines 2422–2431)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compileBroker.cpp#L2422-L2431) **stops** new compilations with `set_should_compile_new_jobs(stop_compilation)`, as long as `-XX:+UseCodeCacheFlushing` is on, which is the default. Methods that aren't compiled yet keep running in the interpreter. Meanwhile HotSpot starts **garbage collections to unload cold compiled code**: [`CodeCache::gc_on_allocation` (lines 795–836)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.cpp#L795-L836) requests a GC when code-cache usage crosses a threshold, and an "aggressive" one when less than 10% is free. When a GC frees code-cache space, [`CodeCache::maybe_restart_compiler` (lines 975–986)](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/codeCache.cpp#L975-L986) switches compilation back on and logs `"Restarting compiler"`. Compilation stays off for good only with `-XX:-UseCodeCacheFlushing` (`disable_compilation_forever()`). In our tiny example the summary printed at that moment says `stopped_count=1, restarted_count=0`. With every method already compiled by `-Xcomp` and still in use, there is no cold code (compiled code that hasn't run recently) for a GC to unload, so the compiler stays stopped. JEP 197 also says the tiered compilation policy *"Sets compilation thresholds according to free space in code heaps"*, so HotSpot compiles less eagerly when space is getting short.
+
+<DeepDive title="Try it: look at a live JVM's code cache">
+
+`jcmd <pid> Compiler.codecache` prints each CodeHeap's size, usage, maximum usage and address bounds, plus the number of nmethods and adapters, and whether compilation is still enabled. Run it against any Java process. `-XX:+PrintCodeCache` prints the same summary when the JVM exits.
+
+</DeepDive>
+
+<Recap>
+
+- The direct-memory limit is an atomic counter of capacity (`tryReserveMemory`); on failure `reserveMemory` waits for reference processing, calls `System.gc()`, and retries for about 0.5 s before throwing.
+- A full CodeHeap stops new JIT compilations with a "Compiler has been disabled" warning; the application keeps running, with not-yet-compiled code interpreted. In JDK 21 HotSpot then runs GCs to unload cold code and restarts the compiler once space is freed; only `-XX:-UseCodeCacheFlushing` turns compilation off for good.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Trade-offs and common mistakes">
+
+- **Direct buffers are expensive to create, cheap to use.** Each allocation reserves, allocates and zeroes native memory and registers a `Cleaner`; freeing needs a GC. The Javadoc's advice: *"large, long-lived buffers"*. Allocate them once and **reuse** them (or use a pool), rather than one per request.
+- **Heap buffers are often fine.** For small or short-lived data, `ByteBuffer.allocate` is simpler and freed like any object. When you hand a heap buffer to a channel, the JDK copies it through a temporary direct buffer of its own ([`sun.nio.ch.Util.getTemporaryDirectBuffer`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/sun/nio/ch/Util.java#L220-L243), which keeps a small per-thread cache of them). Those temporary buffers are real direct buffers, counted in the `direct` pool, so even a program that never calls `allocateDirect` can show direct memory. Still, measure before optimizing. *"In general it is best to allocate direct buffers only when they yield a measurable gain in program performance."*
+- **Invisible in heap dumps.** A heap dump shows the small `DirectByteBuffer` objects, not the megabytes they own. Use the `direct` `BufferPoolMXBean`, or count buffer objects in the dump and add up their capacities.
+- **The code cache is small but critical.** 240 MB is plenty for most applications. Very large applications (many frameworks, much generated code) can fill it; the symptom is the "Compiler has been disabled" warning and pauses in compilation (new hot code runs interpreted until GCs free space and the compiler restarts), not a crash. If it keeps happening, raise `-XX:ReservedCodeCacheSize`.
+
+<Mistake title="&quot;Direct buffers are always faster&quot;">
+
+They avoid a copy during native I/O, but cost more to allocate and free, and their memory comes back only after a GC. Allocating a direct buffer per request, as Rahul did, can be slower than using heap buffers and can run out of direct memory. Reuse them.
+
+</Mistake>
+
+<Mistake title="Adding -XX:+DisableExplicitGC without thinking about NIO">
+
+The flag also disables the JDK's own `System.gc()` call in `Bits.reserveMemory`. With direct buffers that are allocated and dropped, you get `OutOfMemoryError: Cannot reserve … bytes of direct buffer memory` even though the buffers are garbage, as `DirectNoExplicitGc` showed.
+
+</Mistake>
+
+<Mistake title="Sizing a container as -Xmx plus a little">
+
+The process also needs Metaspace, the code cache (240 MB of address space *reserved* by default; the memory actually *committed* grows with the compiled code, usually far less), thread stacks, direct memory (by default up to the heap size again) and the JVM's own native memory. Budget for all of them, or the container's memory limit kills the process with no Java error at all.
+
+</Mistake>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Rahul and Meera fix the upload service">
+
+Rahul changes the service to allocate a fixed set of 1 MB direct buffers at startup and reuse them per upload, returning each to a small pool when the upload finishes. Direct memory now stays flat. Meera sets `-XX:MaxDirectMemorySize=256m` explicitly so the budget is visible, adds the `direct` buffer pool and the three `CodeHeap` pools to the service's dashboard, and removes an old `-XX:+DisableExplicitGC` from the start script after reading `Bits.reserveMemory`. The container limit is recalculated as heap + Metaspace + code cache + stacks + direct memory, with headroom.
+
+</Scenario>
+
+- **NIO servers and clients** read and write sockets through `ByteBuffer`s, and many networking frameworks keep pools of direct buffers for this reason.
+- **Memory-mapped files** (`FileChannel.map`) also give direct buffers; they're counted in the `mapped` buffer pool.
+- **JIT diagnostics** (`-XX:+PrintCompilation`, `jcmd Compiler.codecache`, JFR's code cache events) come back in the execution engine chapter and the Production module.
+
+<Preview to="networking/networking-in-java/nio-channels-buffers-and-selectors">
+
+The NIO lesson in the Networking module teaches channels, buffers (position, limit, flip) and selectors, where direct buffers are actually used.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="direct-heap-calm"
+  options={[
+    { text: "The heap is actually full; the graph is delayed", why: "The message is about direct buffer memory, a separate limit counted by Bits, not the heap." },
+    { text: "Direct buffers keep their bytes in native memory with their own limit (MaxDirectMemorySize), so it can run out while the heap is calm", correct: true, why: "DirectMemory hit a 16 MB limit with an almost empty heap; the message shows allocated and limit." },
+    { text: "The code cache is full", why: "A full code cache stops JIT compilation for a while with a warning; it doesn't make allocateDirect fail." }
+  ]}
+>
+
+`OutOfMemoryError: Cannot reserve 1048576 bytes of direct buffer memory` appears while the heap is 30% used. Why?
+
+</Quiz>
+
+<Quiz
+  id="direct-freed-how"
+  options={[
+    { text: "When the ByteBuffer variable goes out of scope", why: "Scope ends nothing by itself; the native memory is freed by a Cleaner after a GC finds the buffer unreachable." },
+    { text: "When a GC finds the DirectByteBuffer unreachable and its Cleaner runs the Deallocator", correct: true, why: "DirectByteBuffer registers Cleaner.create(this, new Deallocator(...)); Deallocator.run calls freeMemory and unreserveMemory." },
+    { text: "Never: direct memory is only freed when the JVM exits", why: "DirectFreed allocated 200 MB under a 16 MB limit, so memory was clearly freed and reused." }
+  ]}
+>
+
+When is the native memory of a direct buffer freed?
+
+</Quiz>
+
+<Quiz
+  id="code-cache-pools"
+  options={[
+    { text: "The JIT compiler is disabled on that JVM", why: "Compilation still works; the code cache is just not segmented." },
+    { text: "Segmentation is off because ReservedCodeCacheSize is below 240 MB (or tiered compilation is off), so all code is in one heap", correct: true, why: "OneCodeHeap with -XX:ReservedCodeCacheSize=200m reports a single 'CodeCache' pool." },
+    { text: "The code cache moved into Metaspace", why: "The code cache is its own native memory area; Metaspace holds class metadata." }
+  ]}
+>
+
+A JVM reports a single `CodeCache` memory pool instead of three `CodeHeap` pools. What does that mean?
+
+</Quiz>
+
+<Quiz
+  id="disable-explicit-gc"
+  options={[
+    { text: "Nothing changes; System.gc() is only for applications", why: "Bits.reserveMemory itself calls System.gc() to free dead direct buffers." },
+    { text: "Dead direct buffers may not be freed in time, so allocateDirect can fail even though the buffers are garbage", correct: true, why: "DirectNoExplicitGc failed at buffer #17 with the limit at 16 MB, while DirectFreed succeeded without the flag." },
+    { text: "The heap can no longer be collected", why: "Normal GCs still run when the heap needs them; only explicit System.gc() calls are ignored." }
+  ]}
+>
+
+What's the risk of `-XX:+DisableExplicitGC` for a service that allocates and drops direct buffers?
+
+</Quiz>
+
+<Quiz
+  id="code-cache-print-compilation"
+  options={[
+    { text: "The profiled CodeHeap: tier 3 (C1 with profiling), an OSR version that takes over a running loop at bytecode index 9", correct: true, why: "% marks on-stack replacement and @ 9 is the bytecode index where the compiled code takes over. Tier 3 code is profiled code, so it goes to the profiled nmethods heap (codeCache.hpp: 'executed at level 2 or 3')." },
+    { text: "The non-profiled CodeHeap, because OSR code is fully optimized", why: "OSR isn't a tier of its own: this OSR version was compiled at tier 3, which collects a profile. A '% 4' line would go to the non-profiled heap." },
+    { text: "The non-nmethods CodeHeap, because % marks a stub", why: "% marks on-stack replacement of a Java method (Cart::total), not a stub. Stubs and adapters are code the JVM generates for itself, not compiled versions of a Java method." },
+    { text: "None: @ 9 means the method is 9 bytes long and was only interpreted", why: "The size is in parentheses (40 bytes). @ 9 is a bytecode index, and a log line means machine code was produced." }
+  ]}
+>
+
+A `-XX:+PrintCompilation` log on JDK 21 (default settings) contains this line: `31   12 %     3       Cart::total @ 9 (40 bytes)`. Which CodeHeap does this code go to, and what is it?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is the code cache in HotSpot, and what happens when it fills up?" level="Senior" followUp="Why is it split into three segments since JDK 9?">
+
+The code cache is native, executable memory where HotSpot stores machine code it generates at run time: JIT-compiled methods (nmethods) from C1 and C2, plus the interpreter, stubs and adapters it generates at startup. It's reserved at startup with a fixed maximum, `-XX:ReservedCodeCacheSize` (240 MB by default with tiered compilation). When a code heap fills, HotSpot warns "… is full. Compiler has been disabled." and stops compiling new code; the application keeps running, with not-yet-compiled hot code interpreted. In JDK 21, with the default `-XX:+UseCodeCacheFlushing`, that stop is temporary: HotSpot triggers GCs that unload cold compiled code, and restarts the compiler ("Restarting compiler") when space is freed. Only with `-XX:-UseCodeCacheFlushing` does compilation stay off for good. Before any of that, the tiered policy raises thresholds as free space shrinks. Repeated stops still cost performance, so the fix is a bigger `-XX:ReservedCodeCacheSize`. For the follow-up: JEP 197 segmented it into non-method code (lives forever), profiled code (tier 2/3, short-lived) and non-profiled code (tier 1/4, long-lived) to reduce fragmentation, improve locality and let the JVM scan only the relevant heaps. It's on by default only with tiered compilation and a reserved size of at least 240 MB.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How do direct ByteBuffers work, and how is their memory freed?" level="Senior" followUp="What's the default limit, and how can it surprise you in a container?">
+
+`ByteBuffer.allocateDirect` creates a `DirectByteBuffer` whose contents are in native memory: the constructor reserves the capacity against a JDK-wide limit (`Bits.reserveMemory`), allocates native memory with `Unsafe.allocateMemory`, zeroes it, and registers a `Cleaner` whose `Deallocator` frees it. The JVM can do native I/O on it without copying through an intermediate buffer. The memory is freed only after a GC finds the small buffer object unreachable and the Cleaner runs. If a reservation fails, `reserveMemory` waits for reference processing, calls `System.gc()` and retries for about half a second before throwing "Cannot reserve … bytes of direct buffer memory". Best practice is a few large, long-lived, reused buffers. For the follow-up: `-XX:MaxDirectMemorySize` defaults to the maximum heap size (`Runtime.maxMemory()`), so direct memory can add as much again as the heap, outside `-Xmx`. A container sized for the heap alone can be killed.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Reuse instead of reallocating">
+
+Rewrite the allocation loop of `DirectNoExplicitGc` so that it processes 200 "uploads" of 1 MB each with `-XX:MaxDirectMemorySize=16m -XX:+DisableExplicitGC` **without** failing, and with the `direct` buffer pool never showing more than a few buffers. Predict the pool's count and capacity at the end.
+
+<Hint n={1}>The problem isn't the number of uploads; it's that each upload creates a new buffer that only a GC could free.</Hint>
+
+<Hint n={2}>Allocate one (or a few) buffers before the loop. A `ByteBuffer` can be reused: call `clear()` before filling it again.</Hint>
+
+<Solution>
+
+Allocate `ByteBuffer buf = ByteBuffer.allocateDirect(1024 * 1024);` once before the loop, and in each iteration call `buf.clear()`, write the upload's bytes, then `buf.flip()` and hand it to the channel. Here's a real run with the same flags, writing each "upload" to a temporary file:
+
+<CodeExample src="jvm/runtime-data-areas/code-cache-and-direct-memory/DirectReuse.java" output />
+
+Only 1 MB of direct memory is ever reserved, so no GC is needed and the explicit-GC flag doesn't matter. The `direct` pool reports **1** buffer with 1024 KB of capacity, read while `buf` is still in use (`Reference.reachabilityFence(buf)` tells the JVM that `buf` must count as reachable up to that line). The file channel writes straight from the direct buffer, so the JDK needs no temporary buffer of its own. For concurrent uploads, keep a small pool (for example an `ArrayBlockingQueue` of N buffers) and return each buffer when an upload finishes; the pool then shows N buffers, no matter how many uploads were processed.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`ByteBuffer buf = ByteBuffer.allocateDirect(1024 * 1024);`}>
+
+1. **API:** `allocateDirect` calls the package-private `DirectByteBuffer(int cap)` constructor; first `super(...)` initializes position, limit and capacity in the heap object.
+2. **Reserve:** `Bits.reserveMemory` adds 1 MB to the capacity counter with a compare-and-set, if it fits under `MaxDirectMemorySize` (default: max heap). If not: wait for reference processing, `System.gc()`, retry with back-off, then `OutOfMemoryError: Cannot reserve 1048576 bytes of direct buffer memory`.
+3. **Allocate:** `Unsafe.allocateMemory` gets 1 MB of native memory outside the heap; its address is stored in the buffer.
+4. **Zero:** `Unsafe.setMemory` writes zeros into all of it.
+5. **Cleaner:** `Cleaner.create(this, new Deallocator(...))` ties the native block's lifetime to the small heap object.
+6. **Use:** channels can now do native I/O on that memory with no copy (best effort, per the Javadoc).
+7. **End:** once `buf` is unreachable and a GC notices, the Cleaner runs `freeMemory` and `unreserveMemory`. Meanwhile, any JIT-compiled code that ran this line lives in the code cache, in a CodeHeap chosen by its tier.
+
+</TraceThisLine>
+
+<Summary>
+
+- Neither the code cache nor direct memory is a JVMS run-time data area; both are **outside the Java heap** and not limited by `-Xmx`.
+- **Code cache (HotSpot):** native memory for JIT-compiled methods (nmethods), stubs and the interpreter. Default 240 MB with tiered compilation; since **JDK 9** split into **non-nmethods / profiled / non-profiled** CodeHeaps (JEP 197), only with tiered compilation and at least 240 MB. When a CodeHeap is full, new compilation stops with a warning; in JDK 21 GCs unload cold code and the compiler restarts (for good only with `-XX:-UseCodeCacheFlushing`).
+- **Direct buffers:** `ByteBuffer.allocateDirect` keeps bytes in native memory for best-effort native I/O. `DirectByteBuffer` reserves against `-XX:MaxDirectMemorySize` (default: max heap), allocates, zeroes, and registers a `Cleaner`.
+- Direct memory is freed only after a **GC** finds the buffer unreachable; `Bits.reserveMemory` calls `System.gc()` and retries for about 0.5 s before throwing, so `-XX:+DisableExplicitGC` can break it.
+- Use direct buffers for **large, long-lived, reused** buffers. Budget containers for heap + Metaspace + code cache + stacks + direct memory.
+
+</Summary>
+
+</Layer>

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/runtime-data-areas/the-java-stack-and-stack-frames/StackSizeRequest.java",
+  "command": "javac StackSizeRequest.java   (JDK 21.0.11)\n$ java -Xint -cp <classes> StackSizeRequest   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T03:11:52.458Z",
+  "exitCode": 0,
+  "stdout": "stackSize 0 (default): depth 17647\nstackSize 512 KB:      depth 3603\nstackSize 2048 KB:     depth 17647\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the exact depths depend on the JVM build, platform and default stack size; a 512 KB request always gives a much shallower recursion than 2048 KB"
+}

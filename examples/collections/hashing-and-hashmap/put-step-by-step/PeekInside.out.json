@@ -1,0 +1,11 @@
+{
+  "file": "collections/hashing-and-hashmap/put-step-by-step/PeekInside.java",
+  "command": "java --add-opens java.base/java.util=ALL-UNNAMED PeekInside.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-11-30T07:43:06.401Z",
+  "exitCode": 0,
+  "stdout": "== new HashMap<>()\n   table = null, size = 0, threshold = 0\n== put(101, \"Ashwin\")\n   table length = 16, size = 1, threshold = 12\n   bucket 5: [hash=101 101=Ashwin]\n== put(102, \"Rahul\"), put(103, \"Gowtham\")\n   table length = 16, size = 3, threshold = 12\n   bucket 5: [hash=101 101=Ashwin]\n   bucket 6: [hash=102 102=Rahul]\n   bucket 7: [hash=103 103=Gowtham]\n== put(102, \"Rahul K\") returned \"Rahul\"\n   table length = 16, size = 3, threshold = 12\n   bucket 5: [hash=101 101=Ashwin]\n   bucket 6: [hash=102 102=Rahul K]\n   bucket 7: [hash=103 103=Gowtham]\n== put(117, \"Meera\")\n   table length = 16, size = 4, threshold = 12\n   bucket 5: [hash=101 101=Ashwin] -> [hash=117 117=Meera]\n   bucket 6: [hash=102 102=Rahul K]\n   bucket 7: [hash=103 103=Gowtham]\n== after 9 more puts (104..112): size 13 > threshold 12\n   table length = 32, size = 13, threshold = 24\n   bucket 5: [hash=101 101=Ashwin]\n   bucket 6: [hash=102 102=Rahul K]\n   bucket 7: [hash=103 103=Gowtham]\n   bucket 8: [hash=104 104=Employee 104]\n   bucket 9: [hash=105 105=Employee 105]\n   bucket 10: [hash=106 106=Employee 106]\n   bucket 11: [hash=107 107=Employee 107]\n   bucket 12: [hash=108 108=Employee 108]\n   bucket 13: [hash=109 109=Employee 109]\n   bucket 14: [hash=110 110=Employee 110]\n   bucket 15: [hash=111 111=Employee 111]\n   bucket 16: [hash=112 112=Employee 112]\n   bucket 21: [hash=117 117=Meera]\n",
+  "stderr": "",
+  "nondeterministic": false
+}

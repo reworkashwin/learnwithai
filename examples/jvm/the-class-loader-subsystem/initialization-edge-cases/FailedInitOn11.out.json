@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-class-loader-subsystem/initialization-edge-cases/FailedInitOn11.java",
+  "command": "javac --release 11 FailedInitOn11.java   (JDK 21.0.11)\n$ java -cp <classes> FailedInitOn11   (JDK 11.0.31+0)",
+  "javaVersion": "11.0.31+0 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-01T08:19:55.393Z",
+  "exitCode": 0,
+  "stdout": "attempt 1: java.lang.ExceptionInInitializerError\n    cause: java.lang.IllegalStateException: no tax rate configured for 'gst'\nattempt 2: java.lang.NoClassDefFoundError: Could not initialize class FailedInitOn11$TaxRates\n    cause: null\nClass.forName of a class that doesn't exist: java.lang.ClassNotFoundException: com.bookshelf.TaxRates\n",
+  "stderr": "",
+  "nondeterministic": false
+}

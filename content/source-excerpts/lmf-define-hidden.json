@@ -1,0 +1,36 @@
+{
+  "id": "lmf-define-hidden",
+  "file": "java/lang/invoke/InnerClassLambdaMetafactory.java",
+  "from": 356,
+  "to": 361,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/invoke/InnerClassLambdaMetafactory.java#L356-L361",
+  "rows": [
+    {
+      "line": 356,
+      "text": "final byte[] classBytes = cw.toByteArray();"
+    },
+    {
+      "line": 357,
+      "text": "try {"
+    },
+    {
+      "line": 358,
+      "text": "    // this class is linked at the indy callsite; so define a hidden nestmate"
+    },
+    {
+      "line": 359,
+      "text": "    var classdata = useImplMethodHandle? implementation : null;"
+    },
+    {
+      "line": 360,
+      "text": "    return caller.makeHiddenClassDefiner(lambdaClassName, classBytes, Set.of(NESTMATE, STRONG), lambdaProxyClassFileDumper)"
+    },
+    {
+      "line": 361,
+      "text": "                 .defineClass(!disableEagerInitialization, classdata);"
+    }
+  ]
+}
