@@ -20,7 +20,13 @@ The heap is 30% full, yet a memory error mentions "direct buffer memory", and th
 
 </ThinkFirst>
 
-This is a **deep-dive** lesson. Neither area is in the JVM specification's list of run-time data areas: both are HotSpot and JDK implementation details. But they appear in every memory dashboard, every container sizing discussion, and in two very confusing `OutOfMemoryError`s.
+The Metaspace lesson put class data outside the heap. Rahul's error is a different out-of-memory, and the heap graph is calm. This lesson is about two more areas that graph does not show.
+
+`ByteBuffer.allocateDirect` builds a direct buffer. Its bytes are not an ordinary array on the heap. They live in native memory, memory the JVM takes from the operating system. `-Xmx` limits only the heap. "Direct buffer memory" in the error is that native memory hitting its own limit.
+
+When a method runs often, HotSpot translates its bytecode into instructions the CPU can run directly. That translator is the JIT compiler: just-in-time, because it compiles during the run, not before it. The code cache is the memory where those instructions are stored.
+
+Neither area is in the JVM specification's list of run-time data areas. Both are HotSpot and JDK details. This is a deep-dive lesson. You meet both areas on a memory dashboard, when you size a container, and in two `OutOfMemoryError`s that are not "Java heap space".
 
 </Layer>
 
@@ -67,7 +73,7 @@ HotSpot has two JIT compilers: C1, fast to compile, and C2, slower to compile bu
 
 - **Three pools named `CodeHeap '…'`**: on JDK 21 the code cache is split into three **CodeHeaps** (Layer 4 explains why).
 - **`non-nmethods`** already holds over a megabyte before your code is compiled at all: the JVM generates its own machine code at startup: the interpreter itself, **stubs** (small pieces of machine code for common jobs, such as copying arrays or calling into the JVM's C++ runtime) and **adapters** (glue code that lets interpreted and compiled methods call each other, since they pass arguments differently).
-- **`profiled` and `non-profiled nmethods`** hold compiled Java methods. HotSpot calls a compiled method an **nmethod**.
+- **`profiled` and `non-profiled nmethods`** hold compiled Java methods. When HotSpot compiles a method, it stores that machine-code version as an nmethod. That is the name you will see in these pools and in the compilation log.
 - The numbers vary between runs, because compilation happens on background threads at slightly different moments. That's why the output is labeled "one possible output".
 
 ### Watching a method get compiled
@@ -119,6 +125,10 @@ These are the moves the exercise in Layer 10 uses to reuse one buffer. The NIO l
 </Layer>
 
 <Layer n={4} title="What's specified, and how HotSpot organizes it">
+
+You have seen three code-cache pools, a compilation log, and a direct buffer that failed at its own limit. This part separates what is promised from how HotSpot organizes the code cache.
+
+The specification does not name a code cache. It only says the JVM may turn bytecode into machine code however it likes. A direct `ByteBuffer` is promised by the Java API, and the promise is about fewer copies during input and output, not about a particular address. The Javadoc below is careful on purpose. After it, we look at HotSpot's three heaps of code.
 
 ### What the specifications say
 
@@ -268,6 +278,10 @@ How the GC notices that an object has become unreachable and hands its phantom r
 
 <Layer n={6} title="Direct buffers and the garbage collector">
 
+You saw that a direct buffer's native memory is freed only after the garbage collector notices that the small Java object is gone. This part changes one thing: many short-lived buffers, and a heap that never fills up on its own.
+
+The garbage collector, often called the GC, is that pass over objects. `System.gc()` is a request that it run now.
+
 If freeing depends on GC, what happens when you allocate many short-lived direct buffers? `DirectFreed` allocates 200 buffers of 1 MB, keeps none of them, with a 16 MB limit:
 
 <PredictOutput id="direct-freed" src="jvm/runtime-data-areas/code-cache-and-direct-memory/DirectFreed.java">
@@ -316,6 +330,10 @@ So a JVM with `-Xmx4g` may use up to 4 GB of heap **plus** up to 4 GB of direct 
 </Layer>
 
 <Layer n={7} title="Sizes, defaults and where they come from">
+
+You know the code cache is split into three heaps, and you know direct memory has a limit of its own. This part is where the default numbers come from, so a dashboard is readable.
+
+`-XX:ReservedCodeCacheSize` is the maximum size of the whole code cache. With tiered compilation on, the default is 240 MB. `-XX:MaxDirectMemorySize` is the maximum total of direct-buffer bytes. If you do not set it, JDK 21 uses the maximum heap size, and that limit sits on top of the heap. The box below is the launcher reference. The program after it checks the code-cache numbers on a real JDK 21.
 
 <SpecVsImpl>
 <Spec>

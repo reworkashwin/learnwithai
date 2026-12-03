@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reference-types/FinalizationDisabled.java",
+  "command": "java --finalization=disabled FinalizationDisabled.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:34:52.579Z",
+  "exitCode": 0,
+  "stdout": "done: finalize() never ran\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "System.gc() is only a request"
+}

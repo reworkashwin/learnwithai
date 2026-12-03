@@ -1,0 +1,124 @@
+{
+  "id": "weakhashmap-expunge",
+  "file": "java/util/WeakHashMap.java",
+  "from": 328,
+  "to": 355,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/WeakHashMap.java#L328-L355",
+  "rows": [
+    {
+      "line": 328,
+      "text": "private void expungeStaleEntries() {"
+    },
+    {
+      "line": 329,
+      "text": "    for (Object x; (x = queue.poll()) != null; ) {"
+    },
+    {
+      "line": 330,
+      "text": "        synchronized (queue) {"
+    },
+    {
+      "line": 331,
+      "text": "            @SuppressWarnings(\"unchecked\")"
+    },
+    {
+      "line": 332,
+      "text": "                Entry<K,V> e = (Entry<K,V>) x;"
+    },
+    {
+      "line": 333,
+      "text": "            int i = indexFor(e.hash, table.length);"
+    },
+    {
+      "line": 334,
+      "text": ""
+    },
+    {
+      "line": 335,
+      "text": "            Entry<K,V> prev = table[i];"
+    },
+    {
+      "line": 336,
+      "text": "            Entry<K,V> p = prev;"
+    },
+    {
+      "line": 337,
+      "text": "            while (p != null) {"
+    },
+    {
+      "line": 338,
+      "text": "                Entry<K,V> next = p.next;"
+    },
+    {
+      "line": 339,
+      "text": "                if (p == e) {"
+    },
+    {
+      "line": 340,
+      "text": "                    if (prev == e)"
+    },
+    {
+      "line": 341,
+      "text": "                        table[i] = next;"
+    },
+    {
+      "line": 342,
+      "text": "                    else"
+    },
+    {
+      "line": 343,
+      "text": "                        prev.next = next;"
+    },
+    {
+      "line": 344,
+      "text": "                    // Must not null out e.next;"
+    },
+    {
+      "line": 345,
+      "text": "                    // stale entries may be in use by a HashIterator"
+    },
+    {
+      "line": 346,
+      "text": "                    e.value = null; // Help GC"
+    },
+    {
+      "line": 347,
+      "text": "                    size--;"
+    },
+    {
+      "line": 348,
+      "text": "                    break;"
+    },
+    {
+      "line": 349,
+      "text": "                }"
+    },
+    {
+      "line": 350,
+      "text": "                prev = p;"
+    },
+    {
+      "line": 351,
+      "text": "                p = next;"
+    },
+    {
+      "line": 352,
+      "text": "            }"
+    },
+    {
+      "line": 353,
+      "text": "        }"
+    },
+    {
+      "line": 354,
+      "text": "    }"
+    },
+    {
+      "line": 355,
+      "text": "}"
+    }
+  ]
+}

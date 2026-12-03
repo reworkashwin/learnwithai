@@ -13,6 +13,12 @@ Java is installed… but the compiler isn't there. Meanwhile, in the operations 
 
 </Scenario>
 
+Two ordinary words first, so the story is not using jargon you have not met.
+
+`java` is the command that *runs* a program. `javac` is the command that *compiles* it: it translates your `.java` text into a `.class` file. They are different tools. Installing "Java" sometimes installs only the first one.
+
+A Docker image, in the operations question, is a packed box of everything a server needs to start the program. The argument is about the size of that box. A compiler is useful on a developer's laptop. A server that only runs the finished program may not need one. We will measure that properly later in the lesson. For now, hold the question: what did Rahul actually install?
+
 <ThinkFirst answer={<>
 Because "Java" isn't one thing. Some downloads contain only what's needed to <strong>run</strong> Java programs; others also contain the tools to <strong>develop</strong> them. Rahul installed a runtime: it has the <code>java</code> launcher and the JVM, but not the compiler.
 <br /><br />
@@ -124,13 +130,17 @@ The 7 left out here are:
 
 <WhatIf q="you have several JDKs installed?">
 
-That's very common: different projects need different versions. The machine used to build this course has several, from JDK 11 to JDK 27. Which `java` runs depends on your `PATH` and `JAVA_HOME` settings. On macOS, `/usr/libexec/java_home -V` lists every installed JDK, and `java -version` tells you which one your terminal is using right now. A surprising number of "it doesn't work" problems are really "a different JDK than you thought".
+That's very common: different projects need different versions. The machine used to build this course has several, from JDK 11 to JDK 27. Which `java` runs depends on your `PATH` and `JAVA_HOME` settings. `PATH` is the list of folders your terminal searches when you type a command. `JAVA_HOME` is a setting that points at one JDK folder. If the wrong folder comes first, you get the wrong Java, even though the right one is installed. On macOS, `/usr/libexec/java_home -V` lists every installed JDK, and `java -version` tells you which one your terminal is using right now. A surprising number of "it doesn't work" problems are really "a different JDK than you thought".
 
 </WhatIf>
 
 </Layer>
 
 <Layer n={4} title="Inside a JDK directory">
+
+The three boxes are still an idea until you can point at them on disk. A JDK is an ordinary folder. Let's open it and name what each part is for, before the filenames get specific.
+
+One word in the table needs a meaning first. A *process* is one running program, as the operating system sees it. A *library* here is not a Java library of classes. It is a file of native machine code that another program can load. On this JDK, the JVM itself is that kind of file.
 
 Let's open the JDK folder itself (on this machine, `…/openjdk@21/21.0.11/…/Home`):
 
@@ -268,6 +278,8 @@ Two lessons in one output:
 
 <Layer n={6} title="The tools are Java programs too">
 
+A command you type, such as `javac`, feels like a separate program written specially for your operating system. On this JDK, that feeling is only half right. Most of the tool is a Java program. A small launcher starts a JVM and then runs the tool's `main` method, the same way `java Hello` runs your program. Once you see that, several odd facts line up: the compiler can run out of memory, and build tools can call it as a library instead of as a command.
+
 <Fidelity level="impl" label="OpenJDK 21" /> `ToolProvider` (`java.util.spi.ToolProvider`) in the example isn't a trick: in OpenJDK, most JDK tools are written in **Java**. `javac` is a Java program in the module `jdk.compiler`; `jlink`, `jar` and `javap` are Java programs too. The `javac` command you type is a small launcher that starts a JVM and runs the compiler's `main` method.
 
 This explains a few things you'll notice:
@@ -313,6 +325,8 @@ What does this program print?
 </Layer>
 
 <Layer n={7} title="Where the JVM lives while your program runs">
+
+You have seen the folder. Now let's ask where those files go once the program is actually running. This is the part people picture wrongly: they imagine one JVM sitting in the background, and every Java program connecting to it. That is not what happens.
 
 When you start `java -cp app.jar com.bookshelf.Main`, here is what is in memory:
 

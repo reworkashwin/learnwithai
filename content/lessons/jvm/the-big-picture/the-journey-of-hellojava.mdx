@@ -6,7 +6,11 @@ Priya has written Java for months. One afternoon a junior colleague asks her: *"
 
 </Scenario>
 
-Here's the program. You've written it a hundred times:
+If you have only just started Java, `Hello` is the first program almost everyone writes. It has one job: print a line of text. The surprising part is not the program. The surprising part is how much work happens between you pressing Enter and that line appearing.
+
+We will walk that path one stop at a time. Nothing in the middle is magic, and this lesson will not skip a stop. Later chapters each take one stop and open it fully. Today you are learning the map, so that those chapters have a place to land.
+
+Here's the program:
 
 ```java
 public class Hello {
@@ -24,7 +28,7 @@ Before `main` runs its first line, how many classes do you think the JVM has alr
 
 </ThinkFirst>
 
-This lesson follows Hello.java all the way from **text in a file** to **pixels on your screen**. Each stop on the journey is a chapter of this module, so think of this lesson as the map you'll use for the rest of it.
+This lesson follows Hello.java all the way from **text in a file** to **text on your screen**. Each stop on the journey is a chapter of this module, so think of this lesson as the map you'll use for the rest of it.
 
 </Layer>
 
@@ -85,6 +89,10 @@ Since Java 11 you can also run `java Hello.java` directly (JEP 330). The launche
 </Layer>
 
 <Layer n={4} title="The map: every component on the journey">
+
+This table is a map, not a test. Several names in it belong to chapters you have not studied yet. Read each row as: who does this job, and where we will study it. You do not need the mechanism yet.
+
+One phrase in the second row needs a meaning now, because it comes back all through the next chapter. A **constant pool** is the class file's own list of names and fixed values, such as the text `Hello, Bookshelf!`. The bytecode points at an entry in that list instead of carrying the text inside every instruction.
 
 | Component | What it does here | Steps in Layer 5 | Chapter |
 |---|---|---|---|
@@ -270,6 +278,8 @@ What does this program print, and in what order?
 
 <Layer n={6} title="What the compiler adds and checks for you">
 
+You have walked the journey. Now compare the short program you wrote with the larger class file the compiler actually produced. Beginners usually feel that the class file contains extra pieces they never typed. It does. Each extra piece has a job, and `javac` inserted it so the JVM would not have to guess.
+
 Compare what you wrote with what the class file contains:
 
 - **A constructor you didn't write.** `javac` adds `public Hello()`, which calls `Object`'s constructor. Every class has at least one constructor.
@@ -301,7 +311,9 @@ The application class loader searched the class path for `Helo.class` and didn't
 
 <Layer n={7} title="Inside the JVM before your main runs">
 
-Let's measure what happened before `main`, without disturbing it. HotSpot can log every class it loads (`-Xlog:class+load`). This program compiles `Hello`, runs it in a **separate** JVM with that log switched on, and only reads the log, so nothing in `Hello` itself changes what's being measured. (`ClassLoadCount` itself is shown in source-file mode, but that doesn't matter: the `Hello` it measures is compiled first and then run as a plain `java -cp` in a child JVM, the same two-step journey as this lesson.)
+The earlier question asked how many classes load before `main`. A guess is not a measurement. We will ask HotSpot to write one log line every time it loads a class, and we will count those lines from a second program, outside `Hello`. Counting from outside matters: if `Hello` itself asked "how many classes are loaded?", the question would load more classes, and the number would include the measuring tool.
+
+The switch for that log is `-Xlog:class+load`. HotSpot can log every class it loads with it. This program compiles `Hello`, runs it in a **separate** JVM with that log switched on, and only reads the log, so nothing in `Hello` itself changes what's being measured. (`ClassLoadCount` itself is shown in source-file mode, but that doesn't matter: the `Hello` it measures is compiled first and then run as a plain `java -cp` in a child JVM, the same two-step journey as this lesson.)
 
 <CodeExample src="jvm/the-big-picture/the-journey-of-hellojava/ClassLoadCount.java" output />
 
@@ -366,6 +378,8 @@ That's why this lesson, and `BehindTheScenes` above, use `javac` + `java`: sourc
 </Layer>
 
 <Layer n={8} title="Under the hood: Hello's real bytecode">
+
+The next block is real output from `javap`, the JDK tool that prints bytecode in a readable form. You are not expected to read bytecode fluently yet. We will take four instructions and read them as one English sentence: get the printer, get the text, call `println`, return. The names `getstatic` and `ldc` are labels for those steps. The meaning is the sentence, not the label.
 
 This is what `javac` actually produced for `Hello` (real `javap` output):
 

@@ -1,0 +1,581 @@
+<Layer n={1} title="The heap grows by a few megabytes an hour. Which of two million objects is to blame?">
+
+<Scenario title="Meera's Sunday restarts">
+
+Meera looks after Bookshelf's checkout service. For months, someone has restarted it every Sunday night "to be safe". This week nobody did, and on Wednesday it died with `OutOfMemoryError: Java heap space`.
+
+She knows the theory. A leak in Java is an object that is still **reachable** but will never be used again, so the collector has to keep it. Every leak is a forgotten path from a root. But the service holds about two million live objects at any moment: books, carts, sessions, strings, byte arrays, framework objects. Somewhere among them, some objects stay reachable when they shouldn't, a few megabytes' worth every hour. *"Knowing that a path exists doesn't help me. Which objects? Which path? And how do I prove my fix worked?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+You can't read two million objects one by one, and guessing from the code is slow. Professionals ask the JVM three questions, in this order. <strong>Is it really a leak?</strong> Watch how much memory is still in use <em>right after</em> each garbage collection. If that number keeps climbing, live data is growing. <strong>What is growing?</strong> Take two class histograms some time apart and compare the instance counts. <strong>Why is it kept?</strong> Take a heap dump and ask an analyzer two things: which object would free the most memory if it went away (its <em>retained size</em>), and which <em>path from a GC root</em> keeps it alive. This lesson builds each of those tools from the ground up, using real runs.
+</>}>
+
+Before reading on: if you could ask the running JVM any question, what would you ask first? "How much memory is used?" is tempting. Why isn't it enough on its own?
+
+</ThinkFirst>
+
+### What you already know, and what this lesson adds
+
+<LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" /> defined a leak as a forgotten path and showed the classic ones: listeners that are never removed, inner classes and lambdas that capture `this`, and `ThreadLocal` values on pool threads. We won't repeat those. <LessonLink to="jvm/garbage-collection/gc-roots-and-reachability-analysis" /> listed the roots every path starts from. This lesson is about **finding** a leak in a real program and **proving** the fix:
+
+- What is inside a **heap dump**, and how do analyzers such as Eclipse MAT compute **retained size**, the **dominator tree** and the **path to GC roots**? (You'll compute all three yourself, from a real object graph and from a real `.hprof` file.)
+- Why can a `WeakHashMap` "cache" keep every entry forever?
+- How does one leftover reference keep a whole web application in memory after a redeploy (a **class loader leak**)?
+- How do you spot a leak *over time* in a running service: heap after GC, class histogram diffs, and JFR's `OldObjectSample` event?
+
+</Layer>
+
+<Layer n={2} title="The idea: who owns this memory?">
+
+<Analogy
+  title="A building with rooms and doors"
+  breaks={<>In a building, a door works both ways; references are one-way arrows, so "every path from the entrance" only follows arrows forwards. A room can also be reached through a window you forgot (a hidden reference, such as a lambda capturing <code>this</code>): the analyzer finds those too, because it reads every reference in the dump, not just the ones you remember writing. And the building doesn't change while you look at it; a heap does, which is why a dump is a snapshot taken at one moment.</>}
+>
+
+Picture the heap as a building. The **entrances** are the GC roots. Each **room** is an object, and each **door** leads from one room to another: a reference.
+
+- A room's **floor space** is the object's own size: its **shallow size**.
+- Now ask: *if I locked this one room, which other rooms could nobody reach any more?* Those rooms "belong" to it. Their total floor space, plus its own, is the room's **retained size**.
+- A room with two independent ways in (say, a kitchen reachable from both the hall and the garden) belongs to neither the hall nor the garden alone. It belongs to whichever room *every* path to it passes through.
+- The room that every path to a given room must pass through, the closest one, is its **dominator**. Draw each room under its dominator, and you get a family tree of ownership: the **dominator tree**.
+
+</Analogy>
+
+| In the building | In a heap dump |
+|---|---|
+| Entrance | A <Term id="gc-root">GC root</Term> (a thread's stack, a loaded class's statics, a JNI handle…) |
+| A room's floor space | <Term id="shallow-size">Shallow size</Term>: header, fields and padding of one object |
+| Rooms nobody could reach if this one were locked | Objects reachable **only** through this object |
+| Their total space, plus its own | <Term id="retained-size">Retained size</Term> |
+| The closest room every path must pass through | The object's immediate dominator, its parent in the <Term id="dominator-tree">dominator tree</Term> |
+| The route from an entrance to a room | The **path to GC roots** |
+
+<Figure caption="Teaching model. Two sessions share one book (Dune). Neither session dominates Dune, because each has a path that avoids the other; the array that holds both sessions does. So Dune's 30 KB counts in neither session's retained size, and it appears under the array in the dominator tree.">
+
+```text
+ object graph (arrows are references)            dominator tree (parent = immediate dominator)
+
+ SessionCache ──► Session[] ─┬─► Session priya ──► Cart ──► Book[] ─┬─► Book Emma     SessionCache
+                             │                                      └─► Book Dune      └─ Session[]
+                             └─► Session rahul ──► Cart ──► Book[] ─┬─► Book Dune         ├─ Session priya … Book Emma
+                                                                    └─► Book Gita         ├─ Session rahul … Book Gita
+                                                                                          └─ Book Dune
+```
+
+</Figure>
+
+<Recap>
+
+- **Shallow size** is one object; **retained size** is everything that would become unreachable if that object did.
+- An object's **dominator** is the closest object that *every* path from the roots to it passes through. Shared objects move up the tree.
+- A heap analyzer answers "who owns this memory?" (dominator tree, retained size) and "why is it still alive?" (path to GC roots).
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you run: the leak-hunting workflow">
+
+A leak investigation has four steps. Each one uses a tool you can run against a live JVM, without restarting it:
+
+| Step | Question | Tool (JDK 21) |
+|---|---|---|
+| 1. Notice | Does live data grow? | Old generation or heap usage **after GC**: GC log (`-Xlog:gc`), `MemoryPoolMXBean.getCollectionUsage()` |
+| 2. What | Which classes grow? | `jcmd <pid> GC.class_histogram`, twice, then compare |
+| 3. Why | Which path keeps them? Who owns the memory? | A <Term id="heap-dump">heap dump</Term>: `jcmd <pid> GC.heap_dump file.hprof`, or `-XX:+HeapDumpOnOutOfMemoryError`; then path to GC roots and dominator tree in an analyzer |
+| 4. Prove | Is the fix real? | The same measurements, after the fix: heap after GC flat, instance counts flat |
+
+Step 1 alone is a trap: "the heap is 80% full" says nothing, because the heap is *supposed* to fill up with garbage between collections. What matters is the floor the heap returns to after each collection. Layer 8 measures it.
+
+### The safety net: a dump at the moment of failure
+
+You rarely know in advance when a leak will finally kill a service. That's why production JVMs are started with `-XX:+HeapDumpOnOutOfMemoryError`: on the first `OutOfMemoryError`, HotSpot writes a heap dump before anything else happens. `-XX:HeapDumpPath` says where. Here an "audit log" grows until a 32 MB heap is full:
+
+<CodeExample src="jvm/garbage-collection/memory-leaks-in-a-gcd-language/OomDump.java" output />
+
+One possible output. Read it line by line:
+
+- **`java.lang.OutOfMemoryError: Java heap space`**, then **`Dumping heap to /tmp/bookshelf-oom.hprof ...`**: these lines come from the JVM itself, printed while the error is being thrown, before the program's `catch` block runs.
+- **`Heap dump file created [… bytes in … secs]`**: about 37 MB in this run, written in a few hundredths of a second for this tiny heap. A real 8 GB heap takes much longer, and the application is paused while the dump is written (Layer 9).
+- **The file is bigger than the 32 MB heap.** A dump isn't a byte copy of memory. The HPROF format stores every reference as an 8-byte identifier (the header says so: *"size of identifiers"*, usually the size of a host pointer), while HotSpot's heap uses 4-byte compressed references, and it adds a record header to every object. The OOM dump also skips the usual full GC first, so unreachable objects are in it too. <Fidelity level="impl" label="HotSpot 21" />
+- **The program deletes any old file first**, so every run starts clean. In production, give each process its own file name: the JDK 21 `java` manual documents `%p` for the process id, as in `-XX:HeapDumpPath=/var/log/java/java_pid%p.hprof` (without the flag, the file goes to the working directory as `java_pid<pid>.hprof`).
+
+For a JVM that is alive but growing, take the dump on demand. `jcmd <pid> GC.heap_dump /tmp/now.hprof` runs a full GC first, so the file contains only reachable objects; `-all` keeps unreachable ones too; `-gz=1` compresses it (JDK 21 `jcmd` manual). From inside a program, the same operation is `HotSpotDiagnosticMXBean.dumpHeap(file, live)`, which Layer 5 uses.
+
+<Recap>
+
+- Four steps: notice (heap after GC) → what (histogram diffs) → why (heap dump: paths and retained sizes) → prove (measure again).
+- `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=<dir>` belongs on every production JVM; `jcmd GC.heap_dump` takes one on demand.
+- A dump is an HPROF file, often bigger than the heap it describes, and it holds every value in memory.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Inside an .hprof file, and inside the dominator tree">
+
+### The file format
+
+A heap analyzer is a program that reads this file. HotSpot's heap dumper writes the HPROF binary format, and its source starts with a description of the format (copied, it says, from the old JVMTI `hprof` agent). The first lines (actual source, [heapDumper.cpp, lines 68–75](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/services/heapDumper.cpp#L68-L75)):
+
+```cpp
+ *  header    "JAVA PROFILE 1.0.2" (0-terminated)
+ *
+ *  u4        size of identifiers. Identifiers are used to represent
+ *            UTF8 strings, objects, stack traces, etc. They usually
+ *            have the same size as host pointers.
+ * u4         high word
+ * u4         low word    number of milliseconds since 0:00 GMT, 1/1/70
+ * [record]*  a sequence of records.
+```
+
+After the header comes a sequence of records, each a tag byte, a timestamp and a length. The ones a leak hunt needs <Fidelity level="impl" label="HotSpot 21 HPROF" />:
+
+| Record (tag) | What it holds | Why the analyzer needs it |
+|---|---|---|
+| `HPROF_UTF8` (0x01) | An id and a string | Every class and field name is stored once and referred to by id |
+| `HPROF_LOAD_CLASS` (0x02) | Class object id → name id | To print `HeapDumpPaths$OrderDraft` instead of a number |
+| `HPROF_HEAP_DUMP_SEGMENT` (0x1C) | Sub-records, below | The heap itself, in chunks |
+| ↳ `ROOT_*` (0x01–0x08, 0xFF) | The id of an object that is a GC root, and what kind (system class, thread object, Java stack frame, JNI global…) | Where every path starts |
+| ↳ `CLASS_DUMP` (0x20) | Superclass, class loader, **static fields with values**, instance field names and types | To decode instances, and because statics are references too |
+| ↳ `INSTANCE_DUMP` (0x21) | Object id, class id, the raw bytes of all its instance fields | The edges: each reference field is an arrow |
+| ↳ `OBJ_ARRAY_DUMP` (0x22) | Array id, element ids | More edges |
+| ↳ `PRIM_ARRAY_DUMP` (0x23) | Array id, element type and values | Usually most of the bytes: `byte[]`, `char[]`, `long[]` |
+
+Notice what's **in** that table: field *values*. A dump contains every string in memory, including passwords, tokens and customers' addresses. Treat dump files like a database backup.
+
+### Dominators, precisely
+
+The idea from Layer 2, in the words graph theory uses. Add one artificial node, the "super root", with an arrow to every GC root. An object *d* **dominates** an object *x* when every path from the super root to *x* passes through *d*. The **immediate dominator** of *x* is the dominator closest to *x*. Each object has exactly one, so the "immediate dominator of" relation forms a tree: the dominator tree. And then:
+
+- **Retained size of *x*** = shallow size of *x* + retained sizes of its children in the dominator tree. <Fidelity level="model" label="Definition" />
+- If *x* became unreachable, exactly its dominator subtree would become unreachable with it. That's why retained size answers "what would I free?".
+
+Computing dominators is a classic compiler problem (compilers use it on control-flow graphs), and analyzers need fast algorithms for dumps with millions of objects. The program in the next layer uses a short iterative algorithm by Cooper, Harvey and Kennedy ("A Simple, Fast Dominance Algorithm"), which is fine for a small graph.
+
+<Recap>
+
+- HPROF is a sequence of records: names, classes, and heap segments with roots, class dumps (including statics), instances and arrays.
+- *d* dominates *x* if every path from the roots to *x* goes through *d*. The immediate dominators form a tree.
+- Retained size = the object's subtree in the dominator tree. Dumps contain every value, so they are sensitive.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: retained sizes and a path to GC roots, computed for real">
+
+### A dominator tree over real objects
+
+This program builds the two-sessions picture from Layer 2 out of real Java objects, walks the graph with reflection (every non-static reference field and every array element is an edge), measures each object's shallow size with JOL (the same library as in <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />), and computes the dominator tree and retained sizes. Then it checks the answer against reality: it cuts the path to one session and measures how much smaller the graph gets.
+
+<PredictOutput
+  id="leak-retained"
+  src="jvm/garbage-collection/memory-leaks-in-a-gcd-language/RetainedSize.java"
+  options={[
+    { text: "priya retains about 50 KB (Emma's and Dune's covers); rahul about 40 KB (Gita's and Dune's)", why: "That's what each session can reach, not what it retains. Dune is reachable from both sessions, so dropping either one alone frees nothing of Dune." },
+    { text: "priya retains about 20 KB, rahul about 10 KB; Dune's 30 KB is retained by the Session[] array above both", correct: true, why: "Every path to Dune passes through the Session[] array, but not through either session, so its immediate dominator is the array. Each session retains only what no other path reaches: its user name, cart, book array and the book only it has." },
+    { text: "Both retain about 35 KB: the shared Dune is split between them", why: "Retained size is never split. An object belongs entirely to its immediate dominator." },
+    { text: "rahul retains 0 bytes, because Dune is reachable from priya", why: "rahul still owns his own cart and Gita (with its 10,000-byte cover): nothing else leads to them." }
+  ]}
+>
+
+Cover images are 30,000 (Dune), 20,000 (Emma) and 10,000 (Gita) bytes. Priya's cart holds Dune and Emma; Rahul's holds Dune and Gita. How much does each session **retain**?
+
+</PredictOutput>
+
+This output is deterministic: sizes come from JOL on HotSpot 21 with its default compressed references, not from timing. Walk through it:
+
+<Steps>
+<Step title="1. Shallow sizes">
+
+**What:** each line shows two numbers: shallow / retained. A `Session` is 24 bytes (12-byte header, two 4-byte references, padded to 8), a `byte[20000]` is 20,016 bytes (16-byte array header plus the bytes). **Why:** shallow size is the object alone; every reference field holds an arrow, not the target. **What changed:** nothing yet. **Notice:** the session objects themselves are tiny. Ranking by shallow size would show three `byte[]`s at the top and tell you nothing about who keeps them.
+
+</Step>
+<Step title="2. Each object goes under its immediate dominator">
+
+**What:** `Book Emma` sits under `Book[]` under `Cart priya` under `Session priya`: only Priya's chain leads to it. `Book Dune` sits directly under `Session[]`. **Why:** Dune has two incoming paths, one through each session. The closest object on *both* paths is the `Session[]` array. **What changed:** the graph (where Dune has two parents) became a tree (where it has one). **Notice:** in a real analyzer you'd read this as "the session array owns Dune", and that's correct: drop the array and Dune goes; drop one session and it stays.
+
+</Step>
+<Step title="3. Sum the subtrees">
+
+**What:** `Session priya` retains 24 + 48 (its user string with its bytes) + 20,128 (its cart subtree) = **20,200** bytes. `Session rahul` retains **10,200**. **Why:** retained size is the shallow size plus the children's retained sizes, bottom-up. **What changed:** every node now has a retained size; the root `SessionCache` retains everything, 60,528 bytes. **Notice:** priya *reaches* 50,288 bytes (the JOL line below the tree) but *retains* only 20,200. "Reachable from" and "retained by" differ exactly by the shared objects.
+
+</Step>
+<Step title="4. Check against reality">
+
+**What:** the program sets `cache.sessions[1] = null` and measures the cache's reachable graph again with JOL: it shrank by exactly **10,200** bytes. **Why:** cutting the only path to `Session rahul` makes its dominator subtree unreachable, and nothing else. **What changed:** Rahul's session, cart, book array, Gita and Gita's cover are no longer reachable from the cache; Dune still is, through Priya. **Notice:** this is the promise behind the number an analyzer shows you. (One simplification: our walk starts at one root, the cache. In a real dump the string literals `"rahul"` and `"Gita"` are also reachable from the class's constant pool, so an analyzer wouldn't count them in the session's retained size.)
+
+</Step>
+</Steps>
+
+### A real heap dump, read by hand
+
+Analyzers are big programs, but the core of "path to GC roots" is small. This program fills a map with 200 abandoned checkout drafts, writes a real dump with `HotSpotDiagnosticMXBean.dumpHeap` (the same operation as `jcmd GC.heap_dump`, `live = true`), then parses the HPROF file itself and searches backwards from one `OrderDraft` until it reaches a root:
+
+<CodeExample src="jvm/garbage-collection/memory-leaks-in-a-gcd-language/HeapDumpPaths.java" output />
+
+One possible output (array indices and the dump size change between runs). The parts of the program:
+
+- **`read`** walks the records from Layer 4's table. Strings and class names go into maps; heap segments go to `heapDump`.
+- **`heapDump`** handles each sub-record. Roots are remembered with their kind. Object arrays add an edge per element. Primitive arrays are skipped: they hold no references, only bytes.
+- **`classDump`** records each class's instance field layout and adds an edge for every **static** reference field. Statics live with the class in a dump, exactly as they live in the `java.lang.Class` object in HotSpot.
+- **`instanceEdges`** decodes each instance's raw bytes using its class's field list, superclass by superclass, and adds an edge per reference field, skipping the `referent` field of `java.lang.ref.Reference` objects. Analyzers offer the same choice ("exclude weak/soft references"), because those links don't keep anything alive.
+- **`pathFromRoot`** is a breadth-first search over *incoming* edges, starting at the target. The first root it meets ends the shortest path.
+
+Now read the path the program found, from the root down:
+
+1. **`GC root (system class): class sun.launcher.LauncherHelper`.** Classes loaded by the bootstrap loader are written as "sticky class" roots (HotSpot's `StickyClassDumper` emits one for every class of the null class loader, [heapDumper.cpp, lines 2391–2395](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/services/heapDumper.cpp#L2391-L2395)). The `java` launcher's helper class remembers the main class in a static field.
+2. **`static appClass: class HeapDumpPaths`.** That static refers to our main class.
+3. **`static DRAFTS: java.util.HashMap`.** The class's static field: the leak.
+4. **`table`, `[n]`, `value`.** The `HashMap`'s internal array, one node, and the node's `value` field, which is the `OrderDraft`.
+
+That's exactly what Eclipse MAT's "Path to GC Roots" view shows, printed from the object towards the root instead. In a real service the path is longer (through framework objects and class loaders), and the useful part is usually the **last object you wrote yourself** on the way down: here, `DRAFTS`.
+
+<WhatIf q="main had kept a local variable pointing at one of the drafts while the dump was taken?">
+
+Then the search could have stopped earlier, at a `Java stack frame` root: the main thread's frame holds the draft directly. Both paths are real; the analyzer shows the shortest one first. That's why the program creates the drafts in a separate method, `checkoutTraffic()`, whose frame is gone by the time of the dump. In practice, analyzers let you list *all* paths, and the one that matters for a leak is the long-lived one (a static, a cache, a registry), not a frame that will return in a millisecond.
+
+</WhatIf>
+
+<Recap>
+
+- Retained size comes from the dominator tree; shared objects belong to the closest common owner. The real run confirmed it: cutting a path frees exactly the retained size.
+- A heap dump is a graph of roots, classes (with statics), instances and arrays; "path to GC roots" is a backward search to the nearest root.
+- The interesting step on a path is the last long-lived object your own code controls.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Weak caches that keep everything">
+
+<Scenario title="Rahul's fix that wasn't">
+
+Rahul's book-page renderer keeps rendered pages in a map, keyed by `Book`. After reading about leaks, he switches it from `HashMap` to `WeakHashMap`: "when nobody uses a `Book` any more, its entry will disappear by itself." A week later the heap dump shows the same thing as before: thousands of `RenderedPage`s, dominated by the `WeakHashMap`.
+
+</Scenario>
+
+`WeakHashMap` holds its **keys** through weak references (the reference-types lesson explains what that means in full; for now: a weak reference doesn't keep its target alive). When a key is collected, the map removes its entry. So why didn't Rahul's entries go? Predict three experiments, each with a thousand entries whose keys nobody else references:
+
+<PredictOutput
+  id="leak-weak-cache"
+  src="jvm/garbage-collection/memory-leaks-in-a-gcd-language/WeakCachePitfalls.java"
+  options={[
+    { text: "All three maps end up empty; then all four keys are gone; the lookup misses before and after GC", why: "The first map keeps everything, and two of the four keys can never become unreachable." },
+    { text: "1000, 0, 0 entries; the literal \"Dune\" and the cached 42 stay; the lookup hits before GC, misses after", correct: true, why: "A value that refers to its key keeps the key strongly reachable, so it is never collected. Literals and cached Integers are reachable from elsewhere for the life of the program. And a key built fresh for one put() is garbage as soon as the statement ends." },
+    { text: "0, 0, 0 entries; no keys stay; the lookup hits after GC too", why: "The map holds values strongly, and a value pointing at its key is a strong path to the key." },
+    { text: "1000, 1000, 1000 entries: WeakHashMap only removes entries when you call remove()", why: "It removes entries whose keys were collected, the next time you call one of its methods (size() here). The second and third maps prove it." }
+  ]}
+>
+
+What sizes do the three maps report after GC? Which of the four keys survive? Does the "cache" keyed by a fresh `String` still hit after a GC?
+
+</PredictOutput>
+
+One possible output. Three pitfalls, one cause each:
+
+1. **The value refers to its key** (`RenderedPage(Book book, …)`). The map holds values strongly. So there's a path *map → entry → value → key*, and the key is strongly reachable forever. That's Rahul's bug. The Javadoc warns about exactly this:
+
+<Spec source={{ label: "Java SE 21 API: java.util.WeakHashMap, implementation note", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/WeakHashMap.html" }}>
+
+*"The value objects in a WeakHashMap are held by ordinary strong references. Thus care should be taken to ensure that value objects do not strongly refer to their own keys, either directly or indirectly, since that will prevent the keys from being discarded."*
+
+</Spec>
+
+   Two fixes work: a value that holds only what it needs (`RenderedHtml(String isbn, …)`), or a value wrapped in a `WeakReference`, as the Javadoc suggests. The wrapped value can be collected before its key, though, so `get()` may find an entry whose value is gone.
+
+2. **Keys that never become unreachable.** A string literal is interned and referenced by the loaded class's constant pool; `Integer.valueOf(42)` comes from the `Integer` cache (−128 to 127). Neither is ever collected while the program runs, so their entries stay. `new String("Emma")` and `Integer.valueOf(4242)` were fresh objects and went.
+3. **A "cache" keyed by fresh objects** is the opposite problem. The `String` key was garbage as soon as `put` returned, so the entry vanished at the first GC, even though an equal `"isbn-7"` was looked up right before. `WeakHashMap` is designed for keys whose identity matters and which something else keeps alive (its Javadoc: *"intended primarily for use with key objects whose equals methods test for object identity"*). For "keep the most recent N" caching, use a bounded cache instead.
+
+How does an entry disappear at all? Each entry *is* a weak reference to its key, registered with the map's own queue. When the collector clears a key, it puts that entry on the queue, and the next map operation removes it (actual source, OpenJDK 21):
+
+<SourceExcerpt id="weakhashmap-expunge" highlight="329,346,347" />
+
+`expungeStaleEntries` runs at the start of `size()`, `get()`, `put()` and most other operations: line 329 polls the queue, line 346 drops the strong reference to the value, line 347 shrinks the size. So a stale entry's *value* stays in memory until the map is touched again. A `WeakHashMap` that nobody calls keeps its dead values. <Fidelity level="impl" label="OpenJDK 21" />
+
+<Preview to="collections/other-maps/weakhashmap">
+
+The Collections module's `WeakHashMap` lesson goes through its internals (the entry class, hashing, iteration while entries vanish) and compares it with real caches.
+
+</Preview>
+
+<Recap>
+
+- `WeakHashMap` weakens only the **keys**. A value that refers to its key, directly or indirectly, keeps the entry forever.
+- Interned strings and cached boxed values are never collected; keys created per call are collected too early.
+- Stale entries are removed lazily, on the map's next operation.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Class loader leaks: one reference keeps a whole application">
+
+<Scenario title="Ashwin's staging server">
+
+Ashwin's team deploys Bookshelf to a shared application server in staging, sometimes twenty times a day. Each redeploy is fast, but after a few days the server dies with `OutOfMemoryError: Metaspace`. Restarting fixes it until the next busy week.
+
+</Scenario>
+
+You've met the ingredients. <LessonLink to="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need" /> showed that each web application gets its own class loader, and that a class can only be unloaded together with its whole loader. <LessonLink to="jvm/runtime-data-areas/method-area-and-metaspace" /> showed that class metadata lives in Metaspace and is freed per loader. Now look at the reachability side, in a tiny "container" that deploys and undeploys the Bookshelf app 100 times, three ways:
+
+- **clean:** the app registers a JDBC driver and deregisters it on shutdown, and removes its `ThreadLocal` value after each request.
+- **driver:** the app registers its driver with `java.sql.DriverManager` and never deregisters it.
+- **threadlocal:** each request leaves a value in a `ThreadLocal` on the container's long-lived request thread.
+
+<CodeExample src="jvm/garbage-collection/memory-leaks-in-a-gcd-language/RedeployLeak.java" output />
+
+One possible output (Metaspace figures vary). The loader counts are what matter:
+
+- **clean: 0 of 100 old loaders alive, 300 classes unloaded** (three classes per deployment; the 2 extra come from the warm-up deployment). The fourth line, a second clean round, adds only a few tens of KB of Metaspace, against hundreds for the leaky rounds: space from unloaded classes is reused.
+- **driver and threadlocal: 100 of 100 alive, 0 classes unloaded**, and Metaspace grew by about 800 KB. That's a <Term id="classloader-leak">class loader leak</Term>. With a real application of thousands of classes per deployment, that's tens of megabytes per redeploy, which is Ashwin's `OutOfMemoryError: Metaspace`.
+
+Why does one driver object keep *everything*? Follow the arrows <Fidelity level="impl" label="OpenJDK 21" />:
+
+<Figure caption="The driver leak as a path. DriverManager is loaded by the platform class loader and lives for the whole JVM; its static list holds the app's driver. An object refers to its class, a class to its defining loader, and a loader to every class it defined (ClassLoader.classes), so the whole old application, its statics and its Metaspace stay reachable.">
+
+```text
+ root: DriverManager (platform loader), static registeredDrivers
+   └► CopyOnWriteArrayList ─► DriverInfo ─► BookshelfDriver (v17)
+                                              └► class BookshelfDriver ─► AppLoader "bookshelf-v17"
+                                                                            └► classes: [BookshelfApp, BookshelfDriver, RequestContext, …]
+                                                                                 └► every static field of the old app (caches, singletons, …)
+                                                                                 └► (in Metaspace) all their metadata and code
+```
+
+</Figure>
+
+The step from a loader to its classes is a real field. `java.lang.ClassLoader` keeps them in a list whose only job is to keep them alive (actual source, OpenJDK 21):
+
+<SourceExcerpt id="classloader-classes-field" />
+
+And the **ThreadLocal** path: the container's thread lives forever. Its thread-local map holds each entry's *value* strongly (only the key, the `ThreadLocal`, is weak, as the references lesson showed). The value is a `RequestContext`, an object of the old application, so: *thread → map → entry → RequestContext → its class → old loader → everything*. There's a twist: the key can't go away either. The `ThreadLocal` object lives in a static field of `BookshelfApp`, which the old loader keeps alive, which the value keeps alive. The weak key never gets cleared, so the entry never becomes stale.
+
+### Who must clean up? The app, from inside
+
+The obvious idea: let the container deregister the app's driver during undeploy. The program's last line tries exactly that and gets `java.lang.SecurityException`. That's `DriverManager.deregisterDriver` in JDK 21: it only deregisters a driver that the **caller's** class loader can load as the very same class, and throws `SecurityException` otherwise ([DriverManager.java, lines 394–408](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.sql/share/classes/java/sql/DriverManager.java#L394-L408), using `isDriverAllowed`, [lines 549–568](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.sql/share/classes/java/sql/DriverManager.java#L549-L567)). The container's loader can't see the app's classes, so the cleanup has to run in code the app's own loader defined: its shutdown hook (`ServletContextListener.contextDestroyed` in a servlet container, which you'll meet in M07). <Fidelity level="impl" label="OpenJDK 21" />
+
+<Mistake title="Calling it a Metaspace problem">
+
+Raising `-XX:MaxMetaspaceSize` only delays the failure. Metaspace holds the classes of loaders that are still **reachable from the heap**, so a class loader leak is always a heap-reachability problem with a Metaspace symptom. In a heap dump, look for **several instances of the same loader class** (here, 100 `AppLoader`s; in a servlet container, several web-application loaders for one application) and ask for the path to GC roots of an old one, excluding weak references.
+
+</Mistake>
+
+<Recap>
+
+- An object keeps its class, a class keeps its loader, a loader keeps all its classes (`ClassLoader.classes`), their statics and Metaspace. One stray reference from long-lived code keeps a whole old application.
+- Typical paths: JDK registries (`DriverManager`), `ThreadLocal` values on server threads, threads the app started and never stopped.
+- The app must clean up from its own code on shutdown; for drivers, JDK 21 refuses deregistration from a loader that can't see the driver class.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: watching a leak grow in a running service">
+
+Heap dumps answer "why", but they're big, slow and pause the application. To *notice* a leak and see *what* grows, you want cheap measurements you can repeat every hour. Two of them in one program: a checkout service that creates lots of garbage (search results) and, slowly, leaks sessions.
+
+<CodeExample src="jvm/garbage-collection/memory-leaks-in-a-gcd-language/LeakOverTime.java" output />
+
+One possible output (sizes vary slightly between runs). Two signals:
+
+- **Old generation after GC climbs by about 4 MB every "hour"**, from about 6 MB to about 28 MB, in a straight line. Garbage doesn't do that: the search results die young and never reach the old generation. Steady growth of the floor *after* collections is the signature of live data growing. `MemoryPoolMXBean.getCollectionUsage()` returns the pool's usage *"after the Java virtual machine most recently expended effort in recycling unused objects in this memory pool"* (Java SE 21 API), which is exactly that floor. In production you'd export the same value to your monitoring, or read it from the GC log's `before->after` numbers (<LessonLink to="jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector" />).
+- **The histogram diff points at the class.** The top growers are `byte[]` and `String`, as in almost every Java heap, because nearly everything contains them. The first **application** class on the list, `LeakOverTime$Session` (+10,000), is the clue: exactly one new session per ten requests, never removed. Read a histogram diff top-down, but stop at the first class your own code creates.
+
+The histogram comes from the `DiagnosticCommand` MBean, the in-process form of `jcmd <pid> GC.class_histogram`. It runs a full GC first, so it counts only live objects (and the full GC is why the "after GC" figure is fresh each hour). The flip side: every histogram is a stop-the-world full collection, so don't schedule it every minute on a large heap. <Fidelity level="impl" label="HotSpot 21" />
+
+### JFR's leak detector: `jdk.OldObjectSample`
+
+Java Flight Recorder can find leak candidates without a heap dump. The `jdk.OldObjectSample` event remembers a **sample** of allocations, keeps the ones that are still alive, and, when the recording is written, can compute each survivor's **path to a GC root**:
+
+<CodeExample src="jvm/garbage-collection/memory-leaks-in-a-gcd-language/OldObjectSamples.java" output />
+
+One possible output (sampling picks different objects each run). What happened:
+
+- **Only a dozen or so samples**, mostly `byte[]`, out of 100,000 objects allocated. Sampling isn't per object. In HotSpot 21 the leak profiler is called from the allocation slow path, when an allocation needs a new TLAB or doesn't fit in one (`JfrAllocationTracer`, [jfrAllocationTracer.cpp, lines 31–36](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/jfr/support/jfrAllocationTracer.cpp#L31-L36)), and it keeps a fixed-size priority queue of samples weighted by allocated bytes, 256 by default (`old-object-queue-size`, [jfrOptionSet.cpp, line 167](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/jfr/recorder/service/jfrOptionSet.cpp#L167)); samples whose objects die are removed ([objectSampler.cpp, lines 217–262](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/jfr/leakprofiler/sampling/objectSampler.cpp#L217-L262)). Big, long-lived objects are the most likely survivors, which is what a leak hunt wants. <Fidelity level="impl" label="HotSpot 21" />
+- **The path:** `byte[]` ← field `payload` ← a `Notification` ← an element of an `Object[]` ← field `elementData` of an `ArrayList` ← field `OUTBOX` of the class. That's the leak, found by sampling.
+- **The root says "Stack Variable, main".** JFR reached the `Class` object through the main thread's stack. That's possible: in HotSpot an interpreted frame has a slot for its method's class ("klass of method … = mirror()" in the frame layout, [frame_aarch64.hpp, line 47](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/frame_aarch64.hpp#L47), on this course's Apple-silicon machine), so a running method keeps its class reachable. A heap dump found a different root for the same kind of static (Layer 5): a class usually has several paths to roots, and each tool reports one.
+- **Allocated at line 16**, the `OUTBOX.add(...)` line: the allocation stack trace, recorded with the sample.
+
+Paths are computed only when you ask. The JDK's `default.jfc` and `profile.jfc` both set `cutoff` for this event to `0 ns`, meaning no path search; the program sets it to `infinity` in code. On a running service, record with the profile settings and dump with paths: `jcmd <pid> JFR.dump filename=leaks.jfr path-to-gc-roots=true` (JDK 21 `jcmd`). The search runs at dump time as a safepoint operation (*"events emitted with reference chains require a safepoint operation"*, [eventEmitter.cpp, line 66](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/jfr/leakprofiler/checkpoint/eventEmitter.cpp#L66)), so it pauses the application while it runs.
+
+<Recap>
+
+- "Old gen after GC" growing steadily = live data growing. `getCollectionUsage()` and the GC log give it cheaply.
+- Histogram diffs show what grows; skip past `byte[]`/`String` to the first application class. Each histogram is a full GC.
+- JFR `OldObjectSample` samples slow-path allocations, keeps the live ones (up to 256) and, with `path-to-gc-roots=true` or a non-zero cutoff, reports a path to a root and the allocation stack.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, trade-offs and common mistakes">
+
+| Tool | Cost to the application | Gives you | Watch out for |
+|---|---|---|---|
+| Heap after GC (log, MXBean) | Practically none | Is live data growing? | Read it over hours or days, after collections, not at random moments |
+| `GC.class_histogram` | A full GC (stop-the-world) | What grows, by class | Don't run it in a tight loop; diff two of them |
+| JFR `OldObjectSample` | Low overhead while recording; a pause for the path search at dump time | Leak candidates with paths and allocation sites | A sample, not a census |
+| Heap dump (`GC.heap_dump`, on OOM) | Pause while writing (seconds to minutes for big heaps); a file about the size of the heap | Everything: paths, dominators, values | Disk space; sensitive data; `live=true` adds a full GC |
+
+Common mistakes:
+
+- **Restarting instead of measuring.** A weekly restart hides a leak until the week traffic doubles. Measure heap after GC once, and you'll know.
+- **Ranking by shallow size.** `byte[]` always wins. Rank by **retained** size and look at who dominates the big arrays.
+- **Calling every growth a leak.** A cache that warms up grows, then flattens. A leak keeps growing. Compare more than two points.
+- **Fixing the symptom.** A larger `-Xmx` or `MaxMetaspaceSize` moves the failure; it doesn't remove the path.
+- **"Weak" as a reflex.** Switching to `WeakHashMap` without checking what the values refer to (Layer 6), or turning a needed cache into one that empties at every GC.
+- **Shipping dumps around.** A heap dump of a production service contains its users' data. Store and delete it like a database backup.
+
+<Recap>
+
+- Cheap, continuous signals first (heap after GC), then histograms, then JFR, and a dump only when you need the "why".
+- Rank by retained size; distrust single snapshots; fix the path, not the heap size.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Meera finds the path">
+
+Meera starts with the GC log: after every collection, the old generation is about 300 MB higher than the day before. Two `jcmd GC.class_histogram` runs an hour apart show `byte[]`, `String`, and then, the first Bookshelf class on the list, `OrderDraft`: +41,000 instances, while only a few hundred checkouts are in progress at any time. She takes one heap dump with `jcmd <pid> GC.heap_dump -gz=1 /tmp/checkout.hprof.gz`, opens it in Eclipse MAT, and sorts the dominator tree by retained size: a single `HashMap` retains 2.1 GB. Its path to GC roots ends at `static CheckoutService.DRAFTS`. Abandoned checkouts were never removed. She expires drafts after 30 minutes, and the next week's "old gen after GC" line is flat. Nobody restarts the service on Sunday any more.
+
+</Scenario>
+
+- **On call:** heap-after-GC trend → histogram diff → dump (with `-XX:+HeapDumpOnOutOfMemoryError` already configured) → path to GC roots and dominator tree → fix → measure again.
+- **Code review:** static maps and lists without removal or a bound; `WeakHashMap` values that mention their keys; JDK registries (`DriverManager`, `Runtime.addShutdownHook`, MBean registration) without the matching unregister on shutdown; `ThreadLocal.set` without `remove` on server threads.
+- **Connections:** <LessonLink to="jvm/garbage-collection/reference-types" /> explains the weak, soft and phantom references behind `WeakHashMap`, JFR's "exclude weak references" option and `Cleaner`. The Production module returns to dumps under incident pressure.
+
+<Preview to="production/jvm-production-troubleshooting/heap-dumps-and-memory-leak-investigation">
+
+The Production module's heap-dump lesson walks through a full investigation on a containerized service: getting a dump out of a pod, sizing the disk for it, and working in a real analyzer under time pressure.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="leak-retained-quiz"
+  options={[
+    { text: "About 2 GB: everything the cache can reach", why: "That's the reachable size. Objects that other paths also reach (shared with the user sessions) would survive without the cache." },
+    { text: "Only the objects that every path from the roots reaches through the cache: its dominator subtree", correct: true, why: "Retained size is what becomes unreachable when the object does. The real run confirmed it: cutting the path to one session shrank the graph by exactly its retained size." },
+    { text: "The cache's shallow size, a few dozen bytes", why: "Shallow size counts only the object itself; the leak is in what it holds." },
+    { text: "Half of every object it shares with another owner", why: "Shared objects are never split; they belong to their closest common dominator." }
+  ]}
+>
+
+A heap analyzer shows a cache whose *reachable* size is 2 GB and whose *retained* size is 600 MB. If you cleared the cache, how much memory could the next GC reclaim?
+
+</Quiz>
+
+<Quiz
+  id="leak-spot-weakhashmap"
+  options={[
+    { text: "Nothing is wrong: WeakHashMap removes entries whose keys are unused", why: "The value holds the key, so the key is never unused." },
+    { text: "Preview keeps a strong reference to its Book, so every key stays strongly reachable through the map's own value, and no entry is ever removed", correct: true, why: "The WeakHashMap Javadoc warns that values must not refer to their keys, directly or indirectly. WeakCachePitfalls showed it: 1,000 such entries, all still there after GC." },
+    { text: "WeakHashMap needs a ReferenceQueue passed to its constructor", why: "It creates and polls its own queue internally (expungeStaleEntries)." },
+    { text: "The map should be static", why: "Making it static makes the map longer-lived; it doesn't change what keeps the keys alive." }
+  ]}
+>
+
+Spot the bug. This cache is supposed to forget a book's preview once nothing else uses the `Book`:
+
+```java
+record Preview(Book book, byte[] png) {}
+private final Map<Book, Preview> previews = new WeakHashMap<>();
+
+Preview previewFor(Book b) {
+    return previews.computeIfAbsent(b, k -> new Preview(k, render(k)));
+}
+```
+
+</Quiz>
+
+<Quiz
+  id="leak-classloader-quiz"
+  options={[
+    { text: "Increase -XX:MaxMetaspaceSize; the new version simply needs more room", why: "Each redeploy adds the same amount and nothing is ever unloaded: more room only delays the failure." },
+    { text: "Something long-lived still references an object of each old deployment, so each old class loader, with all its classes, stays reachable", correct: true, why: "A class is unloaded only with its loader, and only when nothing reaches it. RedeployLeak kept 100 of 100 old loaders and unloaded 0 classes with one registered driver or one ThreadLocal value." },
+    { text: "The garbage collector doesn't collect Metaspace", why: "HotSpot frees a loader's metadata when the loader is unloaded during GC; the clean run unloaded 300 classes." },
+    { text: "The container should call DriverManager.deregisterDriver for the app", why: "In JDK 21 that throws SecurityException when the container's loader can't load the driver class; the app must do it from its own code." }
+  ]}
+>
+
+Every redeploy of an application adds about the same amount of Metaspace, and the class unloading count stays at zero. What's going on?
+
+</Quiz>
+
+<Quiz
+  id="leak-detect-quiz"
+  options={[
+    { text: "Heap usage keeps going up and down between 30% and 90%", why: "That's normal: garbage accumulates between collections and is freed by them." },
+    { text: "The heap's usage right after each GC rises steadily, day after day", correct: true, why: "The post-GC floor is live data. If it climbs without leveling off, the program keeps more reachable objects over time. LeakOverTime's old gen after GC rose about 4 MB per hour, in a straight line." },
+    { text: "byte[] is at the top of the class histogram", why: "It's at the top in almost every Java heap. Look at what grows between two histograms, and for the first application class." },
+    { text: "A young GC happens every second", why: "Frequent young GCs mean a high allocation rate, not a leak." }
+  ]}
+>
+
+Which observation is the strongest evidence of a memory leak?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What are shallow size and retained size, and how does a heap analyzer compute retained size?" level="Senior" followUp="Why might an object with a huge reachable size have a small retained size?">
+
+Shallow size is the memory of one object: header, fields and padding. Retained size is the memory that would become unreachable if that object did: the object plus everything reachable only through it. Analyzers compute it with the dominator tree. Add a super root pointing to all GC roots; object *d* dominates *x* if every path from the super root to *x* passes through *d*. Each object's immediate dominator is its parent in the tree, and the retained size is the sum of shallow sizes over the object's subtree. For the follow-up: shared objects. If most of what an object reaches is also reachable through another path (a shared catalog, cached strings), those objects are dominated by something higher up, so they don't count in its retained size, and removing it wouldn't free them.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Production memory grows slowly until the service dies. Walk me through how you'd find the cause." level="Senior" followUp="How would you recognize a class loader leak, and why doesn't raising MaxMetaspaceSize fix it?">
+
+First, confirm it's a leak: chart heap (or old generation) usage after GC over days, from the GC log or `MemoryPoolMXBean.getCollectionUsage()`. A rising floor means live data grows. Make sure `-XX:+HeapDumpOnOutOfMemoryError` and `HeapDumpPath` are set so the next failure leaves evidence. Then find what grows: two `jcmd GC.class_histogram` snapshots some time apart, diffed, reading past `byte[]` and `String` to the first application class. A JFR recording with `OldObjectSample` and `path-to-gc-roots=true` can point at candidates and their allocation sites with little overhead. Then the why: a heap dump (`jcmd GC.heap_dump`, mindful of the pause and the file containing user data), opened in an analyzer; sort the dominator tree by retained size and take the path to GC roots of a suspicious object, excluding weak and soft references. Fix the path (remove, expire, bound, unregister) and verify the post-GC floor flattens. Follow-up: Metaspace grows by a similar amount per redeploy, the unloaded-class count stays at zero, and a dump shows several instances of the same application loader class. The cause is a reachable old loader (for example via `DriverManager`, a `ThreadLocal` value on a server thread, or a thread the app started), so more Metaspace only delays the failure.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Fix Rahul's cache, and prove it">
+
+Rahul's renderer is the first map in `WeakCachePitfalls`: `Map<Book, RenderedPage>` with `record RenderedPage(Book book, byte[] html)`. The page template uses `page.book().isbn` to print the ISBN. (1) Explain, as a path, why no entry is ever removed. (2) Change the value type so entries can be removed and the template still has the ISBN. (3) What output line proves the fix?
+
+<Hint n={1}>Start at the map. Follow the arrows to a value, and from the value to its key. Is that path strong?</Hint>
+
+<Hint n={2}>The template needs the ISBN, a `String`, not the `Book`. Which of the program's other two maps stores exactly that?</Hint>
+
+<Solution>
+
+(1) **`pages` (strongly held by `main`) → internal table → entry → value `RenderedPage` (strong) → field `book` → the key.** The map's own value is a strong path to the key, so the entry's weak reference is never cleared and the entry is never expunged. (2) Store only what the page needs: `record RenderedHtml(String isbn, byte[] html)`, filled with `new RenderedHtml(book.isbn, html)`. Now nothing in the value points back to the `Book`. (Wrapping the value in a `WeakReference` also works, but then the value can disappear while the key is still in use.) (3) The verified run shows both versions side by side: `value refers to its key: 1000 entries left` for Rahul's version, and `value doesn't refer to key: 0 entries left` for the fixed one, after the same GCs.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`DriverManager.registerDriver(driver);   // in BookshelfApp's constructor, version 17`}>
+
+1. **Language:** `driver` is a `BookshelfDriver` whose class was defined by the deployment's own `AppLoader "bookshelf-v17"`. `DriverManager` was defined by the platform class loader and lives as long as the JVM.
+2. **Heap:** `registerDriver` wraps the driver in a `DriverInfo` and adds it to the static `CopyOnWriteArrayList registeredDrivers`: new arrows from a long-lived static to the app's object.
+3. **Graph:** driver → its `Class` → its defining loader → `ClassLoader.classes` → every class of version 17 → all their static fields.
+4. **GC:** on undeploy, the container drops its references, but every collection still finds this path from `DriverManager`'s class. Nothing of version 17 is unloaded; its Metaspace stays.
+5. **Detection:** heap dump shows two or more `AppLoader` instances; the path to GC roots of an old one runs through `DriverManager.registeredDrivers`. Metaspace after GC grows per redeploy; unloaded class count stays at zero.
+6. **Fix:** the app calls `DriverManager.deregisterDriver(driver)` in its own shutdown code. A container calling it instead gets `SecurityException` in JDK 21.
+
+</TraceThisLine>
+
+<Summary>
+
+- Finding a leak is a workflow: **heap after GC** (is live data growing?) → **class histogram diffs** (what grows?) → **heap dump** (why: path to GC roots; who owns it: dominator tree and retained size) → measure again.
+- A **heap dump** (HPROF) holds roots, classes with statics, instances and arrays, including every value. `-XX:+HeapDumpOnOutOfMemoryError` takes one at the first OOM; `jcmd GC.heap_dump` on demand (full GC first unless `-all`).
+- **Retained size** = the object's subtree in the **dominator tree**; shared objects belong to their closest common dominator. The real run confirmed it to the byte.
+- **WeakHashMap** weakens only keys: values that refer to their keys keep every entry; interned or cached keys never go; fresh keys go too soon.
+- **Class loader leaks:** object → class → loader → all classes, statics and Metaspace. Registries (`DriverManager`), `ThreadLocal` values on server threads and stray threads keep old deployments alive; the app must clean up from its own code.
+- **JFR `OldObjectSample`** samples slow-path allocations, keeps live ones and can report paths to GC roots (`path-to-gc-roots=true`) cheaply.
+
+</Summary>
+
+</Layer>

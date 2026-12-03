@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reference-types/SoftRefWindow.java",
+  "command": "java -Xmx64m -XX:SoftRefLRUPolicyMSPerMB=10 SoftRefWindow.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:34:57.322Z",
+  "exitCode": 0,
+  "stdout": "t=   9 ms  GC: idle kept    used kept    (next allowance about 58 MB free x 10 ms = 580 ms)\nt= 229 ms  GC: idle kept    used kept    (next allowance about 58 MB free x 10 ms = 580 ms)\nt= 446 ms  GC: idle kept    used kept    (next allowance about 58 MB free x 10 ms = 580 ms)\nt=1462 ms  GC: idle kept    used kept    (next allowance about 58 MB free x 10 ms = 580 ms)\nt=1468 ms  GC: idle cleared used kept    (next allowance about 59 MB free x 10 ms = 590 ms)\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the allowed idle time depends on heap use at the last GC; sleeps and GC timing vary"
+}

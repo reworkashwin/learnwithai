@@ -11,6 +11,14 @@ In one week, Bookshelf's team gets four bug reports that nobody can explain at f
 
 </Scenario>
 
+The initialization lesson gave you the normal case. `<clinit>` runs once, immediately before the first active use, and other threads wait. This lesson is four corners of that same rule. Each one looks like a bug.
+
+You need the corners before you trust static fields in a service. A number can depend on which class was used first. A redeployed constant can stay at the old value. A class can sit in the JAR and still fail every request. An interface can initialize earlier than the class that implements it.
+
+`ExceptionInInitializerError` is the error from the first time `<clinit>` throws. `<clinit>` is the static initializer from the previous lesson: the static field setup and the `static` blocks, gathered into one method. Priya's later message, `NoClassDefFoundError: Could not initialize class TaxRates`, is not the missing-JAR error from the loading lesson. The file was found. Initialization had already failed.
+
+An interface is a type that classes implement. The fourth report is only about when that interface's own static setup runs. Pick one report and try to explain it before you read the answer.
+
 <ThinkFirst answer={<>
 All four follow directly from the initialization rules of the previous lesson, applied to situations people rarely think about: a <strong>recursive</strong> initialization request (1), <strong>constant variables</strong> copied into other classes at compile time (2), a class left in an <strong>erroneous state</strong> after its initializer failed (3), and the special rules for <strong>interfaces</strong>, which are initialized when a non-constant field is used or a static method is called, and together with an implementing class only if they declare a non-abstract instance method, such as a default method (4).
 </>}>
@@ -39,7 +47,7 @@ How the pieces map:
 
 </Analogy>
 
-Four corners of class initialization:
+Each ticket is one corner of the procedure you already know. The table names the corner. The rest of the lesson runs it.
 
 | Case | Rule | Effect |
 |---|---|---|
@@ -161,6 +169,10 @@ Step 1 printed no "initialized" line at all. Only `new Ebook()` in step 2 initia
 </Layer>
 
 <Layer n={4} title="The rules behind each case">
+
+You have reproduced the four outcomes: order-dependent counters, a stale `int` constant, a class that fails forever after one throw, and an interface that sometimes initializes early. This part quotes the specification behind each one.
+
+A recursive request means the same thread asks to initialize a class it is already initializing, and the procedure returns at once. Erroneous means `<clinit>` failed, and the class stays failed. A non-abstract, non-static interface method is an instance method with a body, such as a default method.
 
 <Spec source={{ label: "JVMS (Java SE 21) §5.5 Initialization", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.5" }}>
 
@@ -300,6 +312,10 @@ Priya's logs were full of `NoClassDefFoundError: Could not initialize class TaxR
 
 <Layer n={7} title="How the JVM reports a failed initialization">
 
+You have seen both errors in one program. The first use threw `ExceptionInInitializerError`, and the second threw `NoClassDefFoundError` without running `<clinit>` again. This part is how the JVM fills in that second error, and which JDK versions attach the original failure.
+
+A cause is the earlier failure stored on a new error, the "Caused by" line. The specification requires the wrap and the erroneous state, and it does not say what the later message must contain.
+
 <SpecVsImpl>
 <Spec>
 
@@ -324,6 +340,10 @@ On OpenJDK 11.0.31 the second attempt's cause is `null`: the only way to find th
 </Layer>
 
 <Layer n={8} title="Under the hood: interfaces and the initialization procedure">
+
+You already saw the split. `new Ebook()` initialized `Discounted` first, and `new Book()` did not initialize `Priced`. This part says why a method body changes that, and then lays out every initialization state.
+
+A default method is an instance method with a body, declared in an interface. A private instance method has a body of its own, and it is not static. The test below asks whether the JVM cares about the word `default`, or about any non-static method that has a body.
 
 ### Why instance methods with a body change the rule
 

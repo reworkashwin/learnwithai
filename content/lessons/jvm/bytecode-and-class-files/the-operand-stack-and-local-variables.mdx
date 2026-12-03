@@ -8,6 +8,14 @@ There's no exception and no warning. To find out where a positive times a positi
 
 </Scenario>
 
+There is no exception in Gowtham's report. The method returns a number, and that number is negative.
+
+This lesson is about the moment of that multiplication. One Java line becomes a handful of small steps. The two numbers have to sit somewhere while those steps run.
+
+You need those steps now. You can already read a class file and a `javap` listing. You have not yet watched one instruction pick up `width` and `height`.
+
+In the last lesson, each method's Code attribute recorded two sizes, `stack` and `locals`. Here those two numbers become the workspace of a running method.
+
 <ThinkFirst answer={<>
 Inside the JVM, every running method has its own small workspace (a <strong>frame</strong>) with two parts: numbered <strong>slots</strong> for its variables, and a little <strong>stack</strong> of values being worked on. To multiply, the JVM copies <code>width</code> and <code>height</code> from their slots onto the stack, multiplies the top two values, leaves the result on the stack, and then stores it into <code>a</code>'s slot. Four tiny instructions for one line. This lesson lets you run them yourself.
 </>}>
@@ -117,6 +125,8 @@ Let's execute `area(5, 3)` one instruction at a time. Slots are written `[width,
 </Step>
 <Step title="5: iconst_1, 6: iadd → stack 16">
 
+An **opcode** is the name of one instruction, such as `iconst_1`. The **constant pool** is the class file's numbered table of names and fixed values.
+
 **What:** push the constant 1 (built into the opcode), then pop two values and push the sum. **Why:** `a + 1`. **What changed:** stack `15, 1`, then `16`. **Notice:** small constants don't need a slot or the constant pool.
 
 </Step>
@@ -132,6 +142,14 @@ Notice `stack=2, locals=3` in the header: `javac` worked out that this method ne
 </Layer>
 
 <Layer n={4} title="The parts of a frame">
+
+You have just run `area(5, 3)`. Slot 0 held `width`, slot 1 held `height`, slot 2 became `a`, and the operand stack never held more than two numbers.
+
+This part is the rule book for that picture. It is the JVM specification. The workspace is the same one you just stepped. The text states the rules every method follows.
+
+A **stack frame** is that workspace for one call. You already used one, under that name, in Layer 2. The specification adds a piece the stepper did not draw: a reference to the run-time constant pool of this class, the numbered table the method's instructions point into.
+
+The header values `stack` and `locals` are fixed when `javac` compiles the method. The JVM builds a frame of exactly those sizes when the method is called.
 
 <Spec source={{ label: "JVMS (Java SE 21) §2.6 Frames", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6" }}>
 
@@ -252,6 +270,12 @@ Then type your own arguments, for example `factorial(13)` to watch the overflow 
 
 <Layer n={6} title="Java variables, types and calls, as the JVM sees them">
 
+You can step a method now. A load copies a slot onto the operand stack. Arithmetic pops values and pushes a result. A call pushes a new frame.
+
+This part ties those instructions back to Java you already write: a variable's name, a `byte`, a parameter, and `i++`.
+
+The third bullet is the one that surprises people. Inside a frame, `boolean`, `byte`, `char`, and `short` are handled as `int`. The bullet gives the language rule, then the JVM rule.
+
 - **A variable is just a slot number.** `width` becomes "slot 0". The names exist only in the optional `LocalVariableTable` for debuggers (that's how the stepper can label slots).
 - **Types are in the instructions.** `iload`, `iadd` and `ireturn` work on `int`; `lload`/`ladd` on `long`; `aload`/`astore` on references; `dload` on `double`. The verifier checks that an `iadd` only ever sees two ints.
 - **`boolean`, `byte`, `char` and `short` are ints in a frame.** In Java, `byte b = 1; b + b` has type `int` because of **numeric promotion** (JLS §5.6, Numeric Contexts): both operands are widened to `int` before the addition. The JVM matches that rule: there's no `badd`. JVMS §2.11.3: *"There is no direct support for integer arithmetic on values of the byte, short, and char types (§2.11.1), or for values of the boolean type; those operations are handled by instructions operating on type int."*
@@ -269,6 +293,10 @@ Then type your own arguments, for example `factorial(13)` to watch the overflow 
 <Layer n={7} title="Frames on the thread's stack, and the JIT's view">
 
 Frames live on the **JVM stack** of the thread that's running them; each thread has its own. Recursion makes this visible: `factorial(5)` needs five frames at once, `factorial(5000)` needs five thousand, and a deep enough recursion runs out of stack space and throws `StackOverflowError`. The Runtime data areas chapter measures exactly that.
+
+This part splits that description from one JVM's machinery. The specification says what results the frame must produce. HotSpot may keep the values in a faster way, as long as those results stay the same.
+
+The **interpreter** runs the bytecode one instruction at a time. The **JIT** is HotSpot's compiler. It later turns a hot method into machine code for the CPU. The operand stack is how the bytecode describes the arithmetic. The CPU itself uses registers.
 
 <SpecVsImpl>
 <Spec>
@@ -288,6 +316,10 @@ HotSpot's **template interpreter** follows the model closely: the operand stack 
 <Layer n={8} title="Under the hood: two-slot longs, max_stack and compact encodings">
 
 ### long and double take two slots
+
+An `int` in `area` used one slot. A `long` does not fit in one slot of the size the specification uses, so it takes two. A `double` does the same, in the local variables and on the operand stack.
+
+`bigProduct(int x, long y)` is the example. Read `locals=5` and `stack=4` in the header against the listing. The paragraphs under it give the specification's reason.
 
 <Bytecode src="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables/StackMachine.java" method="static long bigProduct(" />
 

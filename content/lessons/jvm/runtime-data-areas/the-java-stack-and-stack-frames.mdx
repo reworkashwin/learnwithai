@@ -10,6 +10,12 @@ Her colleague Rahul suggests: *"Just give it more stack, add `-Xss16m`."* Meera 
 
 </Scenario>
 
+The overview lesson gave each thread a private stack, and a stack overflow killed only that thread. This lesson asks what is actually piled on that stack, and why the pile has a ceiling.
+
+A stack trace is the list Java prints when something fails. Each line is one method that was waiting. `StackOverflowError` means the pile is taller than that thread is allowed to make it. `-Xss` is the startup flag that sets the allowed height.
+
+Each line of Meera's trace is one stack frame. A stack frame is the memory for a single method call that has started and has not finished yet. 1,024 lines means 1,024 of those calls were still in progress, not 1,024 different methods.
+
 <ThinkFirst answer={<>
 The trace is missing the bottom of the stack because <strong>HotSpot records at most 1,024 frames in a stack trace by default</strong>. The thread had many more frames than that; the trace kept only the newest 1,024. You'll verify that number, and the flag that controls it, in Layer 7.
 
@@ -22,7 +28,11 @@ Two questions: why might the stack trace stop at a suspiciously round 1,024 line
 
 ### What you already know, and what's missing
 
-In the bytecode chapter you looked inside **one** frame: its local variable slots and its operand stack, and you watched `factorial(3)` create three frames. This lesson looks at the thing that holds all the frames: the thread's **stack**. You'll learn:
+In the bytecode chapter you looked inside one method call, and you watched `factorial(3)` build a tower of three calls. This lesson looks at the pile that holds every call: the thread's stack.
+
+A local variable is a named slot that belongs to one call. The operand stack is a scratch space in the same call, where a value waits for the next bytecode instruction. You used both in that chapter. The new question here is how the pile grows, and what happens when it cannot grow any more.
+
+You'll learn:
 
 - how frames are pushed and popped as methods call and return, or throw;
 - what a stack trace really is, and how to read the stack while your program runs;
@@ -139,7 +149,7 @@ What the real run shows:
 
 ### Recursion: the same method, many frames
 
-A recursive method is a method that calls itself. Each call gets its **own** frame with its own local variables, even though it's the same code. This program counts the shelves in a small category tree, printing the number of frames on the stack each time it enters a category:
+Sometimes a method calls itself, the way `importCategory` calls `importCategory` for each child. That is recursion. Each call still gets its **own** frame, with its own local variables, even though the code is the same. This program counts the shelves in a small category tree, printing the number of frames on the stack each time it enters a category:
 
 <CodeExample src="jvm/runtime-data-areas/the-java-stack-and-stack-frames/CategoryTree.java" output />
 
@@ -156,6 +166,12 @@ The indentation of the output *is* the stack. Entering a child adds a frame (2 �
 </Layer>
 
 <Layer n={4} title="What the specification says a JVM stack is">
+
+You have watched frames get pushed, popped, and thrown away, and you have read them with `StackWalker`. This part is the specification's contract for that pile: what a JVM must guarantee, and what it may do differently.
+
+The heap is the shared area where objects live. The quote below even allows frames to be stored there. A reference is a value that points at something, rather than holding a copy of it.
+
+The operand stack is the scratch space inside a frame. A value in the middle of a calculation waits there. Those waiting values are the partial results the quote mentions.
 
 <Spec source={{ label: "JVMS (Java SE 21) §2.5.2 Java Virtual Machine Stacks", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2" }}>
 
@@ -384,6 +400,10 @@ In the simulator below, choose the preset **"A real copy vs an alias"** and step
 
 <Layer n={6} title="Returns, exceptions and recursion, as the JVM defines them">
 
+You have already walked a normal return, an exception, and a recursive tree, one frame at a time. This part is the rule behind those walks, in the specification's words.
+
+When a method returns, the caller must continue exactly where it paused, with its own local variables still intact. The operand stack of the caller is where the returned value is placed, ready for the next instruction. That is the sentence the specification is about to state.
+
 ### A normal return
 
 <Spec source={{ label: "JVMS (Java SE 21) §2.6.4 Normal Method Invocation Completion", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6.4" }}>
@@ -446,6 +466,10 @@ Then the recursion is correct but can still run out of stack. A category chain a
 
 <Layer n={7} title="How big is the stack? What HotSpot does">
 
+You know a stack can overflow, and you know Meera's trace stopped at 1,024 lines. This part is HotSpot's answer to both: how big the stack is, and who chose 1,024.
+
+HotSpot is the JVM in OpenJDK. For an ordinary Java thread it uses one operating-system stack of a fixed size. `-Xss` sets that size. The next boxes separate what the specification allows from what HotSpot actually does.
+
 <SpecVsImpl>
 <Spec source={{ label: "JVMS (Java SE 21) §2.5.2", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.2" }}>
 
@@ -498,7 +522,7 @@ Notice also the last line of `Overflow`'s output: `main` caught the `StackOverfl
 
 ### Frames and garbage collection
 
-Live frames keep the objects their slots refer to reachable; the "Stack vs heap with real code" lesson and the garbage collection chapter go further.
+The garbage collector is the part of the JVM that frees an object once nothing still in use can reach it. A frame that is still on the stack counts as "in use" for every object its slots point at. So a live frame keeps those objects alive. The "Stack vs heap with real code" lesson and the garbage collection chapter go further.
 
 ### JIT-compiled frames: one physical frame, several Java frames
 
@@ -516,6 +540,10 @@ When HotSpot's JIT compiler compiles a hot method, it often **inlines** the meth
 </Layer>
 
 <Layer n={8} title="Under the hood: frame layout and overflow detection in HotSpot">
+
+You know a frame holds local variables and an operand stack, and you know HotSpot gives each thread one native stack. This part shows the real layout of one interpreted frame, and how HotSpot notices that the stack is about to overflow.
+
+An interpreted frame is the frame the bytecode interpreter builds, before a hot method is turned into machine code. The bytecode pointer is HotSpot's record of which instruction that frame is on. The source comment below names every slot. Read it as a labeled diagram. You do not have to memorize the names.
 
 ### What a real interpreted frame contains
 

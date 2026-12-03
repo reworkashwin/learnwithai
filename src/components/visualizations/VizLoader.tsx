@@ -15,6 +15,7 @@ const REGISTRY: Record<string, React.ComponentType<VizProps>> = {
   "object-creation": dynamic(() => import("./object-creation/ObjectCreationViz"), { ssr: false, loading: Loading }),
   "gc-algorithms": dynamic(() => import("./gc-algorithms/GcAlgorithmsViz"), { ssr: false, loading: Loading }),
   "gc-generational": dynamic(() => import("./gc-generational/GcGenerationalViz"), { ssr: false, loading: Loading }),
+  "reference-types": dynamic(() => import("./reference-types/ReferenceTypesViz"), { ssr: false, loading: Loading }),
   "bytecode-stepper": dynamic(() => import("./bytecode/BytecodeViz"), { ssr: false, loading: Loading }),
   hashmap: dynamic(() => import("./hashmap/HashMapViz"), { ssr: false, loading: Loading }),
   "jvm-memory": dynamic(() => import("./jvm-memory/JvmMemoryViz"), { ssr: false, loading: Loading }),

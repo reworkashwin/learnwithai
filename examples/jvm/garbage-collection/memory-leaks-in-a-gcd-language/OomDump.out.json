@@ -3,9 +3,9 @@
   "command": "java -Xmx32m -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/bookshelf-oom.hprof OomDump.java",
   "javaVersion": "21.0.11",
   "javaVendor": "Homebrew",
-  "verifiedAt": "2026-12-02T03:31:40.899Z",
+  "verifiedAt": "2026-12-02T10:34:47.598Z",
   "exitCode": 0,
-  "stdout": "java.lang.OutOfMemoryError: Java heap space\nDumping heap to /tmp/bookshelf-oom.hprof ...\nHeap dump file created [37492309 bytes in 0.013 secs]\nCaught: java.lang.OutOfMemoryError: Java heap space after 2907 audit entries\n/tmp/bookshelf-oom.hprof exists: true, 37.5 MB\n",
+  "stdout": "java.lang.OutOfMemoryError: Java heap space\nDumping heap to /tmp/bookshelf-oom.hprof ...\nHeap dump file created [37593539 bytes in 0.028 secs]\nCaught: java.lang.OutOfMemoryError: Java heap space after 2916 audit entries\n/tmp/bookshelf-oom.hprof exists: true, 37.6 MB\n",
   "stderr": "",
   "nondeterministic": true,
   "nondeterministicReason": "the dump's size and the time it took change between runs"

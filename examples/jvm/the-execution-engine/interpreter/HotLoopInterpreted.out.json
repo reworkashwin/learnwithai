@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-execution-engine/interpreter/HotLoopInterpreted.java",
+  "command": "javac HotLoopInterpreted.java   (JDK 21.0.11)\n$ java -Xint -XX:+PrintCompilation -cp <classes> HotLoopInterpreted | grep -E 'HotLoopInterpreted::|^\\d+$'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T05:42:14.689Z",
+  "exitCode": 0,
+  "stdout": "28000000\n",
+  "stderr": "",
+  "nondeterministic": false
+}

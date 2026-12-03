@@ -103,7 +103,7 @@ export default async function LessonPage({ params }: Params) {
                   {lesson.objectives.map((o) => (
                     <li key={o} className="flex gap-2.5">
                       <span className="mt-[9px] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
-                      {o}
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{o}</span>
                     </li>
                   ))}
                 </ul>

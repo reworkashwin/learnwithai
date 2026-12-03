@@ -6,6 +6,14 @@ Meera is adding e-books to Bookshelf. She writes `class Ebook extends Book` and 
 
 </Scenario>
 
+An **override** means a subclass writes its own version of a method the parent class already has. `Ebook` wrote its own `price()`, so an e-book can be priced differently from a paper `Book`.
+
+This lesson is about method calls once they are bytecode. Some calls are fixed when you compile. Others depend on the real object. That object sits on the **operand stack**, the scratch pile of the current method, which you used in the last lesson.
+
+You need the difference now. Earlier listings already showed `invokestatic` and `invokevirtual`, with no reason yet for the two names.
+
+In the last lesson, `factorial` called itself with `invokestatic`, and each call got its own **stack frame**, the workspace of one running method. Here you learn why that call was `invokestatic`, and why `b.price()` is a different instruction.
+
 <ThinkFirst answer={<>
 <code>javac</code> only decides <em>which method signature</em> is called (<code>price()</code>, declared in <code>Book</code>). It writes an <code>invokevirtual Book.price</code> instruction. Which <em>implementation</em> runs is decided by the JVM <strong>every time the instruction executes</strong>, by looking at the actual class of the object on the stack. That's why code compiled years ago can call methods of a class written today.
 </>}>
@@ -29,10 +37,18 @@ A hospital rota says *"Ward 3: on-call doctor, 9 pm."* Whoever wrote the rota de
 
 Every Java method call involves two decisions:
 
+The **constant pool** is the class file's numbered table of names. The call instruction stores a number. The pool stores the class, the method name, and the types.
+
 1. **At compile time, `javac` chooses the method signature**: its name, parameter types and the class or interface where it was found. It picks one of the **invoke instructions** and writes a symbolic reference such as `Book.price:()I` into the constant pool.
 2. **At run time, the JVM chooses the implementation**: for most calls it looks at the actual class of the object (the *receiver*) and runs that class's version. This is **<Term id="dynamic-dispatch">dynamic dispatch</Term>**, and it's how polymorphism works.
 
-There are five invoke instructions, and each one tells the JVM how much run-time choosing is needed:
+There are five invoke instructions, and each one tells the JVM how much run-time choosing is needed.
+
+Two words in the last row will be new.
+
+A **call site** is one call instruction sitting in a method.
+
+A **bootstrap method** is a JDK method that `invokedynamic` asks for a decision, the first time that site runs. The next lesson opens that instruction. The name is enough here.
 
 | Instruction | Used for | Chooses at run time? |
 |---|---|---|
@@ -55,7 +71,7 @@ There are five invoke instructions, and each one tells the JVM how much run-time
 
 <CodeExample src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Calls.java" output />
 
-The output `42 Ebook 20 20 1 42` already shows dispatch: `b.price()` printed **20**, the `Ebook` price (400 / 10 / 2), not 40. Here is `main`, from real `javap` output, with the seven invokes discussed below highlighted. One reading tip: in a descriptor like `price:()I`, the `()` means "no parameters" and the `I` after it means "returns `int`".
+The output `42 Ebook 20 20 1 42` already shows dispatch: `b.price()` printed **20**, the `Ebook` price (400 / 10 / 2), not 40. Here is `main`, from real `javap` output, with the seven invokes discussed below highlighted. One reading tip before that listing. A **descriptor** is the short code for the parameter types and the return type. In `price:()I`, the `()` means no parameters, and the `I` after it means the return type is `int`.
 
 <Bytecode src="jvm/bytecode-and-class-files/method-invocation-bytecodes/Calls.java" cls="Calls" method="void main(" highlight="4,9,12,17,25,30,32" />
 
@@ -103,6 +119,12 @@ And inside `Ebook`, both uses of `super` compile to `invokespecial`:
 </Layer>
 
 <Layer n={4} title="How the JVM finds the method">
+
+You have seen five call instructions in one `main`. You have seen `invokevirtual Book.price` run `Ebook.price`.
+
+This part is the two beats inside that story. First the JVM turns the name in the constant pool into a real method. Then, for `invokevirtual` and `invokeinterface`, it picks the version that matches the object's class.
+
+**Resolve** means the first beat: load the class if it is needed, find the named method, and check access. **Select** means the second beat: choose the implementation for this object's class. The paragraph below says when HotSpot does the first beat. The specification says how the second beat must go.
 
 Before an invoke instruction can run, the JVM **resolves** its symbolic reference (`Calls$Book.price:()I`): it loads the class if needed, finds a matching method and checks access rules. <Fidelity level="impl" label="HotSpot (OpenJDK 21)" /> HotSpot does this **lazily**: the first time an instruction that uses that constant-pool entry runs (the result is cached per entry, so other instructions using the same entry don't resolve it again). The specification allows either lazy or eager resolution, but fixes *where* errors appear: JVMS §5.4, *"Whichever strategy is followed, any error detected during resolution must be thrown at a point in the program that (directly or indirectly) uses a symbolic reference to the class or interface."* Then, for `invokevirtual` and `invokeinterface`, the JVM **selects** the implementation for the receiver's actual class on every call.
 
@@ -159,6 +181,12 @@ Overload resolution uses **declared (static) types** at compile time (JLS §15.1
 
 <Layer n={6} title="Java features, translated to invokes">
 
+You have watched each invoke in `main`. You have also seen an overload frozen into a descriptor, while an override stays open until the call runs.
+
+This part is the pocket list. A line of Java is on the left. The instruction `javac` writes is on the right.
+
+Nothing in the list is a new kind of call. It is the same five instructions, matched to code you type. The notes under the table are two consequences that show up in real projects: a method that cannot be overridden, and a missing method after a library upgrade.
+
 | Java code | Instruction |
 |---|---|
 | `Math.max(a, b)`, `twice(21)` | `invokestatic` |
@@ -185,7 +213,11 @@ Two more consequences of "javac fixes the signature":
 
 <Layer n={7} title="Making dispatch fast in HotSpot">
 
-The JVMS defines *what* gets selected, not *how*. A naive search of the class hierarchy on every call would be slow, so HotSpot uses several techniques.
+You already know which method must be selected. The receiver's class comes first, then its parents, then a default method when that is the only match.
+
+A walk of that chain on every call would be slow. This part is how HotSpot makes the same choice quickly. The selected method does not change. The way it is found does.
+
+A **vtable** is a list of methods built for one class when the class is linked. `invokevirtual` can load an entry from that list instead of searching. An **itable** is the matching idea for a call through an interface, with a short lookup first, because one class can implement many interfaces. The bullets and the sketch say how the entry is chosen.
 
 <SpecVsImpl>
 <Spec>

@@ -1,0 +1,152 @@
+{
+  "id": "reference-process-pending",
+  "file": "java/lang/ref/Reference.java",
+  "from": 241,
+  "to": 275,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ref/Reference.java#L241-L275",
+  "rows": [
+    {
+      "line": 241,
+      "text": "private static void processPendingReferences() {"
+    },
+    {
+      "line": 242,
+      "text": "    // Only the singleton reference processing thread calls"
+    },
+    {
+      "line": 243,
+      "text": "    // waitForReferencePendingList() and getAndClearReferencePendingList()."
+    },
+    {
+      "line": 244,
+      "text": "    // These are separate operations to avoid a race with other threads"
+    },
+    {
+      "line": 245,
+      "text": "    // that are calling waitForReferenceProcessing()."
+    },
+    {
+      "line": 246,
+      "text": "    waitForReferencePendingList();"
+    },
+    {
+      "line": 247,
+      "text": "    Reference<?> pendingList;"
+    },
+    {
+      "line": 248,
+      "text": "    synchronized (processPendingLock) {"
+    },
+    {
+      "line": 249,
+      "text": "        pendingList = getAndClearReferencePendingList();"
+    },
+    {
+      "line": 250,
+      "text": "        processPendingActive = true;"
+    },
+    {
+      "line": 251,
+      "text": "    }"
+    },
+    {
+      "line": 252,
+      "text": "    while (pendingList != null) {"
+    },
+    {
+      "line": 253,
+      "text": "        Reference<?> ref = pendingList;"
+    },
+    {
+      "line": 254,
+      "text": "        pendingList = ref.discovered;"
+    },
+    {
+      "line": 255,
+      "text": "        ref.discovered = null;"
+    },
+    {
+      "line": 256,
+      "text": ""
+    },
+    {
+      "line": 257,
+      "text": "        if (ref instanceof Cleaner) {"
+    },
+    {
+      "line": 258,
+      "text": "            ((Cleaner)ref).clean();"
+    },
+    {
+      "line": 259,
+      "text": "            // Notify any waiters that progress has been made."
+    },
+    {
+      "line": 260,
+      "text": "            // This improves latency for nio.Bits waiters, which"
+    },
+    {
+      "line": 261,
+      "text": "            // are the only important ones."
+    },
+    {
+      "line": 262,
+      "text": "            synchronized (processPendingLock) {"
+    },
+    {
+      "line": 263,
+      "text": "                processPendingLock.notifyAll();"
+    },
+    {
+      "line": 264,
+      "text": "            }"
+    },
+    {
+      "line": 265,
+      "text": "        } else {"
+    },
+    {
+      "line": 266,
+      "text": "            ref.enqueueFromPending();"
+    },
+    {
+      "line": 267,
+      "text": "        }"
+    },
+    {
+      "line": 268,
+      "text": "    }"
+    },
+    {
+      "line": 269,
+      "text": "    // Notify any waiters of completion of current round."
+    },
+    {
+      "line": 270,
+      "text": "    synchronized (processPendingLock) {"
+    },
+    {
+      "line": 271,
+      "text": "        processPendingActive = false;"
+    },
+    {
+      "line": 272,
+      "text": "        processPendingLock.notifyAll();"
+    },
+    {
+      "line": 273,
+      "text": "    }"
+    },
+    {
+      "line": 274,
+      "text": "}"
+    },
+    {
+      "line": 275,
+      "text": ""
+    }
+  ]
+}

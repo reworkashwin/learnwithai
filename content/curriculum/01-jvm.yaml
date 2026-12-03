@@ -1031,7 +1031,7 @@ chapters:
       - code: L1
         slug: why-automatic-memory-management
         title: Why automatic memory management
-        status: review
+        status: complete
         estMinutes: 40
         javaVersion: "21"
         versionSensitive: true
@@ -1073,7 +1073,7 @@ chapters:
       - code: L2
         slug: gc-roots-and-reachability-analysis
         title: GC roots and reachability analysis
-        status: review
+        status: complete
         estMinutes: 50
         javaVersion: "21"
         versionSensitive: true
@@ -1117,7 +1117,7 @@ chapters:
       - code: L3
         slug: core-algorithms
         title: Core algorithms
-        status: review
+        status: complete
         estMinutes: 55
         javaVersion: "21"
         versionSensitive: true
@@ -1283,7 +1283,7 @@ chapters:
       - code: L7
         slug: zgc-and-low-latency-collection
         title: ZGC and low-latency collection
-        status: review
+        status: complete
         depth: deep-dive
         estMinutes: 60
         javaVersion: "21"
@@ -1334,7 +1334,7 @@ chapters:
       - code: L8
         slug: reading-gc-logs-and-choosing-a-collector
         title: Reading GC logs and choosing a collector
-        status: review
+        status: complete
         estMinutes: 55
         javaVersion: "21"
         versionSensitive: true
@@ -1377,27 +1377,97 @@ chapters:
           - { label: "HotSpot (jdk-21.0.11-ga): arguments.cpp set_heap_size", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/arguments.cpp#L1537-L1601", kind: source }
           - { label: "HotSpot (jdk-21.0.11-ga): gcTraceTime.cpp (pause line, CPU times)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gcTraceTime.cpp#L50-L99", kind: source }
           - { label: "HotSpot (jdk-21.0.11-ga): g1HeapTransition.cpp (region transitions)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1HeapTransition.cpp#L133-L170", kind: source }
-          - { label: "HotSpot (jdk-21.0.11-ga): g1YoungCollector.cpp (young pause name)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1YoungCollector.cpp#L78-L86", kind: source }
       - code: L9
         slug: memory-leaks-in-a-gcd-language
         title: Memory leaks in a GC'd language
-        status: planned
+        status: review
+        estMinutes: 60
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Run the production leak workflow (heap after GC, class histogram diffs, heap dump, verify the fix) with jcmd GC.heap_dump, -XX:+HeapDumpOnOutOfMemoryError and the MXBean equivalents.
+          - Explain shallow size, retained size, dominators and the dominator tree, compute them for a real object graph, and explain how an analyzer finds a path to GC roots in an HPROF file.
+          - Explain why a WeakHashMap keeps entries whose values refer to their keys, or whose keys are interned or cached, and fix it.
+          - Trace a class loader leak after redeploys (a registered JDBC driver, a ThreadLocal value on a server thread) to its path, and explain why the application itself must clean up.
+          - Detect a leak over time with old-generation-after-GC trends, histogram diffs and JFR OldObjectSample with paths to GC roots, and weigh each tool's cost.
         outline:
           - Builds on C5 L5 (leak = forgotten path; listener, inner-class and ThreadLocal examples); go deeper, don't repeat
           - Production heap-dump workflow (Eclipse MAT, retained size, dominator tree, path to GC roots)
           - WeakHashMap and weak-cache pitfalls (values referencing keys)
           - Classloader leaks in containers and on redeploy
           - Detecting leaks over time (heap after GC, class histogram diffs, JFR OldObjectSample) (forward M15 heap dumps)
+        prerequisites:
+          - jvm/objects-inside-the-jvm/references-and-reachability
+          - jvm/runtime-data-areas/method-area-and-metaspace
+          - jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need
+          - jvm/garbage-collection/gc-roots-and-reachability-analysis
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+        related:
+          - jvm/objects-inside-the-jvm/object-memory-layout
+          - jvm/garbage-collection/reference-types
+          - collections/other-maps/weakhashmap
+          - production/jvm-production-troubleshooting/heap-dumps-and-memory-leak-investigation
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [heap-dump, dominator-tree, classloader-leak]
+        sources:
+          - { label: "Java SE 21 API: java.util.WeakHashMap (implementation note)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/WeakHashMap.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.management.MemoryPoolMXBean.getCollectionUsage", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/MemoryPoolMXBean.html", kind: docs }
+          - { label: "Java SE 21 API: com.sun.management.HotSpotDiagnosticMXBean.dumpHeap", url: "https://docs.oracle.com/en/java/javase/21/docs/api/jdk.management/com/sun/management/HotSpotDiagnosticMXBean.html", kind: docs }
+          - { label: "JDK 21 jcmd manual (GC.heap_dump, GC.class_histogram, JFR.dump path-to-gc-roots)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html", kind: docs }
+          - { label: "JDK 21 java manual (-XX:+HeapDumpOnOutOfMemoryError, -XX:HeapDumpPath)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "JLS (Java SE 21) §12.7 Unloading of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.7", kind: spec }
+          - { label: "HotSpot (jdk-21.0.11-ga): heapDumper.cpp (HPROF format, sticky class roots)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/services/heapDumper.cpp#L68-L75", kind: source }
+          - { label: "OpenJDK (jdk-21.0.11-ga): DriverManager.deregisterDriver and isDriverAllowed", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.sql/share/classes/java/sql/DriverManager.java#L394-L408", kind: source }
+          - { label: "OpenJDK (jdk-21.0.11-ga): ClassLoader.classes, WeakHashMap.expungeStaleEntries", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/util/WeakHashMap.java#L328-L355", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): JFR leak profiler (jfrAllocationTracer.cpp, objectSampler.cpp, jfrOptionSet.cpp)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/jfr/leakprofiler/sampling/objectSampler.cpp#L217-L262", kind: source }
+          - { label: "Cooper, Harvey, Kennedy: A Simple, Fast Dominance Algorithm (2001)", url: "https://www.cs.tufts.edu/comp/150FP/archive/keith-cooper/dom14.pdf", kind: docs }
       - code: L10
         slug: reference-types
         title: Reference types
-        status: planned
+        status: review
+        estMinutes: 60
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - State the Java SE 21 contracts of SoftReference, WeakReference and PhantomReference (when each is cleared and enqueued) and use them with a ReferenceQueue and refersTo.
+          - Trace one object down the reachability ladder through GC cycles with and without memory pressure, including why a kept soft reference also keeps its weak and phantom references uncleared.
+          - Replace finalize() (deprecated for removal, JEP 421) with try-with-resources and a Cleaner, and spot a cleaning action that refers to its object.
+          - Explain HotSpot 21's reference processing (discovery during marking, the three phases, the Reference Handler thread) and read -Xlog:gc+phases+ref output.
+          - Predict when HotSpot clears a soft reference from the LRU policy and SoftRefLRUPolicyMSPerMB, and state the JDK 9 and JDK 16 version changes (phantom clearing, refersTo).
         outline:
           - soft, weak, phantom
           - ReferenceQueue
           - Cleaner vs deprecated finalize(). (→ WeakHashMap in M03)
         visualizations:
           - reference-types
+        prerequisites:
+          - jvm/objects-inside-the-jvm/references-and-reachability
+          - jvm/garbage-collection/gc-roots-and-reachability-analysis
+          - jvm/garbage-collection/g1
+          - jvm/garbage-collection/memory-leaks-in-a-gcd-language
+        related:
+          - jvm/runtime-data-areas/code-cache-and-direct-memory
+          - jvm/garbage-collection/zgc-and-low-latency-collection
+          - collections/other-maps/weakhashmap
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [referent, soft-reference, weak-reference, phantom-reference, reference-queue, cleaner, finalization, reference-discovery]
+        sources:
+          - { label: "Java SE 21 API: package java.lang.ref (Notification, Reachability)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.SoftReference", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/SoftReference.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.WeakReference", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/WeakReference.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.PhantomReference", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/PhantomReference.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.Reference (refersTo, isEnqueued, reachabilityFence)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Reference.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.ReferenceQueue", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/ReferenceQueue.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.ref.Cleaner", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Cleaner.html", kind: docs }
+          - { label: "Java SE 21 API: java.lang.Object.finalize", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#finalize()", kind: docs }
+          - { label: "JLS (Java SE 21) §12.6 Finalization of Class Instances", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6", kind: spec }
+          - { label: "JEP 421: Deprecate Finalization for Removal (JDK 18)", url: "https://openjdk.org/jeps/421", kind: jep }
+          - { label: "JDK-8071507: (ref) Clear phantom reference as soft and weak references do (JDK 9)", url: "https://bugs.openjdk.org/browse/JDK-8071507", kind: docs }
+          - { label: "JDK 21 java manual (-XX:SoftRefLRUPolicyMSPerMB, --finalization)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga): referenceProcessor.cpp (discovery, phases, soft-ref clock)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L182-L224", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): referencePolicy.cpp (LRUMaxHeapPolicy)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referencePolicy.cpp#L60-L87", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): g1CollectedHeap.cpp satisfy_failed_allocation", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L1024-L1068", kind: source }
+          - { label: "OpenJDK (jdk-21.0.11-ga): Reference.java (states, Reference Handler), SoftReference.java", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ref/Reference.java#L50-L82", kind: source }
   - code: C7
     slug: the-execution-engine
     title: The execution engine
@@ -1405,9 +1475,34 @@ chapters:
       - code: L1
         slug: interpreter
         title: Interpreter
-        status: planned
+        status: review
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Execute a four-instruction method by hand, naming the pc, the slots, and the operand stack after each instruction.
+          - Explain what an interpreter does, and what java -Xint changes compared with the default mixed mode.
+          - Read a PrintCompilation line well enough to tell a compiled method from an interpreted run, and match its bytecode size to javap.
+          - Separate the specification's required instruction results from HotSpot's template interpreter.
         outline:
           - How bytecode is executed instruction by instruction
+          - "-Xint versus the default mixed mode, on a real JDK 21 run"
+          - HotSpot's template interpreter and its dispatch table
+        prerequisites:
+          - jvm/bytecode-and-class-files/the-operand-stack-and-local-variables
+          - jvm/runtime-data-areas/pc-register-and-native-method-stack
+        related:
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+          - jvm/runtime-data-areas/code-cache-and-direct-memory
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [interpreter]
+        sources:
+          - { label: "JVMS (Java SE 21) Chapter 1: Introduction (implementor freedom, including translation to machine code)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.5 Run-Time Data Areas (pc register)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.6.2 Operand Stacks (iadd pops two ints and pushes the sum)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6.2", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.6.4 Normal Method Invocation Completion", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6.4", kind: spec }
+          - { label: "Java SE 21 java launcher (-Xint, -Xmixed, PrintCompilation, code cache)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot templateInterpreter.hpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/interpreter/templateInterpreter.hpp", kind: source }
       - code: L2
         slug: jit-compilation-and-tiered-compilation
         title: JIT compilation and tiered compilation

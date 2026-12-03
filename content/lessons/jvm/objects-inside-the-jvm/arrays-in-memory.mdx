@@ -10,6 +10,12 @@ They measure both on the same JVM. The `int[]` takes **4,000,016 bytes**. The `L
 
 </Scenario>
 
+You measured ordinary objects in the previous lesson: a header, then fields, then padding so the size is a multiple of 8. An array is an object too. You do not declare its fields. Its size is chosen when the program runs, from how many elements you ask for.
+
+Priya and Gowtham stored the same million numbers and used very different amounts of memory. You need to see why before you choose `int[]` or `List<Integer>` for a large catalog. An array is one object that holds a fixed row of values. A `List<Integer>` cannot hold raw `int` values. It holds references to separate `Integer` objects, and each of those objects has its own header.
+
+A header, from the previous lesson, is the JVM's own bytes at the front of an object. Padding is the spare bytes that round a size up. This lesson adds the array's length, and the difference between storing a number and storing a reference to a number.
+
 <ThinkFirst answer={<>
 An <code>int[]</code> is <strong>one</strong> object: a small header followed by a million 4-byte values packed side by side. A <code>List&lt;Integer&gt;</code> can't hold <code>int</code>s at all; it holds <strong>references</strong>, each pointing to a separate <code>Integer</code> object that has its own 12-byte header and padding (16 bytes per <code>Integer</code> on HotSpot 21). So each number costs a 4-byte reference plus a 16-byte object: about 20 bytes instead of 4. The object count is a little under a million because small values (here 100 to 127) are shared from a built-in cache instead of being created again. This lesson measures each of those pieces.
 </>}>
@@ -20,7 +26,7 @@ Both hold the same million numbers. Why would the list be five times bigger, and
 
 ### The questions this lesson answers
 
-The <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout">object layout lesson</LessonLink> measured ordinary objects: a header, then fields. Arrays are objects too, but they have no fields you declare, and their size is chosen at run time. This lesson asks:
+The <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout">object layout lesson</LessonLink> measured ordinary objects. An array has no fields you declare, and its size is chosen at run time. The questions from Priya's measurement:
 
 - What does an array look like in memory? Where is its `length` kept?
 - Why is `int[]` so much smaller than `Integer[]` for the same numbers?
@@ -44,6 +50,10 @@ An **`int[]`** is like a **parts tray**: one long box, with the same ID card as 
 An **`Integer[]`** is like a **claim-ticket rack**: the same long box with an ID card and a slot count, but each slot holds a **claim ticket** (a reference). The numbers themselves are in separate little boxes elsewhere in the warehouse, each with its own ID card.
 
 </Analogy>
+
+Each arrow in the next picture is a compressed reference: HotSpot's 4-byte form of an object pointer, which the previous lesson measured. Read an arrow as "this slot points at another object."
+
+The mark word in the picture is the first 8 bytes of the header, the same mark word the previous lesson measured on a `Book`. The next 4 bytes are the class word, which records the array's class. The new piece, the length, is the sticker that says how many slots the array has.
 
 <Figure caption="An int[3] and an Integer[3] holding the same values on 64-bit HotSpot 21. The int[] is one 32-byte object with the values inside. The Integer[] is a 32-byte object of references, plus one 16-byte Integer object per value. Teaching picture of the layouts measured with JOL in Layer 3 and Layer 7; arrows stand for 4-byte compressed references.">
 
@@ -117,7 +127,11 @@ An ordinary object's header is 12 bytes on HotSpot 21. An array also has to reme
 
 (As in the previous lesson, the two `-Djol.skip…` options stop JOL from attaching diagnostic agents the sandbox doesn't allow, and the `grep -E` filter only removes JOL's `# WARNING` lines about that.)
 
-Read the first table, `[I` (JOL uses the JVM's name for `int[]`; Layer 6 explains these names):
+Read the first table, `[I` (JOL uses the JVM's name for `int[]`; Layer 6 explains these names).
+
+One row is an alignment gap. Alignment means the size is rounded up to a multiple of 8 bytes, and the unused bytes are padding, the same spare space you saw on an ordinary object.
+
+The class row is a compressed class word. That is the 4-byte class pointer from the previous lesson. It records which array class this object is.
 
 - **`0  8  (object header: mark)`** and **`8  4  (object header: class)`**: exactly the 12-byte header of an ordinary object. The class word points to HotSpot's description of the class `int[]`.
 - **`12  4  (array length)  3`**: the length, a 4-byte `int`, stored right in the header, in the 4 bytes that follow the compressed class word.
@@ -159,6 +173,12 @@ So with default settings: **size = 16 + length × element size, rounded up to a 
 
 <Layer n={4} title="Inside an array: the rules and HotSpot's layout">
 
+You have the measured picture. A 16-byte header, then the elements in a row, then padding out to a multiple of 8. This part separates what Java promises from the layout only HotSpot uses.
+
+Java promises that the length is fixed, that indexes start at 0, that every access is checked, and that new elements start at their default value. Java does not promise where the length is stored, or that the elements sit side by side.
+
+The next HotSpot word is the length word. It is a 4-byte count in the header, placed right after the class word. That is why the header you measured was 16 bytes, not the 12 bytes of an ordinary object.
+
 ### What the specifications fix, and what they leave open
 
 <SpecVsImpl>
@@ -174,7 +194,11 @@ The JVMS's rule for objects applies to arrays too: *"The Java Virtual Machine do
 </Spec>
 <Impl version="HotSpot (OpenJDK 21, 64-bit)" source={{ label: "HotSpot (jdk-21.0.11-ga): arrayOop.hpp", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/arrayOop.hpp#L35-L39" }}>
 
-An array is an ordinary object header (mark word + class word) followed by a 32-bit length, then all elements stored contiguously from a fixed base offset (16 bytes by default), each element taking its natural size: 1 byte for `boolean` and `byte`, 2 for `char` and `short`, 4 for `int`, `float` and compressed references, 8 for `long` and `double`.
+An array starts like any other object. It has an ordinary header: a mark word, then a class word. After that header comes a 32-bit length.
+
+The elements then sit one after another. They start at a fixed base offset, 16 bytes by default. Nothing is stored between them.
+
+Each element takes its natural size: 1 byte for `boolean` and `byte`, 2 for `char` and `short`, 4 for `int`, `float` and compressed references, 8 for `long` and `double`.
 
 </Impl>
 </SpecVsImpl>
@@ -494,6 +518,10 @@ In bytecode, one instruction does the whole nested creation:
 </Layer>
 
 <Layer n={8} title="Under the hood: header size, alignment and the maximum length">
+
+You can already compute an array's size on this JVM: 16 bytes plus the elements, rounded up to a multiple of 8. This part shows the HotSpot functions that produce that 16, and then the maximum length those functions force.
+
+Alignment, again, means a size or a starting point is rounded up to a multiple of a fixed number of bytes. Here that number is 8. HotSpot calls 8 bytes a HeapWord on a 64-bit JVM. The code rounds the header up to that multiple before the first element is allowed to start.
 
 ### How HotSpot computes the header and element offset
 

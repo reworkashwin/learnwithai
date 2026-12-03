@@ -238,3 +238,19 @@ test("validation: friendly errors for bad input; the 4-bit age limit; determinis
   for (const p of PRESETS) assert.ok(run(parseOps(p.ops)).length < 600, p.name);
   for (const p of PRESETS) for (const s of run(parseOps(p.ops))) assert.ok(s.label.length <= 40, `label too long: ${s.label}`);
 });
+
+test("cards: a dirty card is cleaned once its young referent has been promoted; promoted objects keep their age", () => {
+  const steps = run(parseOps(["new 1 long as shelf", "full gc", "threshold 1", "new 1 long as dune", "link shelf -> dune", "minor gc", "minor gc"].join("\n")));
+  const linked = steps.find((s) => s.label === "link shelf -> dune")!.state;
+  const holder = linked.roots.find((r) => r.name === "shelf")!.ids[0]!;
+  const dune = linked.roots.find((r) => r.name === "dune")!.ids[0]!;
+  assert.ok(linked.dirty.includes(holder), "card dirty after the old -> young store");
+  const afterFirst = steps.find((s) => s.label.startsWith("GC(1)") && s.label.includes("new threshold"))!.state;
+  assert.equal(afterFirst.objects.find((o) => o.id === dune)!.space !== "old", true, "still young after its first GC (age 1)");
+  assert.ok(afterFirst.dirty.includes(holder), "card stays dirty while the referent is young");
+  const end = steps.at(-1)!.state;
+  const d = end.objects.find((o) => o.id === dune)!;
+  assert.equal(d.space, "old", "promoted at the second GC");
+  assert.equal(d.age, 1, "a promoted object keeps the age it had (promotion doesn't age it)");
+  assert.ok(!end.dirty.includes(holder), "card cleaned: nothing young is referenced any more");
+});

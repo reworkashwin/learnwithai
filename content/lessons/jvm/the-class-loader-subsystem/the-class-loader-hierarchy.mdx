@@ -8,6 +8,12 @@ Nothing happens. Bookshelf runs normally, and his message never prints. His `Str
 
 </Scenario>
 
+The loading lesson used one loader, the one that found your class on the class path. This lesson is about the other loaders, because a class on the class path can lose to a JDK class of the same name.
+
+You need that rule before you trust a name. Rahul compiled `java.lang.String` and put his file where the application looks. Bookshelf still used the JDK's `String`. His message never printed.
+
+A class loader is the object that finds a class's bytes by name. Java starts with more than one, and a request can be answered by one of them before another looks. The class path is the list of directories and JARs where Rahul put his file. His file was on that list. The question is why it was never opened.
+
 <ThinkFirst answer={<>
 Class loaders work in a hierarchy, and each one <strong>asks its parent first</strong>. When anything asks for <code>java.lang.String</code>, the request goes up to the <strong>bootstrap class loader</strong>, which already has the real <code>String</code> from the JDK. The application class loader, which could see Rahul's file, never gets to look. This rule, <strong>parent delegation</strong>, is what makes the core classes impossible to replace from the class path.
 </>}>
@@ -37,7 +43,7 @@ Java has three built-in class loaders, and each has a **parent**:
 | **<Term id="platform-class-loader">Platform class loader</Term>** | other Java SE and JDK modules, such as `java.sql` and `java.net.http` | bootstrap |
 | **<Term id="application-class-loader">Application class loader</Term>** | your classes, from the class path (and module path) | platform |
 
-The rule is **<Term id="parent-delegation">parent delegation</Term>**: when a loader is asked for a class, it first asks its parent (which asks *its* parent), and only if no ancestor finds the class does it search its own locations.
+The rule is called **<Term id="parent-delegation">parent delegation</Term>**. A loader does not search its own locations first. It asks its parent, and that parent asks its parent. Only when no ancestor has the class does this loader look in its own directories and JARs.
 
 <Figure caption="The three loaders stacked parent above child, and two real requests from Layer 5 and the pipeline visualization. Read each column top to bottom for the loaders, and follow the numbers for the order of events. Left: a class-path class walks the whole chain up and comes back down. Right: a JDK class in a named module jumps from the application loader straight to the loader that owns its module (OpenJDK 9+, Layer 7).">
 
@@ -83,6 +89,10 @@ In this run (full JDK 21.0.11 image), the modules resolved at startup split 21 /
 
 <Layer n={4} title="What the specification and the API say">
 
+You have met the three loaders, and you have seen `getParent()` walk from the application loader up to the bootstrap loader. This part quotes the `ClassLoader` API, then says how the JVM specification groups those loaders.
+
+Delegation in the quote means the loader asks its parent to look before it looks itself. The system class loader is another name for the application class loader, the one that reads the class path. The API says this asking-the-parent behavior is what a `ClassLoader` usually does. That is weaker than a rule that every loader must do it.
+
 <Spec source={{ label: "Java SE 21 API: java.lang.ClassLoader", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassLoader.html" }}>
 
 *"The ClassLoader class uses a delegation model to search for classes and resources. Each instance of ClassLoader has an associated parent class loader. When requested to find a class or resource, a ClassLoader instance will usually delegate the search for the class or resource to its parent class loader before attempting to find the class or resource itself."*
@@ -93,7 +103,7 @@ In this run (full JDK 21.0.11 image), the modules resolved at startup split 21 /
 
 Notice the word **"usually"**: delegation is the *default* behavior of `ClassLoader`, not a law of the JVM. A custom class loader can do something else, and some important ones do (Tomcat, in lesson 7).
 
-The JVMS sees only two kinds of loader: the **bootstrap class loader** (part of the JVM, §5.3.1) and **user-defined class loaders** (instances of `ClassLoader`, §5.3.2). To the JVM, even the platform and application loaders are "user-defined": they're Java objects written in the JDK's own code.
+The JVM specification sorts loaders more coarsely than the API does. It names two kinds. The **bootstrap class loader** is part of the JVM (§5.3.1). A **user-defined class loader** is any instance of `ClassLoader` (§5.3.2). On that wording, the platform loader and the application loader are user-defined. They are Java objects, written in the JDK's own code.
 
 Two more terms you'll meet in the JVMS: the loader that actually creates a class with `defineClass` is its **<Term id="defining-loader">defining loader</Term>**, and a loader that was asked and returned the class (possibly by delegating) is an **<Term id="initiating-loader">initiating loader</Term>**. When the app loader delegates `String` to bootstrap, the app loader is an initiating loader and bootstrap is the defining loader.
 
@@ -170,6 +180,10 @@ Nothing changes: `java.lang` is in the `java.base` module, so the request is ans
 </Layer>
 
 <Layer n={7} title="Delegation in the module era (Java 9+)">
+
+Parent-first is the picture you have: ask the parent, and only then search. Since Java 9 the JDK's built-in loaders add a shortcut, and this part is that shortcut.
+
+A named module is a named group of packages, such as `java.base` or `java.sql`. You met modules when you compared the JDK, the JRE and the JVM. If the package sits in a named module, those built-in loaders send the request straight to the loader that owns the module. Packages in no module, which is where class-path classes live, still walk parent-first.
 
 <SpecVsImpl>
 <Spec>

@@ -20,6 +20,12 @@ Every time a rule changes, Priya's code defines one more class. A class isn't an
 
 </ThinkFirst>
 
+The heap lesson showed you where objects live, and why a full heap says `Java heap space`. This lesson is a different store: what the JVM remembers about each loaded class, not the `Book` objects themselves.
+
+You already know a class loader brings bytecode in. The bytecode, the field list, and the method list have to sit somewhere after that. The specification calls that place the method area. HotSpot's name for it, since JDK 8, is Metaspace.
+
+Metaspace is native memory. Native memory is memory the JVM asks the operating system for directly, outside the heap, so `-Xmx` does not limit it. That is why Priya's heap can sit at 40% while the JVM is still out of memory. The next layers watch that memory grow, then read what the specification actually requires.
+
 </Layer>
 
 <Layer n={2} title="The idea: blueprints and products">
@@ -59,13 +65,13 @@ The JVM reports its memory areas as **memory pools**. In the overview lesson you
 
 <CodeExample src="jvm/runtime-data-areas/overview-per-jvm-vs-per-thread-areas/MemoryPools.java" output />
 
-`Metaspace` and `Compressed Class Space` are both of type **Non-heap memory**. (The three `CodeHeap` pools are the code cache: the next lesson.)
+`Metaspace` and `Compressed Class Space` are both of type **Non-heap memory**. The code cache is where HotSpot keeps machine code it compiled while the program runs. The three `CodeHeap` pools are that cache. The next lesson opens it. You only need the name so this pool list makes sense.
 
 Now let's do what Priya's feature does: define the **same** class 2,000 times, each time with a new class loader, and watch those two pools.
 
 <CodeExample src="jvm/runtime-data-areas/method-area-and-metaspace/MetaspaceGrowth.java" output />
 
-Here's what happened, step by step:
+Here's what happened, step by step. A GC is one run of the garbage collector, the part of the JVM that frees objects nothing can still reach.
 
 - **At start**, a few hundred KB of Metaspace are in use: the classes the JDK needed to start and run `main`.
 - **After 2,000 definitions**, Metaspace grew by roughly 2.5 MB, and `Compressed Class Space` by roughly 1 MB. Each `OneShotLoader` defined its own `Plugin`, and each of those is a **separate class** (a class is its name plus its defining loader, as you saw in the <LessonLink to="jvm/the-class-loader-subsystem/custom-class-loaders-and-why-frameworks-need">custom class loaders lesson</LessonLink>), so each needed its own metadata. (The `Metaspace` pool reports the total, so it includes the class space.)
@@ -98,6 +104,10 @@ The program runs with `-XX:MaxMetaspaceSize=32m` and keeps every class it define
 </Layer>
 
 <Layer n={4} title="What the specification says">
+
+You have watched Metaspace grow when classes are defined, and shrink when their loader is unloaded. This part is the specification's description of that storage. The name Metaspace is newer, and more specific, than the idea the specification actually requires.
+
+The method area is the shared area that holds what the JVM knows about each loaded class. The run-time constant pool is one piece of that, per class. It is the live form of the constant pool in a class file: the numbered table of strings, numbers, and names of methods. The quotes use both terms. We will read them sentence by sentence.
 
 <Spec source={{ label: "JVMS (Java SE 21) §2.5.4 Method Area", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.4" }}>
 
@@ -160,7 +170,7 @@ Let's follow one `OneShotLoader().define()` call from `MetaspaceGrowth` and see 
 </Step>
 <Step title="If Plugin's code ran: linking and first use">
 
-**What:** `MetaspaceGrowth` never calls a `Plugin` method, so it never gets this far. But suppose `Plugin` had a method `String title() { return "Dune"; }` and someone called it. The first time its code runs an instruction like `ldc "Dune"` or `invokevirtual`, the JVM resolves that constant-pool entry and remembers the result. **Why:** HotSpot resolves lazily (the resolution lesson). **What changed:** entries in the run-time constant pool now refer to real classes, methods and `String` objects. **Notice:** a resolved string constant is a reference to a `String` object **on the heap** (Layer 6 proves it).
+**What:** `MetaspaceGrowth` never calls a `Plugin` method, so it never gets this far. But suppose `Plugin` had a method `String title() { return "Dune"; }` and someone called it. The first time its code runs an instruction like `ldc "Dune"` or `invokevirtual`, the JVM resolves that constant-pool entry and remembers the result. **Why:** HotSpot resolves lazily (the resolution lesson). **What changed:** entries in the run-time constant pool now refer to real classes, methods and `String` objects. **Notice:** a reference is a value that points at an object, not the object itself. A resolved string constant is a reference to a `String` object **on the heap** (Layer 6 proves it).
 
 </Step>
 <Step title="The class becomes unreachable, and is unloaded">
@@ -269,6 +279,10 @@ It can't happen: if a static field anywhere still references an object of a clas
 
 <Layer n={7} title="Metaspace in HotSpot, and the PermGen it replaced">
 
+You know Metaspace is outside the heap, and you have seen one loader's classes fill a small limit. This part is how HotSpot organizes that memory, and what the old name PermGen was.
+
+A chunk is one block of Metaspace that HotSpot hands to a single class loader. The loader fills that block from the start. Compressed class space is a separate range of addresses, used when class pointers are compressed, which is the default on 64-bit HotSpot. A 32-bit offset can then reach every class structure. The next box is the tuning guide's wording. The sentences after it walk through the same facts, and then the history.
+
 <SpecVsImpl>
 <Spec>
 
@@ -329,6 +343,10 @@ So an old startup script copied from a 2012 tuning guide doesn't just stop helpi
 </Layer>
 
 <Layer n={8} title="Under the hood: allocation, failure and the per-loader arena">
+
+You have the picture: each loader owns its Metaspace, and a failed allocation can say "Metaspace" or "Compressed class space". This part follows that allocation into HotSpot's source, so those two messages stop being labels and become a path you can follow.
+
+`ClassLoaderData` is HotSpot's record of one loader, including the space it allocates class data from. A `Klass` is HotSpot's core structure for one class. That structure is the part that goes into the compressed class space. The excerpts below are the real path from `defineClass` to the error string.
 
 ### From Java to Metaspace
 

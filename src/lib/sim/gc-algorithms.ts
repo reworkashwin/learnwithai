@@ -84,8 +84,7 @@ export const meta: SimulationMeta = {
   id: "gc-algorithms",
   title: "Mark-sweep, mark-compact and copying, step by step",
   fidelity: "model",
-  fidelityNote:
-    "Teaching model: a tiny word-addressed heap, one GC thread, everything stop-the-world, sizes in words and addresses illustrative. The algorithms are the textbook ones HotSpot's collectors build on (Serial young = copying, Serial full GC = sliding mark-compact in 4 phases, G1 = region evacuation); real collectors add mark bitmaps, regions, parallel threads and many optimizations. Which objects survive each preset is checked against a real JDK 21 run.",
+  fidelityNote: "Teaching model: tiny word-addressed heap, one GC thread, stop-the-world; survivors checked against a real JDK 21 run.",
   verifiedAgainst: "examples/_fixtures/gc-algorithms/GcFixture.java on JDK 21.0.11 (survivors of every preset)",
 };
 
@@ -292,7 +291,7 @@ export function run(p: Program) {
           `${o.name} is now black: reachable, and all its fields scanned.`,
         {
           focus: [`obj-${o.name}`, ...greyed.map((g) => `obj-${g}`)],
-          detail: "HotSpot's Serial full GC does exactly this with a mark bit in each object's mark word and an explicit stack (MarkSweep::mark_and_push, follow_stack). G1 marks in a separate bitmap; its code calls a marked-but-unscanned object grey (G1CMTask::make_reference_grey).",
+          detail: "HotSpot's Serial full GC does this with a mark bit in each object's mark word and an explicit stack (MarkSweep::mark_and_push, follow_stack). G1 marks in a separate bitmap; its code calls a marked-but-unscanned object grey (G1CMTask::make_reference_grey).",
         },
       );
     }

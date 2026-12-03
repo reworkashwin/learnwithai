@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reference-types/PhantomCleanup.java",
+  "command": "java PhantomCleanup.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:34:54.326Z",
+  "exitCode": 0,
+  "stdout": "phantom get() while the image is alive: null\ndequeued handle 1, already cleared: true\ndequeued handle 2, already cleared: true\nhandles still open: [3]\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "when references are cleared and enqueued is up to the garbage collector and the Reference Handler thread"
+}

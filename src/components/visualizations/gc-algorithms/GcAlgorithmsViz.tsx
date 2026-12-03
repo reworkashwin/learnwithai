@@ -114,14 +114,30 @@ export default function GcAlgorithmsViz({ codeHtml, preset }: { codeHtml?: strin
       codeTitle="GcFixture.java (the real program that builds every preset's graph and asks the JDK 21 collector what it keeps)"
       input={
         <div className="space-y-2">
-          <div role="radiogroup" aria-label="Collector algorithm" className="flex flex-wrap items-center gap-2">
+          <div
+            role="radiogroup"
+            aria-label="Collector algorithm"
+            className="flex flex-wrap items-center gap-2"
+            onKeyDown={(e) => {
+              const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+              if (!d) return;
+              e.preventDefault();
+              e.stopPropagation(); // don't also step the trace
+              const next = ALGORITHMS[(ALGORITHMS.indexOf(algorithm) + d + ALGORITHMS.length) % ALGORITHMS.length]!;
+              setSrc(withAlgorithm(src, next));
+              const group = e.currentTarget;
+              requestAnimationFrame(() => group.querySelector<HTMLButtonElement>(`[data-algo="${next}"]`)?.focus());
+            }}
+          >
             <span className="text-xs font-medium text-muted">Algorithm</span>
             {ALGORITHMS.map((a) => (
               <button
                 key={a}
                 type="button"
                 role="radio"
+                data-algo={a}
                 aria-checked={a === algorithm}
+                tabIndex={a === algorithm ? 0 : -1}
                 onClick={() => setSrc(withAlgorithm(src, a))}
                 className={cn("rounded-md border px-2.5 py-1 text-sm", a === algorithm ? "border-accent bg-accent text-accent-fg" : "border-border bg-surface")}
               >

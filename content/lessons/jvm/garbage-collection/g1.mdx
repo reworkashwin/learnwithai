@@ -63,7 +63,7 @@ G1 prints its basic settings at startup. `G1Startup` shows them for a 256 MB hea
 
 <CodeExample src="jvm/garbage-collection/g1/G1Startup.java" output />
 
-The `gc+init` lines: 1 MB regions, a 256 MB heap, 10 **parallel** workers (GC threads that work during pauses) and 3 **concurrent** workers (GC threads that mark while the application runs), and the 512-byte cards you know from the card table. The flags: a **200 ms** pause-time goal (`MaxGCPauseMillis`), marking triggered at **45%** occupancy (`InitiatingHeapOccupancyPercent`) but adjusted adaptively (`G1UseAdaptiveIHOP`), a **10%** reserve (`G1ReservePercent`), at most **8** mixed collections per cycle as a target (`G1MixedGCCountTarget`), and **5%** of the heap that G1 accepts to leave as garbage (`G1HeapWastePercent`). The last lines are the loop safepoint polls from <LessonLink to="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency" />: `UseCountedLoopSafepoints = true` and `LoopStripMiningIter = 1000`, switched on because G1 is in use.
+The `gc+init` lines: 1 MB regions, a 256 MB heap, 10 **parallel** workers on this machine (GC threads that work during pauses) and 3 **concurrent** workers (GC threads that mark while the application runs), and the 512-byte cards you know from the card table. The flags: a **200 ms** pause-time goal (`MaxGCPauseMillis`), marking triggered at **45%** occupancy (`InitiatingHeapOccupancyPercent`) but adjusted adaptively (`G1UseAdaptiveIHOP`), a **10%** reserve (`G1ReservePercent`), at most **8** mixed collections per cycle as a target (`G1MixedGCCountTarget`), and **5%** of the heap that G1 accepts to leave as garbage (`G1HeapWastePercent`). The last lines are the loop safepoint polls from <LessonLink to="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency" />: `UseCountedLoopSafepoints = true` and `LoopStripMiningIter = 1000`, switched on because G1 is in use.
 
 <Recap>
 
@@ -84,7 +84,7 @@ The official advice for G1 is short: *"The general recommendation is to use G1 w
 <CodeExample src="jvm/garbage-collection/g1/MixedCollections.java" output />
 
 <ThinkFirst answer={<>
-The old generation grows with every <code>Pause Young (Normal)</code>: heap-after climbs 5M → 14M → 27M → … → 130M. At GC(7) the old occupancy passes the threshold, which is 45% of the 256 MB heap (120,795,955 bytes), and G1 requests a marking cycle. GC(8) is a <code>Concurrent Start</code> young pause; marking (GC(9)) then runs alongside the application and ends with <code>Remark</code> and <code>Cleanup</code>; GC(11) is <code>Prepare Mixed</code> and GC(12) the <code>Mixed</code> collection that evacuates old regions. Then the cycle starts again. No <code>Pause Full</code> anywhere.
+The old generation grows with every <code>Pause Young (Normal)</code>: the heap-after number climbs pause by pause. When old occupancy passes the threshold, 45% of the 256 MB heap (120,795,955 bytes), G1 requests a marking cycle; the next pause is a <code>Concurrent Start</code> young pause; marking then runs alongside the application and ends with <code>Remark</code> and <code>Cleanup</code>; then come a <code>Prepare Mixed</code> pause and a <code>Mixed</code> collection that evacuates old regions. Then the cycle starts again. No <code>Pause Full</code> anywhere.
 </>}>
 
 Before reading the log: where in it will you see the old generation's garbage pile up? What do you expect to happen when it reaches 45% of the heap?
@@ -94,15 +94,15 @@ Before reading the log: where in it will you see the old generation's garbage pi
 One possible output (when marking starts and how many mixed collections follow depend on timing). The pause types, in the order G1 uses them:
 
 - **`Pause Young (Normal)`**: a young collection. The heap-after number keeps rising because promoted Books die old.
-- **`Request concurrent cycle initiation (occupancy higher than threshold) occupancy: 123731968B … threshold: 120795955B (45.00)`**: at the end of GC(7), old-generation occupancy has passed the IHOP threshold, so G1 decides to start marking.
+- **`Request concurrent cycle initiation (occupancy higher than threshold) occupancy: …B … threshold: 120795955B (45.00)`**: at the end of that pause, old-generation occupancy has passed the IHOP threshold, so G1 decides to start marking.
 - **`Pause Young (Concurrent Start)`**: an ordinary young collection that also starts concurrent marking.
-- **`Concurrent Mark Cycle`** and later **`Concurrent Mark Cycle 8.886ms`**: the start and end of the concurrent work. Note that young pauses (GC(10)) can happen in between.
-- **`Pause Remark 177M->96M`**: a short pause that finishes marking. It already freed about 80 MB: old regions that marking found **completely empty** are reclaimed right away.
-- **`Pruned 24 regions out of 30, leaving 11723208 bytes waste (allowed 12268339)`**: of 30 candidate old regions, G1 drops the 24 least worth collecting, as long as what it leaves behind stays under `G1HeapWastePercent` (5% of the heap, here about 12 MB).
+- **`Concurrent Mark Cycle`** and later **`Concurrent Mark Cycle …ms`**: the start and end of the concurrent work (around ten milliseconds here). Note that an ordinary young pause can happen in between.
+- **`Pause Remark`**: a short pause that finishes marking. In the run shown its heap numbers drop by roughly 100 MB: old regions that marking found **completely empty** are reclaimed right away. The `Attempt heap shrinking` and `Shrink the heap` lines just before it are G1 also giving memory back at this pause (Layer 7).
+- **`Pruned … regions out of …, leaving … bytes waste (allowed …)`**: of the candidate old regions, G1 drops most, the least worth collecting, as long as what it leaves behind stays under `G1HeapWastePercent` (5% of the heap, here about 11–12 MB).
 - **`Pause Cleanup`**: finishes the preparation; there is something worth collecting, so a space-reclamation phase follows.
-- **`Pause Young (Prepare Mixed)`**: one more young-only pause, then **`Pause Young (Mixed)`**: young regions plus old regions. `Initial: 6` is the 6 candidate old regions taken. `Marking candidates exhausted` and `do not continue mixed GCs (candidate old regions not available)`: they were all collected in one mixed pause, so the phase ends.
+- **`Pause Young (Prepare Mixed)`**: one more young-only pause, then **`Pause Young (Mixed)`**: young regions plus old regions. `Initial: N` is the number of candidate old regions taken (a handful here). `Marking candidates exhausted` and `do not continue mixed GCs (candidate old regions not available)`: they were all collected in one mixed pause, so the phase ends.
 
-Gowtham's question is answered by this sequence: G1 cleans the old generation in **Remark** (whole empty regions) and in **mixed collections** (a few regions per pause), both short. No pause here is longer than about 10 ms.
+Gowtham's question is answered by this sequence: G1 cleans the old generation in **Remark** (whole empty regions) and in **mixed collections** (a few regions per pause), both short. Every pause in the run shown took a few milliseconds at most.
 
 <Recap>
 
@@ -130,13 +130,27 @@ The guide describes G1 as *"a generational, incremental, parallel, mostly concur
 
 ### The collection set
 
-The guide: *"The collection set is the set of source regions to reclaim space from."* In the young-only phase it holds young regions (and humongous regions that might be reclaimable); in the space-reclamation phase also *"some old generation regions from the set of collection set candidate regions"* ([ch. 7](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)). Every pause evacuates its collection set: live objects are copied out (young ones to survivor or old regions depending on their age, old ones to other old regions), and the source regions become free. Age and tenuring work as in the last lesson: G1 uses the same age table and threshold rule.
+The guide: *"The collection set is the set of source regions to reclaim space from."* In the young-only phase it holds young regions (and humongous regions that might be reclaimable); in the space-reclamation phase also *"some old generation regions from the set of collection set candidate regions"* ([ch. 7](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)). Every pause evacuates its collection set: live objects are copied out (young ones to survivor or old regions depending on their age, old ones to other old regions), and the source regions become free. Age and tenuring work as in <LessonLink to="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split" />: G1 uses the same age table and threshold rule, with one difference: its desired survivor size comes from the planned young size (`young_list_target_length() / SurvivorRatio` regions, times `TargetSurvivorRatio`), not from a fixed survivor space.
 
 ### Remembered sets: who points into this region?
 
 When G1 moves the objects of a region, it must update every reference to them. References from inside the collection set are found by tracing. References from **outside** it, from old regions G1 isn't collecting this time, would require scanning the whole heap, unless someone wrote them down. That's the remembered set. The guide: *"the set of locations outside the collection set that contain references into the collection set"*, and *"G1 logically partitions the heap into cards, by default 512 byte sized areas. Remembered set entries are compressed indexes of these cards"* ([ch. 7](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)).
 
 So it's the card table idea from the previous lesson, refined: instead of one bit of information per card ("might point into the young generation"), G1 keeps, **per region**, the set of cards elsewhere that point into it. Young regions always have one (they're in every collection set); old regions get one rebuilt during marking only if they're candidates for mixed collections.
+
+<Figure caption="Teaching model of remembered sets with three regions. A field in old region O1 and a field in old region O2 point into eden region E; E's remembered set lists the two cards that hold those fields. A reference inside O1 to another object in O1 is never recorded (same region). When E is collected, G1 scans only cards c17 and c42, not O1 and O2 entirely.">
+
+```text
+ region O1 (old)               region O2 (old)               region E (eden)
+┌──────────────────────┐      ┌──────────────────────┐      ┌───────────────────────────┐
+│ card c17: Cache ─────┼──┐   │ card c42: Shelf ─────┼──┐   │  Review   Book            │
+│ card c18: Cache → Cache (same region: not recorded)│  │   │    ▲        ▲             │
+└──────────────────────┘  │   └──────────────────────┘  │   │ remembered set of E:      │
+                          └─────────────────────────────┼──▶│   { O1:c17, O2:c42 }      │
+                                                        └──▶└───────────────────────────┘
+```
+
+</Figure>
 
 ### Who records the references: G1's post-write barrier
 
@@ -162,7 +176,14 @@ Every reference store in your program runs G1's post-write barrier, as JIT-compi
   __ ldrb(tmp2, Address(card_addr));
   __ cmpw(tmp2, (int)G1CardTable::g1_young_card_val());
   __ br(Assembler::EQ, done);
-  // …
+
+  assert((int)CardTable::dirty_card_val() == 0, "must be 0");
+
+  __ membar(Assembler::StoreLoad);
+
+  __ ldrb(tmp2, Address(card_addr));
+  __ cbzw(tmp2, done);
+
   // storing a region crossing, non-null oop, card is clean.
   // dirty card and log.
 
@@ -174,17 +195,18 @@ Compared with Serial's unconditional card mark, it filters first:
 1. **Same region?** XOR the field's address with the new value's address and shift by the region size: zero means both are in the same region, and same-region references never need a remembered-set entry (the region is always collected as a whole).
 2. **Storing `null`?** Nothing to remember.
 3. **Is the field's card a young card?** Young regions are in every collection set anyway, so stores *into* young objects needn't be recorded.
+   - 3b. **Is the card already dirty?** After a StoreLoad fence (so the reference store is visible before the card is re-read), the barrier reloads the card; dirty is 0, so `cbzw` skips the rest. A card is queued only once until refinement cleans it.
 4. Otherwise mark the card **dirty** and put its address into the thread's **dirty card queue**. Background **refinement** threads later read the queues and add the card to the target region's remembered set; cards still queued at a pause are merged into the pause's work.
 
 The barrier is several instructions, plus occasional queue work, on reference stores that cross regions. That's part of G1's throughput cost (Layer 9).
 
 ### Seeing it in a pause: Merge Heap Roots and Scan Heap Roots
 
-`YoungPausePhases` puts 200,000 Books in an array, moves them all to old regions with `System.gc()`, then stores a **new** (young) Book into every 7th slot of the old array, 40 times over. Each of those stores crosses regions, from an old array into an eden region: exactly what the barrier records. `-Xlog:gc+phases=debug` breaks the next young pause into phases (filtered to the lines that matter here):
+`YoungPausePhases` puts 200,000 Books in an array. The shelf array itself (about 800 KB) is a **humongous** object, more than half a 1 MB region (<LessonLink to="jvm/runtime-data-areas/the-heap" />), so it lives in a humongous region from the start; `System.gc()` then moves the 200,000 Books into old regions. Then the program stores a **new** (young) Book into every 7th slot of the old array, 40 times over. Each of those stores crosses regions, from the humongous array (part of the old generation) into an eden region: exactly what the barrier records. `-Xlog:gc+phases=debug` breaks the next young pause into phases (filtered to the lines that matter here):
 
 <CodeExample src="jvm/garbage-collection/g1/YoungPausePhases.java" output />
 
-One possible output. The `shelf` array has 200,000 slots of 4 bytes (compressed references), about 800,000 bytes, which is about **1,560 cards** of 512 bytes. Storing into every 7th slot touches every card, so all of them should be dirty, and the log says **`Dirty Cards: … Sum: 1574`** (the extra few are other cards the JVM itself dirtied). **`Merge Heap Roots`** combines the remembered sets and the not-yet-refined dirty cards into one list; **`Scan Heap Roots`** then scans those cards (`Scanned Cards: … Sum: 1574`) to find the references into the collection set; **`Object Copy`** evacuates the live young Books. Even here, the old array's 800 KB were scanned only card by card, and the rest of the old regions not at all.
+One possible output. The `shelf` array has 200,000 slots of 4 bytes (compressed references), plus the array header: 800,016 bytes, which cover **1,563 cards** of 512 bytes. Storing into every 7th slot touches every card, so all of them should be dirty, and the log's `Dirty Cards` line sums to slightly more (the extra handful are probably other cards dirtied elsewhere). **`Merge Heap Roots`** combines the remembered sets and the not-yet-refined dirty cards into one list; **`Scan Heap Roots`** then scans those cards (the `Scanned Cards` line shows the same sum) to find the references into the collection set; **`Object Copy`** evacuates the live young Books. Even here, the 800 KB array was scanned only card by card, and the old regions holding the Books not at all.
 
 <Recap>
 
@@ -199,40 +221,60 @@ One possible output. The `shelf` array has 200,000 slots of 4 bytes (compressed 
 
 <Layer n={5} title="Step by step: one concurrent cycle, from IHOP to the last mixed collection">
 
-Follow the first cycle of the `MixedCollections` run, GC(7) to GC(12). All names are from G1 in JDK 21 (Layer 8 shows the source of the decisions).
+Follow the first cycle of the `MixedCollections` run, from the first `Request concurrent cycle initiation` line to the first `Pause Young (Mixed)`. All names are from G1 in JDK 21 (Layer 8 shows the source of the decisions). GC numbers and sizes vary from run to run; the order doesn't.
+
+<Figure caption="Conceptual timeline of one G1 cycle, in the order the MixedCollections log shows it (teaching model; durations not to scale). Pauses are boxes on the application's line; concurrent marking runs on separate GC threads while the application keeps going.">
+
+```text
+application:  ──[Young]──[Young]──[Young: Concurrent Start]──────[Young]──[Remark]──[Cleanup]──[Prepare Mixed]──[Mixed]──[Young]──
+                              ▲                    │                            │         │                           │
+       occupancy > IHOP ──────┘ (request marking)  │                            │         │                           └ candidates used up:
+                                                   │                            │         │                             back to young-only
+GC threads:                                        └── concurrent marking ──────┘         └ rank + prune candidates
+                                                                     (Remark frees empty old regions)
+```
+
+</Figure>
 
 <Steps>
-<Step title="1. End of GC(7): occupancy passes the IHOP threshold">
+<Step title="1. End of a young pause: occupancy passes the IHOP threshold">
 
-**What:** at the end of a young pause, G1 compares the old generation's occupancy (old plus humongous regions: 123,731,968 bytes) with its marking threshold (120,795,955 bytes, 45% of the 256 MB heap) and logs `Request concurrent cycle initiation`. **Why:** marking takes time while the application keeps promoting objects. If it started only when the heap was nearly full, there'd be no room left to keep running until the mixed collections free space. **What changed:** a flag that says "make the next young pause a Concurrent Start". **Notice:** the threshold is still the initial 45%. The **adaptive** IHOP needs a few completed cycles of measurements (how long marking takes, how fast the old generation grows) before it replaces it.
+**What:** at the end of a young pause, G1 compares the old generation's occupancy (old plus humongous regions) with its marking threshold (120,795,955 bytes, 45% of the 256 MB heap); occupancy is higher, so it logs `Request concurrent cycle initiation`. **Why:** marking takes time while the application keeps promoting objects. If it started only when the heap was nearly full, there'd be no room left to keep running until the mixed collections free space. **What changed:** a flag that says "make the next young pause a Concurrent Start". **Notice:** the threshold is still the initial 45%. The **adaptive** IHOP needs a few completed cycles of measurements (how long marking takes, how fast the old generation grows) before it replaces it.
 
 </Step>
-<Step title="2. GC(8): Pause Young (Concurrent Start)">
+<Step title="2. Pause Young (Concurrent Start)">
 
-**What:** a normal young collection that, in addition, marks the objects directly reachable from the roots and from survivor regions as the starting points of marking. **Why:** marking needs a consistent starting snapshot, and a pause is the one moment when the heap is consistent. **What changed:** marking is now in progress; the application resumes. **Notice:** it cost no more than a normal young pause (1.4 ms here). G1 marks with **snapshot-at-the-beginning (SATB)**: everything live at the start of marking is treated as live until the end, and a second barrier (on reference *overwrites*, active only during marking) tells markers about references the application removes, so nothing is missed.
+**What:** a normal young collection that, in addition, marks the objects directly reachable from the roots and from survivor regions as the starting points of marking. **Why:** marking needs a consistent starting snapshot, and a pause is the one moment when the heap is consistent. **What changed:** marking is now in progress; the application resumes. **Notice:** it cost no more than a normal young pause (about 1.5 ms here). G1 marks with **snapshot-at-the-beginning (SATB)**: everything live at the start of marking is treated as live until the end, and a second barrier (on reference *overwrites*, active only during marking) tells markers about references the application removes, so nothing is missed.
 
 </Step>
 <Step title="3. Concurrent marking: 3 GC threads trace the old generation">
 
-**What:** the concurrent workers (3 here) follow references through the whole heap, building a bitmap of live objects and counting live bytes per region. Young pauses can still happen (GC(10)). **Why:** this is the expensive, whole-heap part of old-generation collection, done *without* stopping the application. **What changed:** per-region liveness information. **Notice:** these threads use CPU cores the application could otherwise use: that's what "trades processor resources … for shorter collection pauses" means in the guide.
+**What:** the concurrent workers (3 on this machine) follow references through the whole heap, building a bitmap of live objects and counting live bytes per region. An ordinary young pause can still happen meanwhile (one does, in the run shown). **Why:** this is the expensive, whole-heap part of old-generation collection, done *without* stopping the application. **What changed:** per-region liveness information. **Notice:** these threads use CPU cores the application could otherwise use: that's what "trades processor resources … for shorter collection pauses" means in the guide.
 
 </Step>
-<Step title="4. GC(9) Pause Remark: finish marking, free empty regions">
+<Step title="4. Pause Remark: finish marking, free empty regions">
 
-**What:** a short pause (0.27 ms) that drains the remaining marking work, processes `java.lang.ref` references and unloads classes. Old regions with **no** live objects are freed immediately: `177M->96M`. **Why:** some marking work (what changed in the last moments, reference processing) needs the application stopped. **What changed:** about 80 MB of whole regions are free again; the remaining old regions are candidates, ranked by how much they'd yield. **Notice:** in this workload most dead Books were in regions that died completely, so Remark reclaimed more than the mixed collections did.
-
-</Step>
-<Step title="5. GC(9) Pause Cleanup: choose the candidates">
-
-**What:** G1 sorts the candidate regions by efficiency (most garbage per unit of copying time first) and drops the ones not worth it: `Pruned 24 regions out of 30, leaving 11723208 bytes waste (allowed 12268339)`. **Why:** a region that's 90% live costs a lot to evacuate and frees little. Leaving up to `G1HeapWastePercent` (5% of the heap) uncollected is cheaper. **What changed:** 6 candidate old regions remain. **Notice:** the concurrent cycle ends here (`Concurrent Mark Cycle 8.886ms`).
+**What:** a short pause (a fraction of a millisecond) that drains the remaining marking work, processes `java.lang.ref` references and unloads classes. Old regions with **no** live objects are freed immediately; the heap numbers on the `Pause Remark` line drop by roughly 100 MB. **Why:** some marking work (what changed in the last moments, reference processing) needs the application stopped. **What changed:** a lot of whole regions are free again; the remaining old regions are candidates, ranked by how much they'd yield. G1 also shrinks the committed heap here (Layer 7). **Notice:** in this workload most dead Books were in regions that died completely, so Remark reclaimed more than the mixed collections did.
 
 </Step>
-<Step title="6. GC(11) Prepare Mixed, then GC(12) Mixed">
+<Step title="5. Pause Cleanup: choose the candidates">
 
-**What:** one more young-only pause (Prepare Mixed), then a mixed pause whose collection set is the young regions plus old candidates: `Initial: 6, optional: 0, predicted initial time: 4.04ms, … time remaining: 165.08ms`. **Why:** G1 adds old regions until about 80% of the remaining time is predicted to be used (the guide's rule), but adds at least *candidates ÷ `G1MixedGCCountTarget`* per pause so that the phase ends within about 8 mixed GCs. Here all 6 fit easily in one. **What changed:** those 6 old regions were evacuated and freed. **Notice:** `do not continue mixed GCs (candidate old regions not available)`: the space-reclamation phase is over, and since occupancy is still above the threshold, a new cycle is requested right away.
+**What:** G1 sorts the candidate regions by efficiency (most garbage per unit of copying time first) and drops the ones not worth it: the `Pruned … regions out of …` line. **Why:** a region that's 90% live costs a lot to evacuate and frees little. Leaving up to `G1HeapWastePercent` (5% of the heap) uncollected is cheaper. **What changed:** only a handful of candidate old regions remain. **Notice:** the concurrent cycle ends here (the second `Concurrent Mark Cycle` line, with its duration).
+
+</Step>
+<Step title="6. Prepare Mixed, then Mixed">
+
+**What:** one more young-only pause (Prepare Mixed), then a mixed pause whose collection set is the young regions plus old candidates: `Finish adding marking candidates … Initial: N, optional: 0, predicted initial time: …, time remaining: …`. **Why:** G1 adds old regions until about 80% of the remaining time is predicted to be used (the guide's rule), but adds at least *candidates ÷ `G1MixedGCCountTarget`* per pause so that the phase ends within about 8 mixed GCs. Here the few candidates fit easily into one pause, with most of the 200 ms budget left over. **What changed:** those old regions were evacuated and freed. **Notice:** `do not continue mixed GCs (candidate old regions not available)`: the space-reclamation phase is over, and since occupancy is still above the threshold, a new cycle is requested right away.
 
 </Step>
 </Steps>
+
+### SATB in two steps
+
+Why does G1 need a barrier on reference *overwrites* while marking? A two-step example, with markers working concurrently:
+
+1. Marking has already scanned object `A` (it's "done"), but hasn't reached `B` yet. `B.review` is the only reference to a `Review` object. Now the application runs `A.review = B.review; B.review = null;`. The `Review` is still live (through `A`), but `A` was already scanned and `B` no longer points to it: a marker that only followed the current references would never find it, and the live `Review` would be freed.
+2. G1's pre-write barrier prevents that: when `B.review = null` overwrites the old value, the barrier first records the old value (the `Review`) in a queue the markers process. That's "snapshot at the beginning": everything reachable when marking started is marked, even if references to it move or disappear during marking. The price is the floating garbage the guide mentions: objects that die during marking survive until the next cycle.
 
 <WhatIf q="the application promotes faster than marking can finish?">
 
@@ -246,7 +288,7 @@ Older JDKs log the same event differently. The same program compiled for and run
 
 <CodeExample src="jvm/garbage-collection/g1/ToSpaceExhaustedJdk17.java" output />
 
-JDK 17 prints a separate `To-space exhausted` line where JDK 21 adds `(Evacuation Failure)` to the pause line, which is why older articles and tuning advice talk about "to-space exhausted". In both, the next step is a `Pause Full (G1 Compaction Pause)`.
+JDK 17 prints a separate `To-space exhausted` line, and the `Pause Young` line of the same GC number right after it carries no tag, where JDK 21 adds `(Evacuation Failure)` to the pause line itself. (The JDK 17 log also shows young pauses with the cause `G1 Preventive Collection`, which the JDK 21 runs in this lesson never show.) That difference is why older articles and tuning advice talk about "to-space exhausted". In both, the next step is a `Pause Full (G1 Compaction Pause)`.
 
 </WhatIf>
 
@@ -256,7 +298,7 @@ JDK 17 prints a separate `To-space exhausted` line where JDK 21 adds `(Evacuatio
 
 <CodeExample src="jvm/garbage-collection/g1/PauseGoal.java" output />
 
-One possible output. The tighter the goal, the **smaller G1 makes eden**, so each young pause has less to copy and is shorter, and there are **more** pauses for the same work. With 5 ms, the longest pause stayed under 5 ms in this run, and G1 did about two and a half times as many young pauses as with 200 ms. With the default 200 ms, pauses were far shorter than the goal anyway: eden can't grow beyond `G1MaxNewSizePercent` (60% of the heap by default), and there wasn't much to copy. The numbers vary from run to run, and a goal is a target G1 aims at from predictions, not a guarantee.
+One possible output. The tighter the goal, the **smaller G1 makes eden**, so each young pause has less to copy and is shorter, and there are **more** pauses for the same work. With 5 ms, the longest pause stayed under 5 ms in this run, and G1 did about two and a half times as many young pauses as with 200 ms. With 200 ms the goal wasn't binding: eden averaged about 261 MB, and with little surviving, each pause had little to copy, so pauses stayed far below 200 ms. (Eden's upper bound is set by the experimental flag `G1MaxNewSizePercent`, 60% of the heap by default, [g1_globals.hpp, line 236](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1_globals.hpp#L236); this run stayed well below it.) The numbers vary from run to run, and a goal is a target G1 aims at from predictions, not a guarantee.
 
 </WhatIf>
 
@@ -294,10 +336,10 @@ Your code never calls G1, but it constantly works with it: **every reference sto
 <Layer n={7} title="JVM and memory: where G1's memory goes">
 
 - **Regions change roles constantly.** A free region becomes eden, is evacuated, becomes free again; survivors are copied into regions that become survivor or old regions. There's no fixed boundary between generations, which is why G1 can resize eden at every pause.
-- **Humongous objects** (half a region or more, see <LessonLink to="jvm/runtime-data-areas/the-heap" />) are allocated directly as old, never copied in normal collections, and checked against the IHOP threshold at allocation, which is why many of them can start marking cycles early. Dead humongous primitive arrays can be reclaimed at any young pause ("eager reclaim").
+- **Humongous objects** (half a region or more, see <LessonLink to="jvm/runtime-data-areas/the-heap" />) are allocated directly as old, never copied in normal collections, and checked against the IHOP threshold at allocation, which is why many of them can start marking cycles early. Dead humongous primitive arrays can be reclaimed at any young pause ("eager reclaim"): in JDK 21 a humongous region is a candidate only if its object is a primitive (type) array and its remembered set has at most `G1EagerReclaimRemSetThreshold` entries, `humongous_region_is_candidate` in [g1YoungCollector.cpp, lines 300–354](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1YoungCollector.cpp#L300-L354) and `is_potential_eager_reclaim_candidate` in [g1CollectedHeap.cpp, lines 2409–2415](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L2409-L2415). <Fidelity level="impl" label="HotSpot 21" />
 - **Reserve.** `G1ReservePercent` (10%) keeps part of the heap free as a cushion against evacuation failure; the adaptive IHOP aims to start the space-reclamation phase before occupancy eats into it.
 - **Remembered sets cost memory**, proportional to the number of cross-region references the program creates; marking needs a bitmap of the heap. Both are native memory outside the Java heap.
-- **Heap size changes.** The guide says G1 considers resizing the heap *"during a the Remark and the Full GC pauses only"* (sic). The `MixedCollections` log shows the shrinking side: the committed size went from 256M to 234M at the first Remark. It also shows growth at an ordinary pause (214M → 223M at GC(16)); in JDK 21 G1 can also expand the heap after a young pause when GC takes too much time (the `Heap expansion` decisions of `gc+ergo+heap`).
+- **Heap size changes.** The guide says G1 considers resizing the heap *"during a the Remark and the Full GC pauses only"* (sic). For JDK 21 that is incomplete, and the `MixedCollections` log shows both directions. **Shrinking at Remark:** `Attempt heap shrinking (capacity higher than max desired capacity) … maximum_desired_capacity: …B (70 %)` followed by `Shrink the heap`: after marking, G1 computes the largest capacity that keeps at most `MaxHeapFreeRatio` (70%) of the heap free for the live data it found, and gives the rest back ([g1HeapSizingPolicy.cpp, line 230](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1HeapSizingPolicy.cpp#L230)); the heap in the log drops from 256M to about 224M. **Growing after a young pause:** a little later, `Expand the heap. requested expansion amount: …` appears right before an ordinary `Pause Young (Normal)`, and the capacity in parentheses grows again. After every young (or mixed) pause, `G1CollectedHeap::expand_heap_after_young_collection` ([g1CollectedHeap.cpp, line 2487](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L2487)) asks `G1HeapSizingPolicy::young_collection_expansion_amount` ([g1HeapSizingPolicy.cpp, line 86](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1HeapSizingPolicy.cpp#L86)), which expands the heap when the recent share of time spent in GC pauses is above 1/(1 + `GCTimeRatio`) = 1/13 ≈ 7.69%. <Fidelity level="impl" label="HotSpot 21" />
 - **Evacuation needs free regions.** Every young and mixed pause copies survivors into *empty* regions before it frees the collection set. That's why G1, like any copying collector, needs headroom, and why it fails when there is none.
 
 <Preview to="jvm/garbage-collection/zgc-and-low-latency-collection">
@@ -343,7 +385,7 @@ bool G1Policy::need_to_start_conc_mark(const char* source, size_t alloc_word_siz
                               // …
 ```
 
-That's the `Request concurrent cycle initiation` line in the log. "Occupancy" is `non_young_capacity_bytes()`: old plus humongous regions. During mixed collections it logs `Do not request …` instead, as at GC(12).
+That's the `Request concurrent cycle initiation` line in the log. "Occupancy" is `non_young_capacity_bytes()`: old plus humongous regions. During mixed collections it logs `Do not request …` instead, as at the end of the first mixed pause in the log.
 
 The threshold comes from the adaptive IHOP control ([g1IHOPControl.cpp, lines 127–148](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1IHOPControl.cpp#L127-L148), trimmed):
 
@@ -372,7 +414,7 @@ size_t G1AdaptiveIHOPControl::get_conc_mark_start_threshold() {
 }
 ```
 
-In words: "start marking early enough that, while marking runs (predicted time × predicted promotion rate, plus a young generation's worth), occupancy won't pass the target", where the target (`actual_target_threshold`, lines 100–116) is the heap minus `G1ReservePercent` and `G1HeapWastePercent`. Until there's enough data (`G1AdaptiveIHOPNumInitialSamples`, 3 completed cycles by default, [g1_globals.hpp, line 110](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1_globals.hpp#L110)), it's `InitiatingHeapOccupancyPercent` of `_target_occupancy`, and the numbers in the log show that this is the current **heap capacity**: 120,795,955 is exactly 45% of 268,435,456 bytes (256 MB). The exercise below checks a second value. The guide words it as a percentage *"of the old generation size"*; in G1 the old generation can grow into the whole heap, and the code uses the heap's capacity.
+In words: "start marking early enough that, while marking runs (predicted time × predicted promotion rate, plus a young generation's worth), occupancy won't pass the target", where the target (`actual_target_threshold`, lines 100–116) is, roughly, the heap minus `G1ReservePercent` and `G1HeapWastePercent`: precisely MIN(max capacity × (100 − reserve − waste)%, target occupancy × (100 − waste)%). Until there's enough data (`G1AdaptiveIHOPNumInitialSamples`: 3 samples of marking time and allocation rate by default, [g1_globals.hpp, line 110](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1_globals.hpp#L110)), it's `InitiatingHeapOccupancyPercent` of `_target_occupancy`, and the numbers in the log show that this is the current **heap capacity**: 120,795,955 is exactly 45% of 268,435,456 bytes (256 MB). The exercise below checks a second value. The guide words it as a percentage *"of the old generation size"*; in G1 the old generation can grow into the whole heap, and the code uses the heap's capacity.
 
 ### How many old regions per mixed collection
 
@@ -542,7 +584,7 @@ A G1 log shows `Pause Young (Normal) (G1 Evacuation Pause) (Evacuation Failure) 
 <Quiz
   id="g1-barrier-filter"
   options={[
-    { text: "book.title = \"Dune\" where the String was just allocated and book is in the same region", why: "Same-region stores are filtered out by the first check (XOR of the two addresses, shifted by the region size, is zero)." },
+    { text: "book.title = new String(chars) where the new String and book are in the same region", why: "Same-region stores are filtered out by the first check (XOR of the two addresses, shifted by the region size, is zero)." },
     { text: "oldCache.latest = newReview where oldCache is in an old region and newReview in eden", correct: true, why: "Different regions, non-null, and the field's card isn't a young card: the barrier dirties the card and queues it for refinement into the eden region's remembered set." },
     { text: "oldCache.latest = null", why: "Null stores are filtered out: there's nothing to remember." },
     { text: "youngList.first = oldBook where youngList is in an eden region", why: "The field is in a young region (its card is a young card), and young regions are in every collection set, so the store isn't recorded." }
@@ -571,15 +613,15 @@ It sets G1's pause-time goal, 200 ms by default. G1 predicts pause costs from pa
 
 <Exercise title="Read the IHOP decisions">
 
-In the `MixedCollections` run, GC(7) logged `threshold: 120795955B (45.00)` in a heap of 256 MB, and GC(12), after the first Remark had shrunk the heap to 234 MB, logged `threshold: 110415052B (45.00)`. (1) Show that both thresholds are 45% of the heap's capacity at that time. (2) At GC(12), occupancy was 113,246,208 bytes, above the threshold, but the first line logged was `Do not request concurrent cycle initiation (still doing mixed collections)`. Why? (3) Why did the next line, at the same GC, say `Request concurrent cycle initiation`?
+In the `MixedCollections` run shown above, the first `Request concurrent cycle initiation` line logged `threshold: 120795955B (45.00)` in a heap of 256 MB. At the end of the first mixed pause, after the first Remark had shrunk the heap to 224 MB, the log says `threshold: 105696460B (45.00)`. (1) Show that both thresholds are 45% of the heap's capacity at that time. (2) At that mixed pause, occupancy was above the threshold (109,051,904 bytes), but the first line logged was `Do not request concurrent cycle initiation (still doing mixed collections)`. Why? (3) Why did a later line, at the same GC, say `Request concurrent cycle initiation`?
 
-<Hint n={1}>256 MB = 256 × 1,048,576 bytes; 234 MB likewise. Multiply by 0.45.</Hint>
+<Hint n={1}>256 MB = 256 × 1,048,576 bytes; 224 MB likewise. Multiply by 0.45.</Hint>
 
 <Hint n={2}>Look at the condition in `need_to_start_conc_mark`: when is `result` false even though occupancy is above the threshold? And look at the line between the two in the log: what ended?</Hint>
 
 <Solution>
 
-(1) 268,435,456 × 0.45 = 120,795,955.2 → **120,795,955**; 234 × 1,048,576 = 245,366,784, × 0.45 = 110,415,052.8 → **110,415,052**. Before enough cycles have been measured, the adaptive IHOP returns `InitiatingHeapOccupancyPercent` × `_target_occupancy` / 100, and `_target_occupancy` follows the heap's current capacity, which G1 shrank at Remark. (2) `result = in_young_only_phase() && !in_young_gc_before_mixed()`: at that moment G1 was still in the space-reclamation phase (this was a mixed pause), so marking couldn't be requested: you don't start a new marking cycle while the previous cycle's candidates are being collected. (3) The very next log line is `do not continue mixed GCs (candidate old regions not available)`: the mixed phase ended, G1 was back in the young-only phase, the check ran again at the end of the same pause, occupancy was still above the threshold, and this time it requested a cycle, which started at GC(13) (`Initiate concurrent cycle`). All three facts are in the real output above.
+(1) 268,435,456 × 0.45 = 120,795,955.2 → **120,795,955**; 224 × 1,048,576 = 234,881,024, × 0.45 = 105,696,460.8 → **105,696,460**. Before enough cycles have been measured, the adaptive IHOP returns `InitiatingHeapOccupancyPercent` × `_target_occupancy` / 100, and `_target_occupancy` follows the heap's current capacity, which G1 shrank at Remark. (2) `result = in_young_only_phase() && !in_young_gc_before_mixed()`: at that moment G1 was still in the space-reclamation phase (this was a mixed pause), so marking couldn't be requested: you don't start a new marking cycle while the previous cycle's candidates are being collected. (3) The line in between is `do not continue mixed GCs (candidate old regions not available)`: the mixed phase ended, G1 was back in the young-only phase, the check ran again at the end of the same pause, occupancy was still above the threshold, and this time it requested a cycle, which the next pause started (`Initiate concurrent cycle`, then `Pause Young (Concurrent Start)`). All three facts are in the output above; in another run the sizes differ, but the same arithmetic holds.
 
 </Solution>
 

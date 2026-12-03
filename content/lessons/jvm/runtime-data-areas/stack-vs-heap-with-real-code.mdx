@@ -118,6 +118,8 @@ Read those three bullets again, because they *are* the two bugs:
 
 In Java, that "address written on paper" is called a **reference**.
 
+Garbage collection is the JVM's later pass over memory. It may move a living object to a different place and update every reference, so the address on your paper is not a fixed house number. How it decides an object is unused is a later chapter: two objects can still point at each other and be unused, if the program can no longer reach either of them. The picture below is about who shares an object.
+
 <Analogy
   title="Desks and a warehouse"
   breaks={<>Real Java never lets you see or do arithmetic on a reference. It isn't a readable house number, and the JVM may even move objects around in memory (during garbage collection) while keeping every reference correct. Also, a forgotten house still exists. In Java, an object that no paper points to anymore becomes garbage and is eventually reclaimed.</>}
@@ -130,6 +132,8 @@ Picture a bookshop office:
 - The actual **books** live in a shared **warehouse**. A sticky note can't hold a book, only a **shelf number** saying where it is.
 
 </Analogy>
+
+A thread is one path of execution. Every program you have written so far has one, named `main`. Each thread gets its own pile of desks.
 
 | Analogy | Java name | Where you'll meet it |
 |---|---|---|
@@ -692,7 +696,9 @@ Now we can fix both bugs properly. Priya needs a **real copy**, a new object bui
 
 <Layer n={7} title="What the JVM guarantees, and what HotSpot actually does">
 
-So far we've used the model from the Java specifications. Let's be precise about what is guaranteed, and where real JVMs are allowed to be cleverer.
+So far every picture followed the language rules. Frames sit on a stack. Objects sit on a heap. This part separates those rules from what HotSpot, the JVM in this course, may do in private when your program could not tell the difference.
+
+Escape analysis is the compiler's check: does this object ever leave the method that created it? If it never does, HotSpot may remove the allocation. `-Xss` is the flag that sets one thread's stack size. You will meet both names in the next boxes.
 
 <SpecVsImpl>
 <Spec source={{ label: "JVMS §2.5.2, §2.6", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.6" }}>

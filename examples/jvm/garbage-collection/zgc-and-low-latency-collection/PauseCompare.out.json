@@ -3,10 +3,10 @@
   "command": "javac PauseCompare.java   (JDK 21.0.11)\n$ java -cp <classes> PauseCompare   (JDK 21.0.11)",
   "javaVersion": "21.0.11 (compiled with 21.0.11)",
   "javaVendor": "Homebrew",
-  "verifiedAt": "2026-12-01T15:57:24.570Z",
+  "verifiedAt": "2026-12-02T10:21:23.462Z",
   "exitCode": 0,
-  "stdout": "collector            pauses   longest    total   requests served in 2 s\nSerial                   45  77.754 ms 1053.1 ms   1,914,280\nParallel                 62  73.873 ms  496.3 ms   3,393,476\nG1                       44  28.523 ms  298.3 ms   3,703,966\nZGC (generational)      158   0.011 ms    0.6 ms   2,480,584\nShenandoah               96   0.184 ms    3.6 ms   1,678,916\n",
+  "stdout": "collector            pauses   longest    total   requests served in 2 s\nSerial                   45  56.114 ms  989.5 ms   1,952,430\nParallel                 61  77.441 ms  491.5 ms   3,320,268\nG1                       41  39.178 ms  308.3 ms   3,488,728\nZGC (generational)      186   0.026 ms    0.9 ms   2,489,975\nShenandoah               92   2.893 ms    6.0 ms   1,473,918\n",
   "stderr": "",
   "nondeterministic": true,
-  "nondeterministicReason": "pause counts and times depend on the machine, its load and JIT timing; only the overall shape (Serial longest, ZGC and Shenandoah far below a millisecond) is stable"
+  "nondeterministicReason": "pause counts, pause times and request counts depend on the machine, its load and JIT timing; the stable part on this machine was tens of ms (Serial, Parallel, G1) versus well under 1 ms (ZGC), while Shenandoah was usually 0.1-0.2 ms with an occasional pause of a few ms"
 }

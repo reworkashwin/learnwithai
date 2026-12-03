@@ -8,6 +8,10 @@ He adds a print statement in the static block and experiments. Writing `PriceTab
 
 </Scenario>
 
+The previous lesson left every static field at a default, and the source value was still waiting. This lesson is when that waiting code runs. Running it is called initialization.
+
+A `static` block is code marked `static` that belongs to the class, not to one object. Rahul's block reads a file. Some of his experiments ran it, and some did not. The first customer request paid the cost, and eight requests together still ran the block only once. Try to name what the "yes" cases share.
+
 <ThinkFirst answer={<>
 The JVM <strong>initializes</strong> a class (runs its static field initializers and <code>static</code> blocks) exactly once, <strong>immediately before its first active use</strong>: creating an instance, calling a static method, or using a static field that isn't a constant. The Java Language Specification lists these triggers precisely, and the JVM guarantees that even when many threads race, only one runs the initializer while the others wait. That's why Rahul's second is paid by the first request that calls <code>priceOf</code>, not at startup.
 </>}>
@@ -37,7 +41,11 @@ How the pieces map:
 
 </Analogy>
 
-**<Term id="class-initialization">Class initialization</Term>** is the last phase, after loading and linking. It runs the class's **<Term id="static-initializer">static initializer</Term>**: all the static field initializers (`static int count = 3;`) and `static { … }` blocks, **in the order they appear in the source**. javac compiles them all into one special method named `<clinit>`.
+Opening the shop has a formal name: **<Term id="class-initialization">class initialization</Term>**. It is the last phase, after loading and linking.
+
+The code that runs is the **<Term id="static-initializer">static initializer</Term>**. It includes every static field initializer, such as `static int count = 3;`, and every `static { … }` block, in the order they appear in the source.
+
+javac gathers all of that into one method in the class file. The method is named `<clinit>`.
 
 Initialization happens exactly **once per class**, **immediately before the first** of these (JLS §12.4.1):
 
@@ -100,6 +108,10 @@ Which steps surprised you? For each one, which of the five triggers from Layer 2
 </Layer>
 
 <Layer n={4} title="The rule, word for word">
+
+The ten steps showed the rule by experiment: a class literal, an array and a constant did nothing, while `new`, a static call and a non-constant static field did. This part is that list in the Java Language Specification.
+
+An active use is an action on that list. A constant variable is the kind of `static final` javac copies, such as `static final int MAX = 5000`, which is why step 3 did not count. A default method, named in the superclass sentence, is an instance method with a body written in an interface. Lesson 6 takes the interface rule apart, so here use the quote to check each row of the table.
 
 <Spec source={{ label: "JLS (Java SE 21) §12.4.1 When Initialization Occurs", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.1" }}>
 
@@ -234,6 +246,10 @@ Deadlock. The new thread finds the class "being initialized by another thread" a
 
 <Layer n={7} title="The initialization procedure in the JVM">
 
+You saw the effect with eight threads: `<clinit>` ran once, the others waited, and every thread saw the finished array. This part is the procedure the JVM follows to keep that promise.
+
+The initialization lock is the per-class lock the JVM uses so other threads wait. "Being initialized" means `<clinit>` is running for this class. "Fully initialized" means it returned, and "erroneous" means it threw. The outline below is those states as steps, and lesson 6 fills in what a later use does with an erroneous class.
+
 <SpecVsImpl>
 <Spec>
 
@@ -272,6 +288,8 @@ The happens-before guarantee is the important part for concurrency: everything `
 </Layer>
 
 <Layer n={8} title="Under the hood: <clinit> and the order of everything">
+
+You have watched `<clinit>` run top to bottom, and you have seen one thread win while others wait. This part is what javac puts into that method, and what it refuses to compile. `<clinit>` is the static initializer method from earlier in this lesson. A forward reference, in the heading further down, means a static initializer that reads a field declared later in the file by its simple name.
 
 ### What javac puts in `<clinit>`
 

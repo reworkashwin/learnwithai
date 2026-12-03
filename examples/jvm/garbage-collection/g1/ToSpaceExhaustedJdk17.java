@@ -15,5 +15,5 @@ public class ToSpaceExhaustedJdk17 {
 // @javac-flags: --release 17
 // @run-on: 17
 // @jvm-flags: -XX:+UseG1GC -Xmx64m -Xlog:gc*:stdout:tags
-// @stdout-filter: To-space exhausted|\[gc *\] GC\(\d+\) Pause (Full|Young.*\(Mixed\))
+// @stdout-filter: To-space exhausted|\[gc *\] GC\(\d+\) Pause (Full|Young)
 // @nondeterministic: whether and when evacuation fails depends on concurrent marking's timing

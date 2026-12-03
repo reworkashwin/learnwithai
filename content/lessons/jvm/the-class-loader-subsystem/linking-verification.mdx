@@ -8,6 +8,12 @@ Priya isn't convinced. A `.class` file is just bytes. Anyone can open it in a he
 
 </Scenario>
 
+The loading lesson stopped once the bytes were a class. The JVM had checked the file format. It had not checked the instructions inside the methods. This lesson is that check.
+
+You need it because a `.class` file is only bytes, and those bytes can come from anywhere. javac is careful about the files it writes. A plugin JAR, a hex editor or a bytecode tool can write instructions javac would refuse. Priya's question is what stops the JVM from running them.
+
+The pipeline you know is load, then more work, then the class can run. That middle work is called linking. The safety check inside it is called verification, and the part of the JVM that does it is the bytecode verifier. The error name for a failed check is `VerifyError`. Try to say what the check should look at before you open the answer.
+
 <ThinkFirst answer={<>
 The JVM <strong>never trusts</strong> a class file, no matter who claims to have compiled it. Before any method of a class may run, the <strong>bytecode verifier</strong> checks every instruction of every method: each one must receive the types it expects, the operand stack can never underflow or overflow, and every jump must land on a real instruction. A class that fails is rejected with <code>VerifyError</code>, and its code never runs. Verification is the first step of <strong>linking</strong>.
 </>}>
@@ -29,13 +35,13 @@ An airline checked your ticket when you booked. Security at the airport still sc
 
 </Analogy>
 
-After loading comes **<Term id="linking">linking</Term>**, which has three parts:
+**<Term id="linking">Linking</Term>** is that middle phase, and it is three jobs. This lesson is the first job. The next lesson takes the other two.
 
 1. **Verification** (this lesson): prove the class's bytecode is safe to run.
 2. **Preparation** (next lesson): create the static fields with default values.
 3. **Resolution** (next lesson): turn names in the constant pool into real references, often later, when first used.
 
-The **<Term id="bytecode-verifier">bytecode verifier</Term>** checks that the bytecode is **type-safe**. For example:
+The **<Term id="bytecode-verifier">bytecode verifier</Term>** is the part of the JVM that does this check. Type-safe means each instruction receives the kinds of values it expects, and the stack and the jumps stay inside the method. For example:
 
 - `iadd` must find two `int`s on the operand stack, never a reference;
 - `areturn` in a method that returns `String` must find a reference (of a type assignable to `String`) on top of the stack;
@@ -90,6 +96,10 @@ What the real JVM did:
 </Layer>
 
 <Layer n={4} title="What the specification requires">
+
+You have seen broken methods rejected and honest ones run. Every class loaded. The failure came later, when the class was linked. This part quotes why the specification refuses to trust a compiler.
+
+"Structurally correct" means the bytecode obeys the shape rules you just watched: types, stack limits and jumps that land on real instructions. "Version skew" means class files compiled at different times, against different versions of each other, so they no longer fit.
 
 <Spec source={{ label: "JVMS (Java SE 21) §4.10 Verification of class Files", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.10" }}>
 
@@ -194,6 +204,10 @@ The JVM still runs, but prints a warning: the option was deprecated in JDK 13. T
 </Layer>
 
 <Layer n={7} title="Which classes HotSpot actually verifies">
+
+It is tempting to think every class is verified the way your forged classes were. This part is the exception HotSpot makes, and the flags that show it.
+
+Trusted, here, means HotSpot skips the bytecode check for classes defined by the bootstrap loader, the core of the JDK. Classes from every other loader are still verified. The specification column states the rule for a class file, and the HotSpot column shows where the JDK's own bootstrap classes are treated as already safe.
 
 <SpecVsImpl>
 <Spec>

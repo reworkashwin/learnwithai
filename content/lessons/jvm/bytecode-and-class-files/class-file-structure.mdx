@@ -6,6 +6,14 @@ Bookshelf has a shared library with `public static final int MAX_PAGES = 5000;` 
 
 </Scenario>
 
+A JAR is a packaged bundle of class files. The library and the order service are two such bundles, built at different times.
+
+This lesson is about the layout of one class file. The bytes sit in a fixed order: a marker, a version, a numbered dictionary of names, then the fields and the methods.
+
+You need that order now. Since the last lesson, `javap` has been printing pieces of this file. This lesson is the map those pieces sit on, including a constant that refuses to update.
+
+In the last lesson, `javac` checked your source, rewrote the convenient forms, and wrote a class file. Here you learn the order of what it wrote.
+
 <ThinkFirst answer={<>
 The answer is <em>inside the order service's own class file</em>. Because <code>MAX_PAGES</code> is a compile-time constant (<code>final</code>, initialized with a constant expression), <code>javac</code> copied the <strong>value 5000</strong> straight into the order service's bytecode instead of a reference to <code>Book.MAX_PAGES</code>. The new library is never even asked. The tempting guess, "the JVM cached the old library", is wrong: a fresh JVM loads the new <code>Book</code>. You'll see exactly where that copy lives in Layer 4.
 </>}>
@@ -40,7 +48,11 @@ An international parcel has a fixed layout so any post office in the world can p
 
 </Analogy>
 
-A class file has exactly that structure, in this order:
+A class file has exactly that structure, in this order.
+
+A **descriptor** is a short code for a type. `I` means `int`. In the table, a field's descriptor is its type. A method's descriptor is its parameter types and its return type, written in the same short code.
+
+The numbered dictionary from the parcel has a name. It is the **constant pool**. Almost every other part of the file points at it by number.
 
 | # | Part | What's in it |
 |---|---|---|
@@ -51,6 +63,8 @@ A class file has exactly that structure, in this order:
 | 5 | **fields** | Each field: flags, name, <Term id="descriptor">descriptor</Term> (type), attributes |
 | 6 | **methods** | Each method: flags, name, descriptor, and attributes, including its **Code** |
 | 7 | **attributes** | Extra information about the whole class, such as `SourceFile` |
+
+Multi-byte numbers in the file are stored **big-endian**. The high part of the number comes first, then the low part. A reader on any machine therefore sees the same order. The specification states that rule with the layout.
 
 <Spec source={{ label: "JVMS (Java SE 21) §4.1 The ClassFile Structure", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.1" }}>
 
@@ -214,6 +228,8 @@ Here is what `javac` wrote into `OrderService.class` for each comparison:
 
 <Bytecode src="jvm/bytecode-and-class-files/class-file-structure/OrderService.java" method="static boolean accept(" highlight="8" />
 
+An **opcode** is the instruction's name, stored as one byte. `sipush` is an opcode. The bytes after it are the extra data that instruction needs.
+
 `sipush 5000`: the value is **inside the instruction itself** (two bytes after the opcode). There's no constant-pool entry, no mention of `Limits` or `MAX_PAGES`. Nothing in this method would ever ask `Limits` for its value.
 
 <Bytecode src="jvm/bytecode-and-class-files/class-file-structure/OrderService.java" method="static boolean acceptWords(" highlight="7" />
@@ -248,7 +264,7 @@ The difference is visible in `Limits` too. `MAX_PAGES` and `MAX_WORDS` have a `C
 
 <Layer n={5} title="Fields and methods, entry by entry">
 
-Every field and method gets the same kind of entry: **flags**, a **name**, a **descriptor**, and **attributes**.
+Every field is stored in the same shape, and every method uses that same shape. The four pieces are **flags**, a **name**, a **descriptor**, and **attributes**. You can see the shape in the two listings that follow, one for the field `title` and one for the constructor.
 
 <Bytecode src="jvm/bytecode-and-class-files/class-file-structure/Book.java" method="private final java.lang.String title" />
 
@@ -282,7 +298,9 @@ Slots and the operand stack get the whole next lesson, with a stepper that runs 
 
 ### Decoding descriptors
 
-<Term id="descriptor">Descriptors</Term> are the JVM's compact type language (JVMS §4.3):
+You have been reading a descriptor as the type of a field or a method, such as `Ljava/lang/String;` on `title`.
+
+A <Term id="descriptor">descriptor</Term> is the JVM's short spelling for a type. The rules are in JVMS §4.3. The table is the part you need here. After it, you will decode one descriptor character by character.
 
 | Descriptor | Java type | Descriptor | Java type |
 |---|---|---|---|
@@ -318,6 +336,12 @@ So `([Ljava/lang/String;)V` is `void main(String[] args)`. The same method name 
 
 <Layer n={6} title="What Java concepts become in the class file">
 
+You can read the file's order, the constant pool, and one field or method: flags, a name, a descriptor, and attributes.
+
+This part is a translation table. Each row is a Java idea you can already write, and the place that idea shows up in the class file.
+
+Two method names in the table are not names you wrote. `<init>` is how a constructor is stored. `<clinit>` is the method that runs a `static { ... }` block, and that sets up static fields which are not compile-time constants. You saw `<clinit>` compute `BOXED_MAX` in Layer 4.
+
 | Java concept | In the class file |
 |---|---|
 | Modifiers (`public`, `static`, `final`…) | Bit flags (`ACC_…`) on the class, fields and methods |
@@ -340,6 +364,12 @@ Each class, nested or not, gets **its own** class file. Compiling `OrderService.
 </Layer>
 
 <Layer n={7} title="What the JVM does with this file">
+
+You can now name the parts of a class file: magic, version, constant pool, fields, methods, and attributes.
+
+This part starts when those bytes are handed to the JVM. A **class loader** is what hands the bytes over. The next chapter is about loaders. Here the question is what every JVM must do, and what HotSpot chooses.
+
+**Linking** is the work after the bytes are accepted: check them, prepare the class, and turn numbered names into real classes, fields, and methods. **Resolution** is that last step for one name, such as a `Methodref`. A JVM may do it the first time the name is used, rather than all at once. The specification block is the promise. The HotSpot block is one JVM's choices.
 
 When a class loader hands the JVM the bytes of a class file (the class-loader chapter covers it in detail), the JVM derives a class from them. What's **guaranteed**, and what's one JVM's **choice**, are different things:
 
@@ -367,6 +397,14 @@ When a class loader hands the JVM the bytes of a class file (the class-loader ch
 <Layer n={8} title="Under the hood: StackMapTable and verification">
 
 **Verification** means proving, before a method ever runs, that its bytecode is **type-safe**: every instruction always gets the kinds of values it needs. For example, `iadd` must find two ints on the operand stack, never an int and a reference; `getfield Book.title` must find a `Book` reference, not a number. To prove that, the verifier must know the type of every slot and every stack entry at every instruction, including where branches **join**, such as the top of a loop that can be reached from two places.
+
+You already have that check, from the paragraph above and from the verifier in the first lesson of this chapter.
+
+What this part adds is the note the compiler leaves for that check. A method that runs straight through can be checked from the first instruction. A loop can be entered from two places, so the types at the join are written down.
+
+One of those notes is an entry in an attribute called `StackMapTable`. In this section, a **frame** means one note: the types in the slots and on the operand stack at one instruction.
+
+This frame is not the workspace of a running method. That workspace is a **stack frame**, which the next lesson steps through. A stack-map frame is only a snapshot of types, taken before the method ever runs.
 
 Methods with branches or loops therefore carry one more attribute. Here's `sumTo` from the next lesson's program, with its loop (real `javap -v`). It adds up 1 to `n` (`for (int i = 1; i <= n; i++) sum += i;`), so `sumTo(4)` returns 10:
 
@@ -412,6 +450,8 @@ Remember `ClassFileWalk`, which skipped through the pool using each tag to compu
 Line 94 checks the magic number, line 97 reads `constant_pool_count` at byte 8, and the loop records where each entry starts. `TAG_DOUBLE, TAG_LONG` advance `i` an extra time: the two-slot rule. After the loop, `p` points at `access_flags`, followed by `this_class` (the same layout `ClassFileWalk` printed).
 
 <DeepDive title="Attributes you'll meet in javap -v">
+
+One name in this list points at the last lesson of the chapter. A **bootstrap method** is a JDK method that an `invokedynamic` instruction calls the first time it runs. You only need the name here.
 
 - **Code**: bytecode, max stack/locals, and the **exception table** (which offsets are covered by which `catch`).
 - **LineNumberTable**, **LocalVariableTable**: debug information.

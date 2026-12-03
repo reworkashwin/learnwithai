@@ -11,6 +11,14 @@ So Meera compiled it three times, on three kinds of computer. Each version neede
 
 </Scenario>
 
+Let's pause on one word in that story, because the rest of the lesson hangs on it.
+
+Meera *compiled* her program. You write text that a person can read. The processor — the chip inside the computer that actually carries out instructions — cannot read that text. A compiler is a translator. It turns your text into the processor's own instructions. Those instructions are called machine code.
+
+Here is the problem Meera hit. The processor in an Apple laptop does not use the same instructions as the processor in a typical Windows laptop or a Linux server. On top of that, the operating system is different on each machine. The operating system is the software that opens files, shows text and hands out memory. A compiled C program is tied to one kind of processor and one operating system.
+
+So the useful question is not "why was the team unlucky?". It is: what is a compiled program, really, and who is able to run it?
+
 <ThinkFirst answer={<>
 A compiler like C's turns your code into <Term id="machine-code">machine code</Term>: the binary instructions of one specific CPU family. An Apple-silicon Mac speaks ARM64; most Linux servers and Windows laptops speak x86-64. They're different languages, so instructions for one are gibberish to the other.
 <br /><br />
@@ -94,7 +102,11 @@ You copy `WhereAmI.class` (not the `.java` file) to a Windows laptop that has a 
 
 <Layer n={4} title="What a JVM really is: a specification, and many implementations">
 
-Here's a subtle idea that this whole course relies on. "The JVM" means two different things:
+You can now compile a program and run it. Now, you might have one question. People say "the JVM" as if it were one product you can download. Two different things are hiding inside that name, and this whole course depends on keeping them apart.
+
+A specification is a rulebook. It does not run on your computer. It says what every real JVM must do. An implementation is an actual program that follows that rulebook. There is one rulebook, and there are several implementations.
+
+The two things sit side by side below. Read the rulebook first, then the program that follows it. "The JVM" means both:
 
 <SpecVsImpl>
 <Spec source={{ label: "JVMS (Java SE 21) Chapter 1", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html" }}>
@@ -217,6 +229,8 @@ Here is the journey, simplified. The next lesson but one ("The journey of Hello.
 
 ### Look at a real class file
 
+So far the journey has been a story. A class file is also a real file on disk, made of bytes. A byte is one small number, from 0 to 255. The JVM decides "this is a class file, built for this Java" by reading the first eight bytes: four for a fixed signature, then two for a minor version and two for a major version. You do not need to memorize the numbers yet. You need to see that the JVM checks the file before it trusts a single instruction.
+
 The JVM recognizes a class file by its first bytes. This program reads the first 8 bytes of the real `String.class` inside this JDK: 4 bytes of "magic number", then 2 bytes of minor version and 2 bytes of major version.
 
 <ThinkFirst answer={<>
@@ -243,6 +257,8 @@ Before you look: will the first four bytes be different for `String.class` than 
 </Layer>
 
 <Layer n={6} title="The Java language and the JVM are two different things">
+
+Now connect this with the version number we just saw. An older JVM refused a newer class file. To see why that rule exists, we have to separate two books of rules that people often treat as one thing called "Java".
 
 Java is really **two specifications**:
 
@@ -299,7 +315,9 @@ Compiled by JDK 21, run on JDK 17: it works. Libraries that must support many Ja
 
 <Layer n={7} title="A managed runtime: the JVM protects your memory">
 
-Running on a virtual machine brings a second big benefit besides portability: **safety**. The JVM specification describes this too: the JVM is responsible for *"its ability to protect users from malicious programs."*
+Portability was the first reason for a virtual machine. There is a second reason, and for a working programmer it matters just as much. The JVM does not only translate your program. It also refuses to let the program damage memory.
+
+Running on a virtual machine brings that second benefit: **safety**. The JVM specification describes this too: the JVM is responsible for *"its ability to protect users from malicious programs."*
 
 In C, an array is just a block of memory, and nothing stops you writing past its end. That silently overwrites whatever happens to be next in memory: another variable, a *return address* (the place in the code a function jumps back to when it finishes, so overwriting it can make the program jump anywhere), security data. It's one of the most common causes of crashes and security holes in C programs. In Java:
 
@@ -359,6 +377,8 @@ These guarantees are why the JVM needs more machinery than a plain compiled prog
 <Layer n={8} title="Under the hood: the class file and the hybrid engine">
 
 ### The class file is a precise binary format
+
+The next picture looks like a page from a manual. Read it as a form. Each line is one field the JVM reads, in order, from the start of the file. `u4` means four bytes. `u2` means two bytes. You do not need to memorize the form. You need to see that a class file is a fixed layout, the same on every computer, not a mystery blob.
 
 The JVMS defines the class file byte by byte (§4.1). Here is a **simplified excerpt** of its `ClassFile` structure: the first eight fields are exactly as in the specification, and the rest are collapsed into one line:
 

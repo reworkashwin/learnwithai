@@ -85,9 +85,15 @@ One possible output. Read it like this:
 - **About 233 MB allocated**, in a heap of 64 MB. Without reclaiming memory, the program couldn't have run at all.
 - **`Copy` ran 36 times, taking 2 ms in total.** `Copy` is the name of the Serial collector's young-generation collector (it *copies* survivors). Each run swept about 6.5 MB of eden, and the 36 of them together took a couple of milliseconds: tens of microseconds each.
 - **`MarkSweepCompact` ran 0 times.** That's the old-generation (full) collector. It was never needed.
-- **The old generation holds about 1.2 MB, a survivor space 4 KB.** Of 233 MB allocated, almost nothing survived. (Part of that 1.2 MB is there before `main` even starts: on Serial, the JDK objects archived in the class data sharing archive are loaded into the old generation at startup, by `SerialHeap::allocate_loaded_archive_space`, [serialHeap.cpp, lines 119–122](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/serialHeap.cpp#L119-L122).)
+- **The old generation holds about 1.2 MB, a survivor space 4 KB.** Of 233 MB allocated, almost nothing survived. (Part of that 1.2 MB is JDK objects loaded at startup, before `main` runs; the aside below explains where they come from.)
 
 That's the bet paying off: the work of a young collection depends on how much *survives*, and almost nothing does.
+
+<DeepDive title="Aside: why the old generation isn't empty at startup">
+
+The JDK ships a *class data sharing* (CDS) archive: a file with pre-built class metadata and some pre-built JDK objects (for example strings the JDK itself uses), which the JVM maps in at startup instead of creating them again. On Serial, those archived objects are loaded into the old generation, by `SerialHeap::allocate_loaded_archive_space` ([serialHeap.cpp, lines 119–122](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/serialHeap.cpp#L119-L122)). That's why every fixture in this lesson starts with about 1 MB of tenured space in use. HotSpot 21, implementation detail.
+
+</DeepDive>
 
 <Recap>
 
@@ -140,6 +146,18 @@ One possible output (pause times and the JVM's own few-kilobyte objects vary; th
 
 So the shelf's journey, in a real JVM: allocated in eden → GC(1): survivor, age 1 → GC(2): the other survivor space, age 2 → GC(3): back again, age 3 → GC(4): promoted to the old generation.
 
+The same run as a before → after table, one row per young GC (values in KB, read from the `gc+heap` lines of the output above; "from" is the survivor space that holds survivors after the GC):
+
+| GC | Eden | From (survivors) | Old (tenured) | Shelf's Books after this GC |
+|---|---|---|---|---|
+| GC(1) | 6656 → 0 | 0 → 104 | 1267 → 1267 | survivor space, age 1 |
+| GC(2) | 6656 → 0 | 104 → 104 | 1267 → 1267 | other survivor space, age 2 |
+| GC(3) | 6656 → 0 | 104 → 104 | 1267 → 1267 | survivor space again, age 3 |
+| GC(4) | 6656 → 0 | 104 → 1 | 1267 → 1370 | **promoted** to old |
+| GC(5) | 6656 → 0 | 1 → 1 | 1370 → 1370 | old; young GCs no longer touch them |
+
+Eden is always emptied; the survivor column stays at about 104 KB while the shelf moves back and forth, and the old column grows exactly once.
+
 <Recap>
 
 - No code changes: generations are the collector's job. Flags size them (`-Xmn`, `NewRatio`, `SurvivorRatio`) and control promotion (`MaxTenuringThreshold`, `TargetSurvivorRatio`).
@@ -169,7 +187,7 @@ The Serial heap has two generation objects. **`DefNewGeneration`** is the young 
 
 ### Where an object's age lives
 
-You met the **mark word** in <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />: the first 8 bytes of every object, holding the lock bits, the identity hash and **4 bits of GC age**. Those 4 bits are the warehouse stamps. Four bits can count from 0 to 15, which is why `MaxTenuringThreshold` defaults to 15. From [markWord.hpp, lines 104 and 131](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L104-L131) and [line 239](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L239) (actual source, trimmed):
+You met the **mark word** in <LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />: the first 8 bytes of every object, holding the lock bits, the identity hash and **4 bits of GC age**. Those 4 bits are the warehouse stamps. Four bits can count from 0 to 15. 15 is also the default `MaxTenuringThreshold`; the flag accepts 0–16 (Layer 8). From [markWord.hpp, lines 104 and 131](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L104-L131) and [line 239](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L239) (actual source, trimmed):
 
 ```cpp
   static const int age_bits                       = 4;
@@ -202,7 +220,7 @@ inline void CardTableBarrierSet::write_ref_field_post(T* field) {
 }
 ```
 
-`byte_for(field)` is the field's address shifted right by 9 (512 = 2⁹) and added to the table's base: one shift, one add, one byte store, on every reference store. That's the price the program pays, all the time, so that young GCs can skip the old generation. (The JIT emits the same few instructions inline; this C++ version is the runtime's.)
+`byte_for(field)` is the field's address shifted right by 9 (512 = 2⁹) and added to the table's base: one shift, one add, one byte store, on every reference store. That's the price the program pays, all the time, so that young GCs can skip the old generation. (C2 emits the same shift-add-store inline, in `CardTableBarrierSetC2::post_barrier`, [cardTableBarrierSetC2.cpp, line 52](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/c2/cardTableBarrierSetC2.cpp#L52); C1 and the interpreter have equivalent versions in their barrier-set code. HotSpot 21, implementation detail.)
 
 <Recap>
 
@@ -317,7 +335,8 @@ The tuning guide defines the two kinds: when the young generation fills up, *"it
 One possible output. Read it as a cycle:
 
 - **`Pause Young … 7M->7M`, `10M->10M`, …**: the heap total barely drops at each young GC. Eden is emptied, but every cache entry alive at that moment is promoted (the cache is larger than a survivor space), so the old generation grows by about 3 MB per young GC.
-- **`22M->22M(23M) 0.006ms`**: a "young GC" that freed nothing in 6 µs. HotSpot checked whether the old generation could take the survivors in the worst case, decided it couldn't, and didn't even start (Layer 8).
+- **`Tenured: promo attempt is not safe: available(…) < av_promo(…), max_promo(…)`** and **`:: Collection attempt not safe ::`**: these two lines come from `-Xlog:gc=trace`. Before copying anything, HotSpot compared the free space in the old generation (under 1 MB here) with the average amount promoted per young GC so far (about 3.6 MB) and with everything in the young generation, found too little room for either, and abandoned the young collection.
+- **`Pause Young … 22M->22M(23M)` with a pause of a few microseconds**: that abandoned attempt, which freed nothing (Layer 8 shows the source).
 - **`Pause Full (Allocation Failure) 22M->7M(23M) 2.776ms`**: the full GC marks through the entire heap and compacts it. It frees about 15 MB of dead cache entries, and takes several times longer than a young GC.
 - Then the cycle repeats.
 
@@ -347,7 +366,7 @@ Serial, Parallel and G1 give the same answers on JDK 21: none of their young col
 
 ### G1 differs in layout, not in the idea
 
-The default collector, G1, is generational too, with eden, survivor and old **regions** instead of three fixed spaces (<LessonLink to="jvm/runtime-data-areas/the-heap" />), and a per-region **remembered set** fed by a more selective write barrier instead of a single card scan. Its age table and threshold rule are the same (`G1Policy::update_survivors_policy` calls the same `compute_tenuring_threshold`).
+The default collector, G1, is generational too, with eden, survivor and old **regions** instead of three fixed spaces (<LessonLink to="jvm/runtime-data-areas/the-heap" />). Instead of scanning one card table for old→young references, it keeps a per-region **remembered set**: for each region, a list of the cards elsewhere in the heap that may point into it, fed by a more selective write barrier. Its age table and threshold rule are the same (`G1Policy::update_survivors_policy` calls the same `compute_tenuring_threshold`), but the desired survivor size comes from G1's planned young size: `young_list_target_length() / SurvivorRatio` regions, times `TargetSurvivorRatio` ([g1Policy.cpp, lines 1136–1147](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Policy.cpp#L1136-L1147)).
 
 <Preview to="jvm/garbage-collection/g1">
 
@@ -358,7 +377,7 @@ How G1 sizes eden to meet a pause-time goal, what it remembers about cross-regio
 <Recap>
 
 - **Minor GC:** young generation only, frequent, cost ≈ survivors. **Full (major) GC:** the whole heap, rare, cost ≈ live data in the whole heap. Objects that die *old* can only be reclaimed by the latter (or by G1's mixed collections).
-- A young GC treats dirty old cards as roots without checking that the old objects are alive, so a dead old object can keep young objects alive until a full GC (measured on Serial, Parallel and G1).
+- A young GC treats dirty old cards (in G1: the cards in remembered sets) as roots without checking that the old objects are alive, so a dead old object can keep young objects alive until a full GC (measured on Serial, Parallel and G1).
 - G1 keeps the generational idea on top of regions and remembered sets.
 
 </Recap>
@@ -494,13 +513,13 @@ bool TenuredGeneration::promotion_attempt_is_safe(size_t max_promotion_in_bytes)
   bool   res = (available >= av_promo) || (available >= max_promotion_in_bytes);
 ```
 
-"Safe" means the old generation has room for the (padded) average amount promoted so far, or for everything in the young generation. In `OldGenFills`, neither held at `GC(6)`, so the young collection returned after 6 µs and `GenCollectedHeap::do_collection` went on to the full collection: the `Pause Young … 0.006ms` line followed by `Pause Full`.
+"Safe" means the old generation has room for the *padded* average amount promoted per young GC so far, or for everything in the young generation (`max_promotion_in_bytes`). "Padded" means the running average plus a safety margin: `PromotedPadding` (default 3) times the average deviation, so a workload whose promotions vary a lot gets a bigger margin ([gcStats.cpp, line 30](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gcStats.cpp#L30) creates the average with `PromotedPadding`). The `log_trace` line right after this code is the `promo attempt is not safe: available(…) < av_promo(…), max_promo(…)` line in the `OldGenFills` output: neither condition held, `collect` returned at once (`:: Collection attempt not safe ::`), and `GenCollectedHeap::do_collection` went on to the full collection: a `Pause Young` of a few microseconds followed by `Pause Full`.
 
 <Recap>
 
 - `copy_to_survivor_space`: to-space if `age < threshold` and it fits; otherwise promote; promotion failure → full GC. Only objects that stay young age, and only they fill the age table.
 - `compute_tenuring_threshold`: the first age whose running total **exceeds** half the survivor space, capped at `MaxTenuringThreshold` (0–16; 16 = never by age). Serial and G1 start at the max, Parallel at 7.
-- Young GC roots = normal roots + dirty old cards, unchecked. A young GC is skipped in favor of a full GC when the old generation might not hold the survivors.
+- Young GC roots = normal roots + dirty old cards (G1: remembered-set cards), unchecked. A young GC is skipped in favor of a full GC when the old generation might not hold the survivors.
 
 </Recap>
 
@@ -665,7 +684,7 @@ For 370 Books, 388,160 bytes at age 1 → `new threshold 15`, and at GC(2) the c
 - **Weak generational hypothesis:** most objects die young. HotSpot's generational collectors bet on it: new objects go into **eden**; a **young (minor) GC** copies only the survivors into a **survivor space** and reclaims the rest wholesale, so its cost is about what survives.
 - An object's **age** (4 bits in the mark word, 0–15) counts young GCs survived in a survivor space. It's **promoted** to the **old generation** when its age is not below the **tenuring threshold**, which HotSpot recomputes after every young GC to keep survivors at most about half a survivor space (`TargetSurvivorRatio`=50, max `MaxTenuringThreshold`=15), or earlier when the to-space overflows (**premature promotion**). Real Serial runs showed all three cases.
 - The old generation is collected by a **full (major) GC**: the whole heap, much more expensive. Objects that die old wait for it.
-- Young GCs find old→young references through the **card table** (512-byte cards, a **write barrier** on every reference store). Dirty cards are used as roots unchecked, so a dead old object can keep young objects alive until a full GC.
+- Young GCs find old→young references through the **card table** (512-byte cards, a **write barrier** on every reference store). Dirty cards (in G1, remembered-set cards) are used as roots unchecked, so a dead old object can keep young objects alive until a full GC.
 - All of this is HotSpot design (JDK 21), not the JVM specification. G1 applies it to regions with remembered sets.
 
 </Summary>

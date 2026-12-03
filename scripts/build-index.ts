@@ -159,6 +159,11 @@ for (const p of lessonOrder) {
   // Markdown links must have a real target, not a leftover template placeholder such as ]({URL}).
   for (const m of src.matchAll(/\]\(\s*\{[^)]*\)/g)) err(`${p}: markdown link target "${m[0].slice(1)}" looks like an unfilled placeholder`);
 
+  // <Spec> renders "Guaranteed by the specification": implementation documents (HotSpot guides, JEPs, man pages) belong in <Impl>.
+  for (const m of src.matchAll(/<Spec\b[^>]*?label:\s*"([^"]*)"/g))
+    if (/HotSpot|Tuning Guide|Troubleshooting|\bJEP\b|man page|java reference|OpenJDK/i.test(m[1]!))
+      err(`${p}: <Spec> cites "${m[1]}", which is implementation documentation, not a specification; use <Impl>`);
+
   // Terms used must exist and be introduced at or before this lesson.
   for (const m of src.matchAll(/<Term\s+id="([^"]+)"/g)) {
     const term = termById.get(m[1]!);

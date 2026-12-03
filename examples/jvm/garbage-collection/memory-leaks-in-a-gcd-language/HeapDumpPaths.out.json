@@ -3,7 +3,7 @@
   "command": "javac HeapDumpPaths.java   (JDK 21.0.11)\n$ java -Xmx64m -cp <classes> HeapDumpPaths   (JDK 21.0.11)",
   "javaVersion": "21.0.11 (compiled with 21.0.11)",
   "javaVendor": "Homebrew",
-  "verifiedAt": "2026-12-02T03:31:29.495Z",
+  "verifiedAt": "2026-12-02T10:34:45.798Z",
   "exitCode": 0,
   "stdout": "Heap dump written: 14.5 MB\nOrderDraft instances in the dump: 200\nShortest path from a GC root to one OrderDraft:\n  GC root (system class): class sun.launcher.LauncherHelper\n    -> static appClass: class HeapDumpPaths\n    -> static DRAFTS: java.util.HashMap\n    -> table: java.util.HashMap$Node[]\n    -> [83]: java.util.HashMap$Node\n    -> value: HeapDumpPaths$OrderDraft\n",
   "stderr": "",

@@ -3,9 +3,9 @@
   "command": "javac LeakOverTime.java   (JDK 21.0.11)\n$ java -Xmx256m -cp <classes> LeakOverTime   (JDK 21.0.11)",
   "javaVersion": "21.0.11 (compiled with 21.0.11)",
   "javaVendor": "Homebrew",
-  "verifiedAt": "2026-12-02T03:33:54.001Z",
+  "verifiedAt": "2026-12-02T10:34:46.427Z",
   "exitCode": 0,
-  "stdout": "hour 1: old gen after GC  6,207 KB\nhour 2: old gen after GC 10,834 KB\nhour 3: old gen after GC 15,193 KB\nhour 4: old gen after GC 19,522 KB\nhour 5: old gen after GC 23,787 KB\nhour 6: old gen after GC 28,060 KB\nBiggest growth in instance count, hour 1 -> hour 6:\n   +32,738  [B\n   +22,738  java.lang.String\n   +13,020  java.util.HashMap$Node\n   +10,000  LeakOverTime$Session\n      +210  [C\n",
+  "stdout": "hour 1: old gen after GC  6,207 KB\nhour 2: old gen after GC 10,841 KB\nhour 3: old gen after GC 15,201 KB\nhour 4: old gen after GC 19,530 KB\nhour 5: old gen after GC 23,795 KB\nhour 6: old gen after GC 28,060 KB\nBiggest growth in instance count, hour 1 -> hour 6:\n   +32,742  [B\n   +22,742  java.lang.String\n   +13,020  java.util.HashMap$Node\n   +10,000  LeakOverTime$Session\n      +210  [C\n",
   "stderr": "",
   "nondeterministic": true,
   "nondeterministicReason": "heap sizes after GC vary slightly between runs; the histogram's rank column depends on JDK-internal objects"

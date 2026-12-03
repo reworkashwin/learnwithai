@@ -134,6 +134,7 @@ Priority **P1** = built in Phase 3 (engine validation). **P2** = built with thei
 | 27 | `kafka-flow` / `consumer-group-rebalance` | M14 | ◆ trace | model (labeled) | P2 |
 | 28 | `saga` / `outbox` / `distributed-trace` | M14 | ◆ sequence | model | P2 |
 | 29 | `grand-tour` (capstone: one request across the whole stack) | CAP | ◆ clickable flow | model linking to lessons | P3 |
+| 30 | `reference-types` (soft / weak / phantom references and a ReferenceQueue through GC cycles, with and without memory pressure) | M01 | ◆ trace | model (labeled; clearing/enqueueing tested against a JDK 21 fixture) | P3 |
 
 The 7 P1 items match the project brief's Phase 3 list. Together they exercise every renderer type: memory/structure (`jvm-memory`, `hashmap`), state machine (`thread-lifecycle`, `servlet-lifecycle`), sequence (`http-request-response`), container graph (`ioc-container`) and clickable flow (`dispatcher-servlet`).
 

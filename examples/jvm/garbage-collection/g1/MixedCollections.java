@@ -17,5 +17,5 @@ public class MixedCollections {
 }
 // @run-on: 21
 // @jvm-flags: -XX:+UseG1GC -Xmx256m -Xlog:gc,gc+ergo*=debug,gc+ihop=debug:stdout:tags
-// @stdout-filter: ^>>|^\[gc *\] GC\(([0-9]|1[0-9])\)|gc,ergo,ihop *\] GC\(([0-9]|1[0-9])\) (Request|Do not request)|gc,ergo,cset *\] GC\(([0-9]|1[0-9])\) (Finish adding|Marking candidates exhausted|Pruned)|gc,ergo *\] GC\(([0-9]|1[0-9])\) (do not continue mixed|Initiate concurrent|request mixed|continue mixed)
+// @stdout-filter: ^>>|^\[gc *\] GC\(([0-9]|1[0-9])\)|gc,ergo,ihop *\] GC\(([0-9]|1[0-9])\) (Request|Do not request)|gc,ergo,cset *\] GC\(([0-9]|1[0-9])\) (Finish adding|Marking candidates exhausted|Pruned)|gc,ergo *\] GC\(([0-9]|1[0-9])\) (do not continue mixed|Initiate concurrent|request mixed|continue mixed)|gc,ergo,heap *\] GC\(([0-9]|1[0-9])\) (Expand the heap|Shrink the heap|Attempt heap)
 // @nondeterministic: when marking starts and how many mixed collections follow depend on timing; pause times vary

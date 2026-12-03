@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reference-types/RefProcessingLog.java",
+  "command": "javac RefProcessingLog.java   (JDK 21.0.11)\n$ java -Xms256m -Xmx256m -Xlog:gc,gc+phases+ref=debug:stdout:none -cp <classes> RefProcessingLog | grep -E 'Pause|Reference|Notify|Ref \\(ms\\)|Total|refs'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:34:54.804Z",
+  "exitCode": 0,
+  "stdout": "GC(0) Reference Processing: 0.0ms\nGC(0)   Notify Soft/WeakReferences: 0.0ms\nGC(0)     SoftRef (ms):                  Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 3\nGC(0)     WeakRef (ms):                  Min: 0.01, Avg: 0.01, Max: 0.01, Diff: 0.00, Sum: 0.02, Workers: 3\nGC(0)     FinalRef (ms):                 Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 3\nGC(0)     Total (ms):                    Min: 0.01, Avg: 0.01, Max: 0.01, Diff: 0.00, Sum: 0.02, Workers: 3\nGC(0)   Notify and keep alive finalizable: 0.0ms\nGC(0)     FinalRef (ms):                 skipped\nGC(0)   Notify PhantomReferences: 0.0ms\nGC(0)     PhantomRef (ms):               Min: 0.00, Avg: 0.00, Max: 0.00, Diff: 0.00, Sum: 0.00, Workers: 1\nGC(0)   SoftReference Discovered: 0, Dropped: 0, Processed: 0\nGC(0)   WeakReference Discovered: 2000, Dropped: 0, Processed: 2000\nGC(0)   FinalReference Discovered: 0, Dropped: 0, Processed: 0\nGC(0)   PhantomReference Discovered: 401, Dropped: 1, Processed: 400\nGC(0) Pause Full (System.gc()) 2M->1M(256M) 1.607ms\nrefs created: 1000 soft, 2000 + 300 weak, 400 phantom; inUse still used: true\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "timings vary, and the JDK's own reference objects add a few to each count"
+}

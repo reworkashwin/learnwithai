@@ -8,6 +8,12 @@ In the same week, a deployment fails with `NoClassDefFoundError` in the checkout
 
 </Scenario>
 
+Verification, in the last lesson, proved the bytecode was safe to run. It did not put a value in `capacity`. It did not turn a name in the constant pool into a real class. This lesson is those two remaining parts of linking.
+
+You need them because both of Gowtham's bugs look impossible from the source. A field reads 0 when the only assignment says 40. A method logs two lines and then throws `NoClassDefFoundError`, the missing-class error from the loading lesson. Here the failure is on the third line, after earlier lines have already run.
+
+`static int capacity = 40` is a field that belongs to the class, with a starting value of 40. Nothing in the story assigns 0. Hold that, and try to say where a 0 can come from before any of your statements run.
+
 <ThinkFirst answer={<>
 Both puzzles come from <strong>linking</strong>. During <strong>preparation</strong>, the JVM creates every static field and sets it to its <strong>default value</strong> (0, false, null) without running any Java code; the <code>= 40</code> only happens later, during initialization. Code that runs in between, here a method called from an earlier static initializer, sees the 0. And during <strong>resolution</strong>, the names in the constant pool are turned into real classes and methods. HotSpot does that <strong>lazily</strong>, the first time each instruction runs, so a missing class is only discovered at the instruction that needs it.
 </>}>
@@ -20,6 +26,14 @@ The field was 0 for a while, even though the only assignment says 40. Where coul
 
 <Layer n={2} title="The idea: create the boxes, then fill in the addresses">
 
+Three names, before the picture.
+
+Preparation is the JVM creating each static field and filling it with a default, before any of your code runs.
+
+Initialization is the later phase that runs the `static` assignments and `static` blocks you wrote.
+
+Resolution is the JVM turning a name in the constant pool into the real class or method.
+
 <Analogy
   title="Moving into a new office"
   breaks={<>In the office, someone might fill a box early by mistake. In the JVM, the defaults are guaranteed: every static field starts at exactly 0, false or null. And "looking up addresses" in the JVM is done once per constant-pool entry, the first time an instruction using it runs.</>}
@@ -29,10 +43,11 @@ When a team moves into a new office, facilities first puts an **empty labelled b
 
 </Analogy>
 
-The two remaining parts of linking:
+Two jobs of linking are still left. The picture named them. Here is what the JVM actually does.
 
-- **<Term id="preparation">Preparation</Term>** creates storage for a class's static fields and sets each to its default value: `0` for numbers, `false` for `boolean`, `'\u0000'` for `char`, `null` for references. **No Java code runs.** The values in your source code are assigned later, during initialization.
-- **<Term id="resolution">Resolution</Term>** turns a **<Term id="symbolic-reference">symbolic reference</Term>**, a set of names in the constant pool like *"method `stock`, descriptor `()I`, in class `LazyResolution$Inventory`"*, into a **direct reference**: the actual class, method or field in memory. If the class isn't loaded yet, resolution loads it.
+**<Term id="preparation">Preparation</Term>** makes a place for every static field and puts a default in it. A number gets `0`. A `boolean` gets `false`. A `char` gets `'\u0000'`. A reference gets `null`. No Java code runs while this happens. The `40` from your source is stored later, during initialization.
+
+**<Term id="resolution">Resolution</Term>** replaces a name with the real thing. A **<Term id="symbolic-reference">symbolic reference</Term>** is a set of names in the constant pool, for example *"method `stock`, descriptor `()I`, in class `LazyResolution$Inventory`"*. Resolution turns that into a direct reference: the actual class, method or field in memory. If that class is not loaded yet, resolution loads it.
 
 Here is that picture for the entry `#25` you'll meet in Layer 5 (entry numbers from the real `javap -v` output there):
 
@@ -57,6 +72,8 @@ Here is that picture for the entry `#25` you'll meet in Layer 5 (entry numbers f
 
 <Layer n={3} title="See preparation's default values">
 
+A static initializer is the class's own setup code: the `static` field assignments and the `static` blocks. It runs during initialization. Preparation has already finished by then.
+
 `Shelf`'s first static initializer calls a method that reads all the *other* static fields, before their own initializers have run:
 
 <PredictOutput id="prep-defaults" src="jvm/the-class-loader-subsystem/linking-preparation-and-resolution/Preparation.java">
@@ -80,6 +97,10 @@ And here is the static initializer, `<clinit>` (javap shows it as `static {}`), 
 </Layer>
 
 <Layer n={4} title="What the specification says">
+
+You have seen the defaults in a real run, including `capacity=0` before the source value `40`. This part quotes the specification, so those facts are required and not a HotSpot accident.
+
+Preparation, in the quote, means creating the static fields at their default values without running bytecode. Resolution means turning a symbolic reference into a concrete class, field or method. The run-time constant pool is the class file's constant pool after the class has been loaded.
 
 <Spec source={{ label: "JVMS (Java SE 21) §5.4.2 Preparation", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.2" }}>
 
@@ -185,6 +206,10 @@ Then class resolution succeeds, but method resolution fails with `NoSuchMethodEr
 
 <Layer n={7} title="Lazy resolution in HotSpot">
 
+The resolution log already showed the timing. `LazyResolution$Inventory` was resolved on the first call, not the second, and `LazyResolution$Audit` was never resolved. This part says the specification allows that laziness, and where HotSpot stores the result.
+
+Eager resolution would look the names up early, for example right after verification. Lazy resolution waits until an instruction that uses the name actually runs. A constant pool cache, which the HotSpot column mentions, is a per-class table where the interpreter keeps a resolved result so later executions do not look the name up again.
+
 <SpecVsImpl>
 <Spec>
 
@@ -206,7 +231,9 @@ The JIT compilers handle a reference that is still unresolved when they compile 
 
 <Layer n={8} title="Under the hood: what each kind of resolution checks">
 
-Resolution isn't just "find it". For each kind of symbolic reference, JVMS §5.4.3 defines a lookup and a set of checks:
+You know resolution turns a name into a real class, method or field, and that a missing class fails at the instruction that needed it. This part adds the checks the specification requires for each kind of name. The defining loader is the loader that created the current class. Resolution asks that loader when the name is another class.
+
+So the lookup is not only "is it there?". For each kind of symbolic reference, JVMS §5.4.3 defines a lookup and a set of checks:
 
 | Reference | Lookup | Errors it can raise |
 |---|---|---|

@@ -6,6 +6,14 @@ Priya remembers that in old Java, every anonymous class like `new Runnable() { .
 
 </Scenario>
 
+An anonymous class is a class with no name of its own, written inline, as in `new Runnable() { ... }`. A lambda is a shorter way to write a little piece of behavior, such as `s -> s.length()`.
+
+This lesson is about the instruction Priya found, `invokedynamic`. It is a fifth kind of method call. The listing does not name the method that will actually run.
+
+You need that instruction now. String `+` in the first lesson of this chapter, and the lambda line in the previous lesson, were both `invokedynamic`. Both were left for later.
+
+In the previous lesson, `invokestatic`, `invokespecial`, `invokevirtual`, and `invokeinterface` each named a method that already exists. This lesson is the instruction that does not name one.
+
 <ThinkFirst answer={<>
 The class doesn't exist anywhere on disk. The first time the instruction runs, the JVM calls a <strong>bootstrap method</strong> in the JDK (<code>LambdaMetafactory.metafactory</code>), which <strong>generates the class in memory</strong> and returns a recipe for producing the lambda object. The JVM binds that recipe to the instruction, and every later execution uses it directly. The bytecode says <em>"ask the library how to do this, once"</em> instead of naming a method.
 </>}>
@@ -17,6 +25,8 @@ The previous lesson's four invoke instructions all name a method that must alrea
 </Layer>
 
 <Layer n={2} title="The idea: a call that's wired up on first use">
+
+In this lesson, a **call site** is one `invokedynamic` instruction: a single place in the bytecode where a call will be wired up the first time it runs. The instruction does not yet name who answers.
 
 <Analogy
   title="A new phone line that's connected on its first call"
@@ -57,6 +67,8 @@ And the string concatenation in `label` is a second **kind** of `invokedynamic`:
 
 <Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Indy.java" method="static java.lang.String label(" highlight="8" />
 
+The **constant pool** is the numbered table of names and constants in the class file. A number such as `#11` means entry 11 in that table.
+
 Neither instruction names a class or method to call. Each points at constant-pool entry `#11` or `#7`, of type `InvokeDynamic`, and those point into a class-level table called **BootstrapMethods**. The program actually has **five** `invokedynamic` call sites: the lambda, the concatenation in `label`, and three more concatenations in `main` (the three `println("…" + …)` lines). That's why the table has five entries: 0 is `label`'s recipe, 1 is the lambda, and 2–4 are `main`'s three concatenations, each with its own recipe. Here are the two constant-pool entries, copied exactly from the same `javap -v` snapshot (the full constant pool is 158 lines):
 
 ```text
@@ -91,6 +103,8 @@ The first number after `InvokeDynamic` is the BootstrapMethods entry; the second
 </Step>
 </Steps>
 
+The compact type in those entries, such as `()Ljava/util/function/Function;`, is a **descriptor**. It is the JVM's spelling of the parameter types and the return type.
+
 The lambda's body, as `javac` emitted it, is an ordinary method:
 
 <Bytecode src="jvm/bytecode-and-class-files/invokedynamic/Indy.java" method="lambda$main$0(" />
@@ -100,6 +114,12 @@ The lambda's body, as `javac` emitted it, is an ordinary method:
 </Layer>
 
 <Layer n={4} title="What happens on the first execution">
+
+You have seen two `invokedynamic` instructions. Each one points at a BootstrapMethods entry. Neither one names a class and a method to call.
+
+This part is the first time one of those instructions runs. The specification says what must happen. Then you follow the lambda `s -> s.length()` through those steps. The JDK source that does the work comes after the steps.
+
+The quote uses the **operand stack**. That is the scratch pile of the current method. Arguments are popped from it. The value the call produces is pushed back onto it.
 
 <Spec source={{ label: "JVMS (Java SE 21) §6.5 invokedynamic", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.invokedynamic" }}>
 
@@ -182,6 +202,12 @@ The bytecode shows why the captured value matters: it's an **argument** of the `
 
 <Layer n={6} title="Which Java features compile to invokedynamic">
 
+You have watched one lambda and one concatenation get wired up on first use.
+
+This part is the list of Java features that compile to the same instruction, and the JDK class each one asks for help.
+
+The dates in the table are part of the story. The paragraph under the table puts them in order: when the instruction was added, and when Java itself began to use it.
+
 | Java feature | Since | Bootstrap method |
 |---|---|---|
 | Lambdas and method references | Java 8 | `LambdaMetafactory.metafactory` (or `altMetafactory`, for serializable lambdas and other special cases) |
@@ -196,6 +222,12 @@ Before Java 9, `javac` turned `title + " has " + pages` into a `StringBuilder` c
 </Layer>
 
 <Layer n={7} title="Hidden classes and the JIT">
+
+You already know the bootstrap builds a class in memory. Priya's jar still has no `$1.class` for the lambda.
+
+This part is the JDK method that defines that class.
+
+A **hidden class** is a class created from bytes in memory, with no `.class` file of its own. The source below is the call that asks for one. The bullets are the properties that answer Priya, including why a normal name lookup fails.
 
 The class generated for a lambda is defined like this:
 
@@ -226,9 +258,17 @@ The JVMS defines the instruction, the BootstrapMethods attribute and the binding
 
 <Layer n={8} title="Under the hood: method handles and call sites">
 
-A **method handle** (`java.lang.invoke.MethodHandle`) is a typed reference to a method, constructor or field access, with an exact `MethodType` such as `(String)Integer`. Unlike reflection's `Method.invoke`, it's checked once when created (with the creator's access rights, via a `Lookup`), and the JIT can compile calls through it like ordinary calls. In the constant pool, `REF_invokeStatic Indy.lambda$main$0` is a method-handle constant; there are nine kinds (`REF_getField`, `REF_invokeVirtual`, `REF_newInvokeSpecial`…).
+You have seen a bootstrap return a `CallSite`. Later runs of that instruction call the site's target.
 
-A **`CallSite`** holds a target method handle. There are three kinds:
+This part names the two JDK types in that sentence. The question of why this is not a `Checkout$1.class` written by `javac` comes after the names.
+
+A **method handle** (`java.lang.invoke.MethodHandle`) is a typed reference you can call. It points at a method, a constructor, or a field access. Its type is an exact `MethodType`, such as `(String)Integer`, which means it takes a `String` and returns an `Integer`.
+
+Reflection's `Method.invoke` checks access on every call. A method handle is checked once, when it is created, with the creator's access rights, via a `Lookup`. After that, the JIT can compile calls through the handle like ordinary calls.
+
+In the constant pool, `REF_invokeStatic Indy.lambda$main$0` is a method-handle constant. There are nine kinds (`REF_getField`, `REF_invokeVirtual`, `REF_newInvokeSpecial`…).
+
+A **`CallSite`** is the holder the bootstrap returns. Its target is a method handle. There are three kinds:
 
 - `ConstantCallSite`: the target never changes. Used by lambdas, concatenation, records and pattern switches.
 - `MutableCallSite` and `VolatileCallSite`: the target can be replaced later. Dynamic-language runtimes use them to re-link a call when, for example, a class is modified at run time.

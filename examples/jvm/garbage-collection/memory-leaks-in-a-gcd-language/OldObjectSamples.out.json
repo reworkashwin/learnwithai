@@ -3,9 +3,9 @@
   "command": "javac OldObjectSamples.java   (JDK 21.0.11)\n$ java -Xmx128m -cp <classes> OldObjectSamples   (JDK 21.0.11)",
   "javaVersion": "21.0.11 (compiled with 21.0.11)",
   "javaVendor": "Homebrew",
-  "verifiedAt": "2026-12-02T03:34:35.225Z",
+  "verifiedAt": "2026-12-02T10:34:47.236Z",
   "exitCode": 0,
-  "stdout": "Live sampled objects by type: {byte[]=11, java.lang.Object[]=1, java.lang.String=1}\nOne sample, from the object back towards its GC root:\n  byte[]   <- field payload\n  OldObjectSamples$Notification   <- element [157] of an array of 71140\n  java.lang.Object[]   <- field elementData\n  java.util.ArrayList   <- field OUTBOX\n  java.lang.Class\n  GC root: Threads / Stack Variable / Thread Name: main\nAllocated at: OldObjectSamples.sendNotifications line 16\n",
+  "stdout": "Live sampled objects by type: {byte[]=11, java.lang.Object[]=1, java.lang.String=1}\nOne sample, from the object back towards its GC root:\n  byte[]   <- field payload\n  OldObjectSamples$Notification   <- element [179] of an array of 71140\n  java.lang.Object[]   <- field elementData\n  java.util.ArrayList   <- field OUTBOX\n  java.lang.Class\n  GC root: Threads / Stack Variable / Thread Name: main\nAllocated at: OldObjectSamples.sendNotifications line 16\n",
   "stderr": "",
   "nondeterministic": true,
   "nondeterministicReason": "JFR samples allocations, so which objects are sampled (and how many) changes between runs"

@@ -8,6 +8,14 @@ Meera is puzzled: *"If a class was missing, why did the application start at all
 
 </Scenario>
 
+In the journey of `Hello`, the JVM loaded that one class before `main` could run. You also know a class file is only bytes. This lesson is about the other classes, and about the moment the JVM goes to fetch their bytes.
+
+You need that moment before the rest of this chapter. Meera's server started, and people bought books, while one class was missing. A compiler checks names while it compiles. The running program did not fail until a customer clicked the PDF button.
+
+A JAR is one file that holds `.class` files, the way a zip holds documents. The PDF library was meant to arrive as a JAR. It was never copied to the server. `NoClassDefFoundError` is the error you get when running code needs a class and those bytes are not there.
+
+Loading is the name for bringing a class in from its bytes. Linking and initialization are two later phases. They happen after the class exists, and before its own code may run. This lesson stays with loading. The later lessons take the other two phases.
+
 <ThinkFirst answer={<>
 The JVM doesn't load all the classes of a program when it starts. It loads each class <strong>the first time the running program needs it</strong>. Nothing needed <code>PdfWriter</code> until the first PDF export, so for three hours nobody noticed it was missing. That's <strong>lazy loading</strong>, and this chapter explains every step the JVM performs to bring a class to life: <strong>loading</strong>, <strong>linking</strong> and <strong>initialization</strong>.
 </>}>
@@ -20,6 +28,8 @@ The application ran for three hours while one of its classes didn't exist. What 
 
 <Layer n={2} title="The idea: classes arrive on demand">
 
+Something in the JVM has to go and get those bytes. That something is an object called a class loader.
+
 <Analogy
   title="A library with closed stacks"
   breaks={<>A librarian fetches a book every time you ask. The JVM fetches a class <strong>once</strong> per class loader and then keeps it in memory. And a missing book is reported when you ask for it; a missing class is reported when code that needs it runs, which can be hours after startup.</>}
@@ -29,7 +39,9 @@ In some old libraries you can't browse the shelves. You fill in a request slip w
 
 </Analogy>
 
-In the JVM, the "request slip" is a class's **name** (for example `com.acme.pdf.PdfWriter`), and the "librarian" is a **<Term id="class-loader">class loader</Term>**: an object whose job is to find the bytes of a class by name. **Loading** a class means:
+In the JVM, the request slip is the class's name. `com.acme.pdf.PdfWriter` is one such name. The librarian is a **<Term id="class-loader">class loader</Term>**. You give it a name. It finds that class's bytes.
+
+**Loading** is that whole fetch. Three things happen:
 
 1. **Find the bytes.** The class loader looks for `PdfWriter.class` in a directory, in a JAR file, or in the JDK's own module image.
 2. **Create the class.** The JVM parses the bytes (the class-file format from the previous chapter) and builds its own internal representation of the class.
@@ -77,6 +89,10 @@ What the real run shows:
 </Layer>
 
 <Layer n={4} title="What the specification says loading is">
+
+You have watched the timing. `LazyLoading$Book` was loaded when `new Book()` first ran, and `LazyLoading$Ebook` never loaded because that line never ran. This part quotes the Java Virtual Machine Specification, so you can see which of those facts every JVM must follow.
+
+"Binary representation" in the quote means the class-file bytes, and "method area" is the specification's name for the storage where the JVM keeps the class it builds. "Verified" means the bytecode was checked and found safe, "prepared" means static fields exist at default values, and "initialized" means the static setup has run. The next lessons open those three, so here the quote only needs you to see the required order.
 
 <Spec source={{ label: "JVMS (Java SE 21) Chapter 5 and §5.3 Creation and Loading", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3" }}>
 
@@ -179,6 +195,10 @@ You get a checked `ClassNotFoundException`: you asked for the class by name, and
 
 <Layer n={7} title="Lazy loading in HotSpot">
 
+The log already showed HotSpot loading `Book` at the first `new` and never loading `Ebook`. This part asks whether the specification forces that timing, or whether HotSpot chose it.
+
+A JVM may load early, which is called eager, or late, which is called lazy, as long as a missing class is reported where the program needs it. "Verified and prepared" in the comparison means the bytecode has passed its safety check and the static fields exist at default values. "Metaspace" on the HotSpot side is the native memory where HotSpot keeps class information, its method area.
+
 <SpecVsImpl>
 <Spec>
 
@@ -200,9 +220,11 @@ The JVM also loads classes it needs for its own reasons. In the full (unfiltered
 
 <Layer n={8} title="Under the hood: what loading really does">
 
+You can already tell one load as a story. A class loader is asked, it finds bytes, the JVM checks the format, and a `Class` object appears. This part adds the search rules under that story, and a few cases that are not ordinary files. A binary name is the dotted name you write in Java, such as `com.acme.pdf.PdfWriter`.
+
 ### From name to file
 
-The class-path loader turns a binary name into a resource path: dots become `/` and `.class` is appended. Then it searches each class-path entry in order: a directory (look for the file) or a JAR (look for the entry in the zip). JDK classes are found by the JDK's own loaders in the module image instead:
+The class-path loader takes that binary name and builds a resource path. Each dot becomes `/`, and `.class` is appended. It then searches each class-path entry in order. A directory means look for the file. A JAR means look for that path inside the zip. JDK classes are not on this path. The JDK's own loaders find them in the module image:
 
 | Binary name | Resource path | Found in |
 |---|---|---|
@@ -220,6 +242,8 @@ Creating a class from bytes (JVMS §5.3.5) involves more checks than parsing:
 - The superclass and interfaces are **resolved first**, so loading `Shelf extends Furniture` loads `Furniture` before `Shelf` exists. The visualization's preset "A subclass: the superclass goes first" shows the real HotSpot order: `Furniture` is logged before `Shelf`.
 - A class can't be its own superclass (`ClassCircularityError`), and its superclass can't be an interface or a `final` class (`IncompatibleClassChangeError`). Both checks are in JVMS §5.3.5.
 - A class loader may define a given class name **at most once**; trying again fails with `LinkageError` (JVMS §5.3.5). That's a guarantee about *defining*, separate from the next point.
+
+Resolution means turning a name stored in the constant pool into the real class that name points at. Lesson 4 walks through it.
 
 Why does the second `new Book()` load nothing? A different mechanism: the first `new #26` **resolved** constant-pool entry `#26` to the loaded class, and later executions reuse that resolved entry without asking any loader again (JVMS §5.4.3; lesson 4 shows it in a real resolution log). Even code that does ask the loader again, such as `Class.forName`, gets the existing class, because `loadClass` first checks `findLoadedClass` (lesson 2).
 

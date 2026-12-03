@@ -1,0 +1,36 @@
+{
+  "id": "softreference-get",
+  "file": "java/lang/ref/SoftReference.java",
+  "from": 112,
+  "to": 117,
+  "trimmed": false,
+  "tag": "jdk-21.0.11-ga",
+  "label": "OpenJDK",
+  "url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ref/SoftReference.java#L112-L117",
+  "rows": [
+    {
+      "line": 112,
+      "text": "public T get() {"
+    },
+    {
+      "line": 113,
+      "text": "    T o = super.get();"
+    },
+    {
+      "line": 114,
+      "text": "    if (o != null && this.timestamp != clock)"
+    },
+    {
+      "line": 115,
+      "text": "        this.timestamp = clock;"
+    },
+    {
+      "line": 116,
+      "text": "    return o;"
+    },
+    {
+      "line": 117,
+      "text": "}"
+    }
+  ]
+}

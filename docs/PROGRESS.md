@@ -1,9 +1,9 @@
 # Progress
 
-_Last updated: 2026-11-30 (autonomous mode)_
+_Last updated: 2026-12-03_
 
 ## Current phase
-**Phase 4: Core curriculum. Milestone: M01 JVM Internals.** Since 2026-11-30 the human review gates are delegated (user decision): every lesson is reviewed by the independent `lesson-reviewer` agent, fixed, and re-reviewed until no blocker or major finding remains, then marked `complete`. Chapters 1–2 and the three sample lessons have had two review rounds; Chapter 3 *The class loader subsystem* is complete (7 lessons + the class-loading-pipeline visualization; 3 review rounds). Chapter 4 *Runtime data areas* is complete (7 lessons; 2 review rounds). Chapter 5 *Objects inside the JVM* is complete (5 lessons + the object-creation visualization; 2–3 review rounds). Chapter 6 *Garbage collection*: L1–L8 being written.
+**Phase 4: Core curriculum. Milestone: M01 JVM Internals.** Since 2026-11-30 the human review gates are delegated (user decision): every lesson is reviewed by the independent `lesson-reviewer` agent, fixed, and re-reviewed until no blocker or major finding remains, then marked `complete`. Chapters 1–5 are complete. Chapter 6 *Garbage collection*: L1–L3 and L7–L8 complete; L4, L5, L6, L9 and L10 are `review` (written, not yet signed off). Chapter 7 *The execution engine*: L1 Interpreter is written and in `review`; L2–L5 are still planned. Chapter 8 is planned.
 
 ## Phase checklist
 | Phase | Status | Notes |
@@ -11,7 +11,7 @@ _Last updated: 2026-11-30 (autonomous mode)_
 | 1. Discovery & planning | ✅ Done | Planning docs in `docs/`; Onion method merged |
 | 2. Website foundation | ✅ Done (approved) | See Phase 2 status below |
 | 3. Visualization engine | ✅ Done (approved) | 7 P1 visualizations, 29 tests against real runs |
-| 4. Core curriculum (M00–M05) | 🔨 In progress | M01 JVM: C1–C4 complete, C5 complete, C6 being written |
+| 4. Core curriculum (M00–M05) | 🔨 In progress | M01 JVM: C1–C5 complete, C6 has 5 lessons in review, C7 L1 in review |
 | 5. Advanced ecosystem (M06–M16, Capstone) | ⏳ Not started | |
 | 6. Quality & completeness | ⏳ Continuous | |
 
@@ -26,9 +26,9 @@ Workflow per chapter: research primary sources, write verified examples, write l
 | C3 The class loader subsystem | Loading · The class loader hierarchy · Linking: verification · Linking: preparation and resolution · Initialization · Initialization edge cases · Custom class loaders and why frameworks need them | ✅ complete (3 review rounds. Round 1: 6 blockers fixed, e.g. invented ldc→loader trace, verification trigger is getMethod not invoke; round 2: placeholder link, JLS-vs-JVMS superinterface disagreement, missing Recaps) |
 | C4 Runtime data areas | Overview · The Java stack and stack frames · The heap · Stack vs heap with real code (✅) · PC register and native method stack · Method area and Metaspace · Code cache and direct memory | ✅ complete (2 review rounds. L1–L3 round 1: SOE trace not built by the constructor, exactly-half-region not humongous, statics contradiction; round 2: minors only. L5–L7 round 1: wrong source files, unverified exercise solutions, code-cache-full and OSR mechanics corrected; round 2: minors only) |
 | C5 Objects inside the JVM | What new really does · Object memory layout (HotSpot) · Arrays in memory · Fast allocation: TLABs and bump-the-pointer · References and reachability | ✅ complete (2–3 review rounds; e.g. finalizer slow-path claim false under default flags, viz tests mutation-hardened to catch 15 bug classes, TLAB log's last line is the DestroyJavaVM thread, scope-vs-reachability demo had to keep the call un-inlined so the oop-map explanation is true; L2/L3: JVMS §2.7 note omitted, JOL's guessed class-pointer shift corrected with HotSpot's own log, 2-D array footprint and retained-size quiz fixed with real runs) |
-| C6 Garbage collection | 10 | planned |
-| C7 The execution engine | 5 | planned |
-| C8 Putting it together | 3 | planned |
+| C6 Garbage collection | Why automatic memory management · GC roots and reachability analysis · Core algorithms · Generational hypothesis · Stop-the-world, safepoints · G1 · ZGC and low-latency collection · Reading GC logs · Memory leaks · Reference types | 🔁 L1–L3, L7–L8 ✅ complete (2 rounds: HotSpot tuning guide had been badged as spec; loop-scoped buffer was HotSpot behaviour, not a scope rule; ZGC collector ranking had been stated as stable against its own snapshot; server-class rule missed the x86 SMT branch); L4, L5, L6, L9, L10 written and in `review`, waiting for the independent reviewer |
+| C7 The execution engine | Interpreter · JIT and tiered compilation · What the JIT optimizes · Why microbenchmarks lie · AOT, CDS and startup | 🔁 L1 Interpreter written (`review`): JDK 21 runs of `-Xint` vs default `-XX:+PrintCompilation`, `javap` of `total` and the loop. L2–L5 planned. `tiered-jit` is named in the manifest and is not in the visualization catalog yet |
+| C8 Putting it together | Trace a full program run · JVM tools · Module review | planned |
 
 Chapter 1 highlights, all from real runs: a JDK 21 class rejected by the installed JDK 17 (`UnsupportedClassVersionError`) and fixed with `--release 17`; a 40 MB `jlink` runtime vs the 331 MB JDK; about 430 classes loaded before `Hello` (measured from outside with `-Xlog:class+load`; asking the MXBean from inside reports 726, an observer effect the lesson now teaches); and String Templates running as a JDK 21 preview, then withdrawn in JDK 23 (JEP 465).
 
@@ -92,7 +92,7 @@ Status counts by lesson (`planned / outlined / draft / review / complete`). Page
 | Module | Chapters | Lessons | Planned | Outlined | Draft | Review | Complete |
 |---|---|---|---|---|---|---|---|
 | M00 Orientation & Toolchain | 3 | 16 | 16 | 0 | 0 | 0 | 0 |
-| M01 JVM Internals ★ | 8 | 46 | 17 | 0 | 0 | 0 | 29 |
+| M01 JVM Internals ★ | 8 | 46 | 9 | 0 | 0 | 3 | 34 |
 | M02 Java Language Deep Dive | 10 | 50 | 50 | 0 | 0 | 0 | 0 |
 | M03 Data Structures & Collections | 9 | 47 | 46 | 0 | 0 | 0 | 1 |
 | M04 Concurrency | 9 | 43 | 43 | 0 | 0 | 0 | 0 |
@@ -113,7 +113,7 @@ Status counts by lesson (`planned / outlined / draft / review / complete`). Page
 _Once Phase 2 exists, this table is regenerated from the manifests by `scripts/build-index.ts`._
 
 ## Visualizations
-P1: **7/7** · P2: 3/22 (`bytecode-stepper`, `class-loading-pipeline`, `object-creation`) · P3: 0/1
+P1: **7/7** · P2: 4/22 (`bytecode-stepper`, `class-loading-pipeline`, `object-creation`, `gc-algorithms`; `gc-generational` built, in review) · P3: 0/1
 
 ## Decision log
 | Date | Decision | Rationale |
@@ -137,10 +137,14 @@ P1: **7/7** · P2: 3/22 (`bytecode-stepper`, `class-loading-pipeline`, `object-c
 | 2026-11-30 | MDX compiled with `@mdx-js/mdx` in server components (not `@next/mdx`); search via MiniSearch prebuilt index (not Pagefind) | `@next/mdx` and `pagefind` unavailable in the corporate npm registry |
 | 2026-11-30 | Bytecode stepper interprets the **real `javap` output** of a verified example (not hand-written bytecode); tests compare every printed call against the JVM's result plus frame-size/slot-layout invariants | Same "never fabricate" rule as program output |
 | 2026-11-30 | `// @javap: <flags>` directive (e.g. `-c -v -p`); `<Bytecode section="header\|constant-pool\|bootstrap-methods">`; captions show the real flags | Lessons need constant pool and BootstrapMethods, not only method code |
+| 2026-12-02 | Validator rejects `<Spec>` blocks citing HotSpot guides, JEPs or man pages; objectives list and Spec/Impl grid wrap long words on mobile | Reviews found tuning-guide quotes badged "Guaranteed by the specification"; mobile overflow from unbreakable identifiers |
 | 2026-11-30 | Verifier: `// @stdout-filter: <regex>` (shown honestly as `\| grep -E` in the displayed command) and `<classes>` placeholder for the temp classes dir; `<Bytecode section="bootstrap-methods">`; captions show the real javap flags; catalog `codeExample` for viz code panels | JVM log demos (-Xlog) need filtering; outputs must not leak temp paths |
 | 2026-11-30 | class-loading-pipeline simulation is tested line by line against a real HotSpot `-Xlog:class+load,class+init` log (fixture `examples/_fixtures/classloading/PipelineFixture.java`), mutation-tested | Same rule as every other viz: no behavior a real run doesn't show |
 | 2026-11-30 | **Autonomous build + independent review:** human review gates replaced by the `lesson-reviewer` agent; all earlier lessons re-reviewed too | User: "review yourself and go for next… without my human intervention… only ask for really needed support" |
 | 2026-11-30 | **Java 21 LTS is the baseline** (user decision: keep the installed JDK, no JDK 25). Examples, spec links and lesson `javaVersion` use 21. Newer features are taught as code-only with a version badge | Spring Boot 4 / Spring 7 support Java 17+, so 21 works for the whole stack |
+| 2026-12-03 | **Narration voice** (CONTENT_GUIDELINES §2): patient Indian classroom teacher. Plain words, purpose and a relatable example before the formal term and the mechanism. Everyday Indian contexts when they explain better; Bookshelf remains the connecting case study. Onion layers and §2a techniques unchanged. Applies to lessons written or revised after this date | User supplied the global teaching and narration guidelines |
+| 2026-12-03 | **Beginner-curve pass on completed M01 chapters C1–C5.** Plain openings and bridges before spec/HotSpot jumps in all 28 lessons. `src=` props unchanged. Review fixes included: linking may resolve on first use; `Lower` is not the only `javac` rewrite class; a call site here is one `invokedynamic`; HeapWord is 8 bytes; GC is reachability; Metaspace stores method-area metadata; the class-loader hierarchy does not name the winning loader before the question; verification stays inside linking. C6 is still an open chapter and was not part of this pass | User asked to revisit completed chapters for narration, depth and a beginner learning curve |
+| 2026-12-03 | **C7 L1 Interpreter written, status `review`.** JDK 21 snapshots: `total(12, 40)` prints 480; `-Xint` loop prints 28000000 with no compilation line for that class; default `PrintCompilation` names `total` and `main` and prints the same total. Log columns that move between runs are not taught as stable facts. Not marked `complete` until the independent reviewer passes it | User asked to finish M01 in the beginner teaching voice |
 
 ## Open decisions (need user input)
 1. **Name:** "Beyond Java" (recommended) or another?

@@ -3,9 +3,9 @@
   "command": "java -Xmx32m -Xlog:gc,gc+ergo:stdout:uptime SoftUnderPressure.java | grep -E 'Attempting|Pause Full|covers'",
   "javaVersion": "21.0.11",
   "javaVendor": "Homebrew",
-  "verifiedAt": "2026-12-02T03:36:03.180Z",
+  "verifiedAt": "2026-12-02T10:34:57.647Z",
   "exitCode": 0,
-  "stdout": "[0.216s] GC(4) Pause Full (System.gc()) 27M->23M(32M) 3.632ms\nafter System.gc():           20 of 20 covers kept\n[0.218s] Attempting full compaction\n[0.220s] GC(8) Pause Full (G1 Compaction Pause) 23M->23M(32M) 2.508ms\n[0.220s] Attempting maximal full compaction clearing soft references\n[0.224s] GC(9) Pause Full (G1 Compaction Pause) 23M->3M(14M) 3.432ms\nafter a 12 MB allocation:    0 of 20 covers kept (report: 12 MB)\ncache refilled:              20 of 20 covers kept\n[0.229s] Attempting full compaction\n[0.231s] GC(20) Pause Full (G1 Compaction Pause) 23M->23M(32M) 2.336ms\n[0.231s] Attempting maximal full compaction clearing soft references\n[0.234s] GC(21) Pause Full (G1 Compaction Pause) 23M->3M(14M) 2.913ms\nafter Java heap space: 0 of 20 covers kept\n",
+  "stdout": "[0.237s] GC(4) Pause Full (System.gc()) 27M->23M(32M) 3.636ms\nafter System.gc():           20 of 20 covers kept\n[0.239s] Attempting full compaction\n[0.242s] GC(8) Pause Full (G1 Compaction Pause) 23M->23M(32M) 3.125ms\n[0.242s] Attempting maximal full compaction clearing soft references\n[0.246s] GC(9) Pause Full (G1 Compaction Pause) 23M->3M(14M) 3.849ms\nafter a 12 MB allocation:    0 of 20 covers kept (report: 12 MB)\ncache refilled:              20 of 20 covers kept\n[0.251s] Attempting full compaction\n[0.253s] GC(22) Pause Full (G1 Compaction Pause) 23M->23M(32M) 2.419ms\n[0.253s] Attempting maximal full compaction clearing soft references\n[0.256s] GC(23) Pause Full (G1 Compaction Pause) 23M->3M(14M) 3.217ms\nafter Java heap space: 0 of 20 covers kept\n",
   "stderr": "",
   "nondeterministic": true,
   "nondeterministicReason": "GC timings and heap sizes vary; how many soft references are cleared under pressure is up to the collector"

@@ -168,6 +168,11 @@
   definition: The compact, CPU-independent instruction set that javac produces and the JVM executes, such as iload, invokevirtual or new. It is stored in .class files.
   introducedIn: jvm/the-big-picture/why-java-has-a-virtual-machine
 
+- id: interpreter
+  term: Interpreter
+  definition: The part of a JVM that executes bytecode one instruction at a time, using the current method's local variables and operand stack. HotSpot starts here. The flag -Xint stays in the interpreter; the default mode also compiles methods that run often.
+  introducedIn: jvm/the-execution-engine/interpreter
+
 - id: class-file
   term: Class file
   definition: The binary file (Name.class) javac produces for each class. It starts with the magic number 0xCAFEBABE and a version number, followed by the constant pool, fields, methods and their bytecode. Its format is defined by the JVM specification.
@@ -593,7 +598,7 @@
 
 - id: garbage-collector
   term: Garbage collector (GC)
-  definition: The part of a runtime that reclaims memory automatically. It finds objects the program can no longer reach and makes their memory reusable, so the program never frees memory explicitly (JVMS §2.5.3 "objects are never explicitly deallocated"). The specification leaves the algorithm to the JVM; HotSpot 21 offers Serial, Parallel, G1 (the usual default) and ZGC.
+  definition: The part of a runtime that reclaims memory automatically. It finds objects the program can no longer reach and makes their memory reusable, so the program never frees memory explicitly (JVMS §2.5.3 "objects are never explicitly deallocated"). The specification leaves the algorithm to the JVM; HotSpot 21 offers Serial, Parallel, G1 (the usual default) and ZGC, and OpenJDK builds add Shenandoah.
   aliases: [GC, garbage collection, automatic memory management, automatic storage management]
   introducedIn: jvm/garbage-collection/why-automatic-memory-management
 
@@ -712,7 +717,7 @@
 
 - id: server-class-machine
   term: Server-class machine
-  definition: In HotSpot (up to JDK 26), a machine with at least two active processors and at least 1,792 MB of physical memory (os::is_server_class_machine). On such a machine ergonomics selects G1 by default; otherwise it selects Serial. JEP 523 (JDK 27) makes G1 the default everywhere.
+  definition: In HotSpot (up to JDK 26), a machine with at least two active processors and at least 1,792 MB of physical memory (os::is_server_class_machine; that is the whole rule on AArch64 or x86 without SMT, while on x86 with hyper-threading the processor count is first divided by the threads per core). On such a machine ergonomics selects G1 by default; otherwise it selects Serial. JEP 523 (JDK 27) makes G1 the default everywhere.
   aliases: [server class machine]
   introducedIn: jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
 
@@ -853,3 +858,69 @@
   definition: The maximum pause a collector aims for, set with -XX:MaxGCPauseMillis (G1 default 200 ms). G1 meets it mainly by sizing the young generation and choosing how many old regions to collect per pause, based on predictions; it is a goal, not a guarantee.
   aliases: [MaxGCPauseMillis, pause target]
   introducedIn: jvm/garbage-collection/g1
+
+- id: heap-dump
+  term: Heap dump
+  definition: A file (HotSpot writes the HPROF binary format) holding every object on the heap with its class, field values and references, plus the GC roots. Taken with jcmd GC.heap_dump, HotSpotDiagnosticMXBean.dumpHeap or automatically with -XX:+HeapDumpOnOutOfMemoryError, and read with analyzers such as Eclipse MAT to find what keeps memory reachable.
+  aliases: [heap dumps, hprof, .hprof file]
+  introducedIn: jvm/garbage-collection/memory-leaks-in-a-gcd-language
+
+- id: dominator-tree
+  term: Dominator tree
+  definition: A tree over the object graph in which an object's parent is its immediate dominator - the closest object that every path from the roots to it must pass through. An object's retained size is the sum of the shallow sizes of its subtree; heap analyzers use it to show which object really owns which memory.
+  aliases: [dominator, dominates, immediate dominator]
+  introducedIn: jvm/garbage-collection/memory-leaks-in-a-gcd-language
+
+- id: classloader-leak
+  term: Class loader leak
+  definition: A leak in which one reference from long-lived code (a JDK registry such as DriverManager, a ThreadLocal value on a server thread, a running thread) keeps an old class loader reachable, and with it every class it defined, their static fields and their Metaspace. Typical after redeploys in application servers.
+  aliases: [class loader leak, classloader leaks, redeploy leak]
+  introducedIn: jvm/garbage-collection/memory-leaks-in-a-gcd-language
+
+- id: referent
+  term: Referent
+  definition: The object a java.lang.ref reference object (SoftReference, WeakReference, PhantomReference) refers to. The collector treats this one link specially - it doesn't count as strong - and clears it (sets it to null) when the referent's reachability drops to the reference's level.
+  aliases: [referents]
+  introducedIn: jvm/garbage-collection/reference-types
+
+- id: soft-reference
+  term: Soft reference
+  definition: A java.lang.ref.SoftReference. Its referent may be cleared "at the discretion of the garbage collector in response to memory demand", and all soft references to softly reachable objects are cleared before OutOfMemoryError. HotSpot keeps recently used ones (an LRU policy scaled by free heap and -XX:SoftRefLRUPolicyMSPerMB).
+  aliases: [SoftReference, soft references, softly reachable]
+  introducedIn: jvm/garbage-collection/reference-types
+
+- id: weak-reference
+  term: Weak reference
+  definition: A java.lang.ref.WeakReference. It doesn't keep its referent alive at all - the first collection that finds the referent weakly reachable clears it - and is used for canonicalizing maps and WeakHashMap's keys.
+  aliases: [WeakReference, weak references, weakly reachable]
+  introducedIn: jvm/garbage-collection/reference-types
+
+- id: phantom-reference
+  term: Phantom reference
+  definition: A java.lang.ref.PhantomReference. Its get() always returns null; it exists to be enqueued after its referent can be reclaimed, so post-mortem cleanup can run (Cleaner uses it). Since JDK 9 the collector clears it automatically, like soft and weak references.
+  aliases: [PhantomReference, phantom references, phantom reachable]
+  introducedIn: jvm/garbage-collection/reference-types
+
+- id: reference-queue
+  term: Reference queue
+  definition: A java.lang.ref.ReferenceQueue. A reference object registered with one is appended to it some time after the collector clears it; the program polls or blocks on the queue to learn which referents are gone. A reference object that becomes unreachable itself is never enqueued.
+  aliases: [ReferenceQueue, enqueued, enqueue]
+  introducedIn: jvm/garbage-collection/reference-types
+
+- id: cleaner
+  term: Cleaner
+  definition: java.lang.ref.Cleaner (JDK 9). Registers a cleaning action (a Runnable) for an object; the action runs at most once - when Cleanable.clean() is called, or on the cleaner's thread after the object becomes phantom reachable. The action must not refer to the object, or it never becomes phantom reachable.
+  aliases: [Cleaner, Cleanable, cleaning action]
+  introducedIn: jvm/garbage-collection/reference-types
+
+- id: finalization
+  term: Finalization
+  definition: The original post-mortem cleanup mechanism - the JVM calls an object's overridden finalize() method, on an unspecified thread and after an unspecified delay, before reclaiming it. finalize() can resurrect the object and runs at most once. Deprecated since JDK 9 and for removal since JDK 18 (JEP 421); --finalization=disabled turns it off.
+  aliases: [finalize, finalize(), finalizer, finalizers]
+  introducedIn: jvm/garbage-collection/reference-types
+
+- id: reference-discovery
+  term: Reference discovery
+  definition: HotSpot's way of handling reference objects during a collection - while marking, each Reference whose referent isn't yet known to be strongly reachable is put on a per-kind "discovered" list; after marking, the reference processor clears and pends those whose referents are still not live (soft, weak and final references first, then phantom).
+  aliases: [discovered references, reference processing]
+  introducedIn: jvm/garbage-collection/reference-types

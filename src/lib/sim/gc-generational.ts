@@ -234,7 +234,7 @@ export function run(ops: Op[]): TraceStep<GenState>[] {
     s.phase = `GC(${n}) Pause Full: mark`;
     t.emit(`GC(${n}) full GC: mark everything`, `The whole application stops. A full GC marks from the roots through the entire heap, old generation included, so this time garbage in the old generation is found too.`, {
       focus: ["roots", "old"],
-      detail: "Serial's full GC is a mark-compact of both generations (GenMarkSweep): mark, compute new addresses, adjust pointers, slide objects together. The next lesson's algorithms chapter explains mark-compact itself.",
+      detail: "Serial's full GC is a mark-compact of both generations (GenMarkSweep): mark, compute new addresses, adjust pointers, slide objects together. Mark-compact itself is explained in the Core algorithms lesson.",
     });
     const live = reachableAll();
     const freed = s.objects.filter((o) => !live.has(o.id)).length;
@@ -427,7 +427,7 @@ export function run(ops: Op[]): TraceStep<GenState>[] {
         const marks = holder.space === "old" && b.ids.some((id) => isYoung(byId(id)!.space));
         recomputeCards();
         t.emit(op.text, marks
-          ? `An object of ${op.from} (in the old generation) now references ${op.to}'s young object${b.ids.length === 1 ? "" : "s"}. The write barrier, a few instructions the JIT adds after every reference store, marks that old object's card dirty so the next young GC will look at it.`
+          ? `An object of ${op.from} (in the old generation) now references ${op.to}'s young object${b.ids.length === 1 ? "" : "s"}. The write barrier, a few instructions the JIT and the interpreter add after every reference store, marks that old object's card dirty so the next young GC will look at it.`
           : `An object of ${op.from} now references ${op.to}. ${holder.space === "old" ? "The target isn't young, so no card needs to be dirty." : "The holder is young itself, so no card is involved: a young GC traces young objects anyway."}`, {
           focus: [`obj-${holder.id}`],
           detail: "HotSpot 21, CardTableBarrierSet::write_ref_field_post: *byte_for(field) = dirty_card. Serial and Parallel use this unconditional card mark; G1 has its own, filtering barrier (G1 lesson). A real card covers 512 bytes (GCCardSizeInBytes), i.e. several small objects; here each old object has its own card.",

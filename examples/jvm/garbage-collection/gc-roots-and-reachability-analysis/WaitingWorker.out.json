@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/gc-roots-and-reachability-analysis/WaitingWorker.java",
+  "command": "javac WaitingWorker.java   (JDK 21.0.11)\n$ java -cp <classes> WaitingWorker   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:21:55.552Z",
+  "exitCode": 0,
+  "stdout": "declared outside the loop: buffer alive while the worker waits = true\ndeclared inside the loop : buffer alive while the worker waits = false\nset to null after use    : buffer alive while the worker waits = false\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "System.gc() is only a request, and whether a dead local slot still counts as a root is HotSpot behavior, not a language rule"
+}

@@ -8,6 +8,12 @@ When an editor closes a page, Priya's code does `page = null;`. She's careful. S
 
 </Scenario>
 
+You already know an object on the heap stays while something can still reach it, and that a local variable is one way to reach it. This lesson makes that rule precise. Priya removed one variable, and the page stayed anyway.
+
+Reachable means a path of references still leads to the object. The path starts from something a running thread can use, or from a static field. Those starting points are called roots. Setting `page = null` removes one reference. It does not tell you whether another path remains.
+
+Scope is a different idea, and this lesson will separate the two. Scope is only the region of the source where a variable's name can be used. Leaving that region, or setting the variable to null, is not the same question as "can the program still get to the object?"
+
 <ThinkFirst answer={<>
 There <em>is</em> something left pointing at it, just not in Priya's code. The listener object lives in the <code>PriceFeed</code>'s list, which is reachable from a static field. The listener is a lambda that calls <code>refresh()</code>, so it captured a reference to the <code>BookPage</code> (<code>this</code>). So there's still a path: static field → list → listener → page → cover image. As long as one path from a live thread or a static field exists, the object is <strong>reachable</strong>, and the garbage collector must keep it. <code>page = null</code> removed one path; it didn't remove the last one.
 </>}>
@@ -18,7 +24,7 @@ Draw the arrows in your head. Starting from something the program can always rea
 
 ### What you already know, and what this lesson adds
 
-The heap lesson gave you the rule of thumb: *an object stays alive as long as something can reach it*, and the stack-vs-heap lesson showed frames' local variables keeping objects alive (we won't repeat those here: see <LessonLink to="jvm/runtime-data-areas/the-heap" /> and <LessonLink to="jvm/runtime-data-areas/stack-vs-heap-with-real-code" />). This lesson makes that rule precise:
+The heap lesson and the stack-vs-heap lesson are the background. We will not repeat them here: see <LessonLink to="jvm/runtime-data-areas/the-heap" /> and <LessonLink to="jvm/runtime-data-areas/stack-vs-heap-with-real-code" />. The questions are:
 
 - What exactly is a **reference**, and what does it mean that objects form a **graph**?
 - What does the Java Language Specification actually say "reachable" means, word for word, and what are the other levels (softly, weakly, phantom reachable)?
@@ -139,6 +145,10 @@ Nothing changes in the output. With or without the cycle, after `clear()` there'
 </Layer>
 
 <Layer n={4} title="The definitions, word for word">
+
+You have the balloon picture. An object stays when a path of ordinary references leads to it from a running method or a static field. A pair of objects that point only at each other does not stay. This part is the specification's own wording for that picture, including one extra level the story did not need.
+
+The next word in the quote is finalizer-reachable. It describes an object your code can no longer reach, but that an old cleanup method can still reach. The notes after the quote name that method, and why you can treat it as history.
 
 The Java Language Specification defines reachability in its section on finalization. This is the text that every JVM's garbage collector must respect:
 
@@ -354,6 +364,12 @@ For a short method, it changes nothing useful: the method will return soon, and 
 </Layer>
 
 <Layer n={7} title="Reachability in the JVM: what roots and reference levels mean in HotSpot">
+
+You can already decide which objects stay, by walking paths from anchors. This part names what HotSpot actually uses as those anchors, and how a compiled method can drop a local variable from the list.
+
+The anchors are GC roots. A GC root is a starting point the collector trusts. Layer 5's preview named them: locals and operand stacks of live threads, static fields, and a few structures inside the JVM. Here you see the same list in HotSpot's own terms.
+
+The next word is an oop map. An oop, an ordinary object pointer, is HotSpot's name for a reference. An oop map is a table for one moment in compiled code. It says which registers and stack slots still hold a reference. If a slot is not on that map, the collector ignores it. That is how a variable can still be in scope while its object is already collectible.
 
 <SpecVsImpl>
 <Spec source={{ label: "JLS (Java SE 21) §12.6.1–§12.6.2", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6.2" }}>

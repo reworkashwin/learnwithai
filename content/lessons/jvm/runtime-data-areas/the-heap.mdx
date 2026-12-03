@@ -22,6 +22,12 @@ Where do the `byte[]` objects live, if not in the method's frame? And what decid
 
 </ThinkFirst>
 
+The stack lesson gave you a strict rule. A frame lives only as long as its method call, and its local variables die with it. This lesson is about the memory that does not follow that rule.
+
+The heap is the one shared area where every object and every array is stored. A reference is the small value a variable holds so it can find that object. The object is not inside the variable.
+
+`OutOfMemoryError: Java heap space` means a `new` could not get the memory it asked for from the heap. Often the heap is full of objects the program can still reach. Sometimes the space is there, but not in a shape `new` can use. This lesson shows both. You need the idea now, because `new` puts its result here, and the next lesson puts the stack and the heap side by side on real code.
+
 ### The questions this lesson answers
 
 The stack has a simple rule: a frame lives exactly as long as its method call. Objects don't follow that rule, and you've already relied on that every time a method returned an object to its caller. This lesson answers:
@@ -156,6 +162,10 @@ What happens if objects stay reachable and keep coming? This program keeps a ref
 </Layer>
 
 <Layer n={4} title="What the specification guarantees about the heap">
+
+You have seen objects outlive the method that created them, and you have filled a small heap until `new` failed. This part is what the specification promises about that shared area, and what it refuses to promise.
+
+A garbage collector is the part of the JVM that frees objects nothing can reach. The specification requires one. It does not require a particular kind. The quote uses the longer name "automatic storage management system" for the same thing.
 
 <Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
 
@@ -365,7 +375,11 @@ In the simulator, pick the preset **"Making garbage"**. Watch the heap column: a
 
 ### A reference is a value, and `null` is a reference too
 
-The JLS (§4.3.1) puts it plainly: *"The reference values (often just references) are pointers to these objects, and a special null reference, which refers to no object."* A reference is one more kind of value a variable can hold, alongside `int`, `double` and the other primitives. Everything you do with a variable of a class type (assign it, pass it, return it, compare it with `==`) works on the reference. Only operations that use the object follow the reference to it: `.` (`b.title`, `b.toString()`), `[ ]` on an array, `synchronized (b)`, `throw b`. On `null` they throw `NullPointerException`, because there's no object to follow it to.
+You already picture a reference as a shelf number, and you have watched an object become garbage when the last number disappears. This part is the language rule behind that picture, including the value that points at nothing.
+
+The Java Language Specification says it in §4.3.1: *"The reference values (often just references) are pointers to these objects, and a special null reference, which refers to no object."* A pointer, in this sentence, means something that leads to the object. Java never shows you a numeric address.
+
+A reference is a value, the same way an `int` is a value. Assigning it, passing it, returning it, and comparing it with `==` all work on that value. The operations that need the object follow the reference: `.` (`b.title`, `b.toString()`), `[ ]` on an array, `synchronized (b)`, `throw b`. On `null` there is no object, so those operations throw `NullPointerException`.
 
 ### Reachable means "some live thread could still use it"
 
@@ -422,6 +436,10 @@ The error is thrown in **the thread whose allocation failed**, at the `new` expr
 
 <Layer n={7} title="The heap in HotSpot: sizes, the G1 collector and its regions">
 
+The specification only says there is a heap, and a collector frees what nothing can reach. It does not say how HotSpot lays that heap out. This part is HotSpot's layout. It explains a surprise you already saw: a 64 MB heap could not hold 64 of those 1 MB arrays.
+
+G1, short for Garbage-First, is HotSpot's default collector on a typical server-class machine. It cuts the heap into equal blocks called regions. New objects normally go into a region called eden, the nursery for objects that were just created. The boxes below give the sizes and the names.
+
 <SpecVsImpl>
 <Spec source={{ label: "JVMS (Java SE 21) §2.5.3", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
 
@@ -476,6 +494,10 @@ Regions are why G1 can collect part of the heap at a time: it picks the regions 
 </Layer>
 
 <Layer n={8} title="Under the hood: regions, humongous objects and where OOM comes from">
+
+You have the picture of a 64 MB heap as 64 regions of 1 MB, and you know some arrays were too big for one region. This part shows the HotSpot function that chose that region size, and the test that marks an object as humongous.
+
+Humongous means too big for one ordinary region. G1 then gives that object regions of its own. The source below is the real check. After it, you will see why those 1 MB arrays wasted so much of the 64 MB heap.
 
 ### How G1 chooses the region size: the real source
 

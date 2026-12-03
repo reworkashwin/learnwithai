@@ -10,6 +10,12 @@ Then she loads 100,000 test books, measures, and gets a number many times bigger
 
 </Scenario>
 
+You have just watched `new` reserve memory on the heap and blank the fields. This lesson opens that memory and asks what is actually stored there.
+
+Meera counted only her fields. An `int` and one reference look like 8 bytes. You need the real size before you decide how much heap a million books will take. The extra bytes are notes the JVM keeps on every object, spare bytes so each object starts on a clean boundary, and the other objects a reference points at.
+
+A header is those JVM notes, sitting in front of your fields. Padding is the spare bytes added so the object's size comes out as a multiple of 8. This lesson measures both, and names the pieces inside the header.
+
 <ThinkFirst answer={<>
 Three things her sticky note left out. First, every object carries a small block of <strong>JVM bookkeeping</strong> before its fields (on 64-bit HotSpot 21, 12 bytes). Second, object sizes are <strong>rounded up</strong> to a multiple of 8 bytes, so a few bytes of padding are often wasted. Third, the title isn't inside the <code>Book</code> at all: the <code>Book</code> holds a reference to a separate <code>String</code> object, which holds a reference to a separate <code>byte[]</code> with the characters, and each of those has its own bookkeeping and padding. This lesson measures every one of these bytes on a real JVM.
 </>}>
@@ -20,7 +26,7 @@ A `Book` has an `int` (4 bytes) and one reference (4 bytes on a default 64-bit J
 
 ### The questions this lesson answers
 
-In the heap lesson you learned *where* objects live. This lesson opens one up and asks *what it looks like inside*:
+In the heap lesson you learned *where* objects live. The questions, now that the object is bigger than its fields:
 
 - What does the JVM store in an object besides your fields, and why does it need it?
 - In what order are fields placed in memory, and why isn't it the order you wrote them?
@@ -122,7 +128,9 @@ Before reading the tables, two honest notes about how this ran:
 - **The command line.** JOL can optionally attach two JDK diagnostic agents to the running JVM. This course's sandbox doesn't allow that, so the two `-Djol.skip…` options tell JOL not to try; field offsets don't need either agent. JOL then prints a few lines starting with `# WARNING` saying it couldn't attach them, and, in the examples that print JOL's VM summary (Layer 7), a warning that the base and shift values in that summary are only guessed. The `grep -E` filter shown in the command removes only those `# WARNING` lines; everything else is JOL's real output.
 - **One possible output.** Some values (the class word, and later the hash codes) can differ from run to run, as the note under the output says. Offsets and sizes don't.
 
-Now read the first table row by row. The columns are **OFF** (offset in bytes from the start of the object), **SZ** (size in bytes), **TYPE**, **DESCRIPTION** and **VALUE**:
+Now read the first table row by row. The columns are **OFF** (offset in bytes from the start of the object), **SZ** (size in bytes), **TYPE**, **DESCRIPTION** and **VALUE**.
+
+The class word is only 4 bytes. It is a compressed reference to HotSpot's description of the `Book` class: a shorter pointer than an 8-byte address. Layer 7 explains that compression. In this table, notice the size.
 
 - **`0  8  (object header: mark)  0x0000000000000001 (non-biasable; age: 0)`**: the mark word, 8 bytes. Its value is `1`, which means "unlocked, no hash yet, age 0". JOL's word "non-biasable" refers to a locking optimization that HotSpot no longer has (Layer 8).
 - **`8  4  (object header: class)  0x01000a08`**: the class word, only **4 bytes**. It's a compressed reference to HotSpot's description of the `Book` class (Layer 7 explains the compression).
@@ -173,6 +181,12 @@ Nothing changes. HotSpot computes the layout itself when it loads the class, and
 
 <Layer n={4} title="What the specifications say, and what HotSpot builds">
 
+You have measured a real `Book`: 24 bytes, with a header, fields, and padding. This part asks which of those bytes the Java specifications promise, and which are only HotSpot's choice.
+
+The specifications describe what an object is. They do not describe headers, field order, sizes, or alignment. Alignment means each object starts on a multiple of a fixed number of bytes, 8 by default, and the size is rounded up to that multiple. HotSpot is the JVM in OpenJDK 21. The layout JOL printed is HotSpot's, and one flag can change it.
+
+Two words appear in the text below. A handle is an older design, described in the specification's note: the reference pointed at a pair of pointers, not straight at the object. HotSpot does not use handles. Klass is HotSpot's C++ name for a class's metadata, spelled with a k because `class` is a reserved word in C++. The class word points at a Klass.
+
 ### The specifications leave layout to the implementation
 
 <SpecVsImpl>
@@ -189,7 +203,11 @@ The Java Language Specification describes what objects *are* and how fields beha
 </Spec>
 <Impl version="HotSpot (OpenJDK 21, 64-bit)" source={{ label: "HotSpot (jdk-21.0.11-ga): oop.hpp, class oopDesc", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/oop.hpp#L52-L60" }}>
 
-Every object starts with a header of two parts: a mark word and a class word (a pointer to the class's `Klass` metadata, compressed to 32 bits by default). Fields follow, laid out by HotSpot's field layout algorithm, and the object's size is rounded up to the object alignment, 8 bytes by default. Everything in this lesson's tables (12-byte headers, 16-byte `Object`, field order) is HotSpot behavior that can change between versions and settings, and does (Layer 8).
+Every object starts with a header of two parts. First the mark word. Then the class word, a pointer to the class's `Klass` metadata, compressed to 32 bits by default.
+
+The fields follow the header. HotSpot's field layout algorithm decides their order. The object's size is rounded up to the object alignment, 8 bytes by default.
+
+Everything in this lesson's tables (12-byte headers, 16-byte `Object`, field order) is HotSpot behavior that can change between versions and settings, and does (Layer 8).
 
 </Impl>
 </SpecVsImpl>
@@ -405,6 +423,10 @@ Step 1 changes: instead of reserving only the header, HotSpot starts from the su
 
 <Layer n={6} title="The identity hash code lives in the header">
 
+You already know the mark word can hold a hash number, a garbage-collection age, and lock bits. This part watches that hash number get written into a real object, and reads the rule that forces the number to stay the same for the whole run.
+
+The number has a name. The identity hash code is what `Object.hashCode()` returns when a class does not replace that method. The quote below is the promise that this number stays the same for one object. The paragraph after the quote ties it to `System.identityHashCode`, and the run shows where HotSpot keeps it.
+
 ### A promise from `Object.hashCode()`
 
 Every object has a `hashCode()` method, inherited from `Object`. Its contract says:
@@ -574,6 +596,10 @@ Without compressed references, **every reference field and every reference array
 </Layer>
 
 <Layer n={8} title="Under the hood: the source, the history and compact headers">
+
+You decoded one mark word by hand in Layer 6, shifting it right by 8 bits to find the hash. This part shows the constants HotSpot itself uses for that shift, the C++ that writes the hash, and a newer header that packs the same ideas into fewer bytes.
+
+The constants are widths inside the 8-byte mark word: how many bits the lock uses, how many the age uses, and how many the hash uses. You do not need to memorise the map. You need to see that the hash JOL printed is the number these constants describe.
 
 ### Decoding the mark word with HotSpot's own constants
 

@@ -10,7 +10,13 @@ The order id is passed to the constructor. The field `items` is declared `= 3`, 
 
 </Scenario>
 
-Most of us carry a simple picture of `new`: it "makes an object with the values from the constructor". That picture is good enough until the day it isn't, like Meera's. To explain her log line you need the real sequence of events behind one `new` expression: who allocates the memory, what's in it before any of your code runs, and in which order the constructors and field initializers of a class *and its superclasses* run.
+You already know that a new object lives on the heap, and that a local variable only stores a reference to it. This lesson is about the moment `new` creates that object.
+
+`new OrderShipped("BK-1042")` looks like one step that hands you a finished object. It is several steps. The JVM reserves memory, writes a blank into every field, and only then runs the constructors. The superclass constructor runs before the subclass has filled in its own fields.
+
+You need that order to read Meera's log. The log is not a broken assignment. It is the object caught in the middle. A field initializer is the value written beside a field, such as `int items = 3` or `region = "IN"`. Those lines have not run yet while the superclass constructor is still going.
+
+The JVM also writes a few bytes of its own notes at the front of the object. Those notes are the object header. Your code does not read them. The next lesson measures them. Here, remember only that the header is written before any constructor runs.
 
 <ThinkFirst answer={<>
 <p>Creating an object is several separate steps, in a fixed order. First the JVM makes sure the class is initialized. Then it <strong>allocates</strong> memory for the whole object, superclass fields included, and sets every field to its <strong>default value</strong> (0, <code>false</code>, <code>null</code>). Only then do constructors run, and they run <strong>superclass first</strong>: <code>Notification</code>'s constructor finishes before a single line of <code>OrderShipped</code>'s field initializers or constructor body has run.</p>
@@ -43,7 +49,17 @@ How the pieces map:
 
 </Analogy>
 
-Now the precise words. A constructor, compiled, is a special method named `<init>`: an **<Term id="instance-initialization-method">instance initialization method</Term>**. Two more kinds of code initialize a new object outside the constructor body. An **<Term id="instance-initializer">instance initializer</Term>** is a `{ ... }` block written directly in a class body (JLS §8.6); a field's `= value`, as in `int items = 3;`, is an **instance variable initializer** (JLS §8.3.2). `javac` treats both the same way: it copies them, in source order, into the constructors (Layer 4 shows how). In this lesson "initializers" means both. The value a field has before any code assigns it is its **<Term id="default-value">default value</Term>**. And because every constructor begins by calling another constructor (`this(...)` or `super(...)`, written by you or inserted by `javac`), creating one object runs at least one constructor per class all the way up to `Object` (more than one when a class delegates with `this(...)`): that's **<Term id="constructor-chaining">constructor chaining</Term>**.
+You have the picture. Here are the names for the pieces, one at a time.
+
+When `javac` compiles a constructor, it becomes a special method named `<init>`. That method is an **<Term id="instance-initialization-method">instance initialization method</Term>**.
+
+Some setup is written outside the constructor body, and it still runs while the object is being created. An **<Term id="instance-initializer">instance initializer</Term>** is a `{ ... }` block written directly in a class body (JLS §8.6). A field's `= value`, as in `int items = 3;`, is an **instance variable initializer** (JLS §8.3.2).
+
+`javac` treats both the same way. It copies them, in source order, into the constructors. Layer 4 shows how. In this lesson "initializers" means both.
+
+Before any of that code assigns a field, the field already holds a value. That starting value is its **<Term id="default-value">default value</Term>**. You met the ones that matter here in the picture above: 0, `false`, and `null`.
+
+Every constructor begins by calling another constructor. The call is `this(...)` or `super(...)`, written by you or inserted by `javac`. So creating one object runs at least one constructor per class, all the way up to `Object`. It runs more than one when a class delegates with `this(...)`. That chain is **<Term id="constructor-chaining">constructor chaining</Term>**.
 
 So `new Book("Dune")` is really four jobs, done by three different parties:
 
@@ -121,7 +137,13 @@ The source says `super();` is the **first** line of `Book(String)`, and the fiel
 
 <Layer n={4} title="Inside: the instructions behind one new">
 
-You met the `new` / `dup` / `invokespecial` pattern in <LessonLink to="jvm/runtime-data-areas/stack-vs-heap-with-real-code">Stack vs heap with real code</LessonLink> and <LessonLink to="jvm/bytecode-and-class-files/method-invocation-bytecodes">Method invocation bytecodes</LessonLink>. Now we take it apart. Here is `NewBook.main`, compiled by the real `javac`. The first creation (offsets 0–9) is highlighted, plus two instructions from the other two creations that the text below discusses: `pop` at offset 19 and `invokestatic loudly` at offset 26:
+You already know the story of one `new`: get the class ready, reserve memory, blank every field, then run constructors from `Object` downward. This part shows the real instructions `javac` writes, so you can match each instruction to one of those jobs.
+
+You met the shape `new`, `dup`, `invokespecial` in <LessonLink to="jvm/runtime-data-areas/stack-vs-heap-with-real-code">Stack vs heap with real code</LessonLink> and <LessonLink to="jvm/bytecode-and-class-files/method-invocation-bytecodes">Method invocation bytecodes</LessonLink>. Now we take that shape apart.
+
+The next word is the operand stack. It is the scratch area inside the current method's frame. Instructions leave values there for the next instruction. `dup` copies the value on top. `invokespecial` calls a constructor, and a constructor returns nothing, so the copy matters.
+
+Here is `NewBook.main`, compiled by the real `javac`. The first creation (offsets 0–9) is highlighted, plus two instructions from the other two creations that the text below discusses: `pop` at offset 19 and `invokestatic loudly` at offset 26:
 
 <Bytecode src="jvm/objects-inside-the-jvm/what-new-really-does/NewBook.java" method="void main(" highlight="3-7,12,16" />
 
@@ -276,6 +298,10 @@ That's how `javac` guarantees each initializer runs exactly once per object, how
 
 <Layer n={6} title="Language rules at work: dispatch, defaults, final, reflection">
 
+You have the order from the `Book` example. The superclass constructor finishes before this class's field initializers run. This part uses that order on Meera's log, and on two rules that surprise people: a `final` field can still be read too early, and creating an object through reflection does not skip the chain.
+
+One word comes up immediately. When a superclass constructor calls a method that a subclass has replaced, Java runs the subclass's version. That choice is called dynamic dispatch. Java does not switch it off while the object is still being built.
+
 ### Meera's bug, explained
 
 Here is Meera's code, reduced to what matters:
@@ -336,6 +362,18 @@ No. `Constructor.newInstance("Dune")` ran `Book(String)`, which delegated with `
 </Layer>
 
 <Layer n={7} title="What the JVM guarantees, and how HotSpot keeps it">
+
+You have watched one `new` in examples and in bytecode. The order is a class check, then allocation, then blank fields, then constructors from the top down. This part is the written rule behind that order, and the extra steps HotSpot adds that the rule never mentions.
+
+A specification, here, is the Java Language Specification or the JVM Specification. Every JVM must follow it. HotSpot is one JVM, the one in OpenJDK. Where the two differ, the lesson says so.
+
+Three words in the HotSpot half are new.
+
+The object header is the JVM's own notes at the front of the object. The mark word is the first part of that header. It records the lock state, an identity hash code, and the GC age. The class pointer is the next part. It points at the class's metadata in Metaspace, so the JVM knows the object's class.
+
+The private chunk each thread allocates from is a TLAB, a thread-local allocation buffer. Lesson 4 of this chapter opens it. Here, the name is enough.
+
+The verifier is the check the JVM runs on bytecode before that bytecode may run. After `new`, it treats the reference as unfinished until a constructor has been called on that object.
 
 <SpecVsImpl>
 <Spec source={{ label: "JVMS (Java SE 21) §6.5 new · §4.10.2.4 · JLS §12.5", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.new" }}>
@@ -408,7 +446,11 @@ Before reading HotSpot's code: which of the four jobs from Layer 2 could the int
 
 </ThinkFirst>
 
-When HotSpot runs bytecode in its interpreter, each bytecode has a small piece of machine code generated at startup, a *template*. A few HotSpot words you'll see in the code: an **oop** ("ordinary object pointer") is HotSpot's C++ name for a reference to a Java object, and `oopDesc` is the C++ struct describing an object's header, so `sizeof(oopDesc)` is the header's size. **Klass** is HotSpot's C++ class for a Java class's metadata (`InstanceKlass` for ordinary classes), spelled with a *k* because `class` is a reserved word in C++. The template for `new` is `TemplateTable::_new`. This is the AArch64 version (the Mac this course was verified on is Apple silicon). Actual source, [templateTable_aarch64.cpp lines 3535–3632, tag jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/templateTable_aarch64.cpp#L3535-L3632), trimmed with `// …`:
+You already know the jobs of `new` before your constructor runs. The class must be ready, memory is taken, the fields are set to default values, and a header is written. This part is the machine code HotSpot's interpreter runs for those jobs. Anything unusual leaves this short path and calls into C++. You will see that exit at the bottom of the listing.
+
+When HotSpot runs bytecode in its interpreter, each bytecode has a small piece of machine code generated at startup, a *template*. A few HotSpot words you'll see in the code: an **oop** ("ordinary object pointer") is HotSpot's C++ name for a reference to a Java object, and `oopDesc` is the C++ struct describing an object's header, so `sizeof(oopDesc)` is the header's size. **Klass** is HotSpot's C++ class for a Java class's metadata (`InstanceKlass` for ordinary classes), spelled with a *k* because `class` is a reserved word in C++. One comment says "compressed oops". An oop is a reference, as above, and the comment is about a gap next to the class pointer, the klass gap, which the code zeroes. The walkthrough after the listing says how big that gap is and why a field may sit there. You can follow the four jobs without the comment.
+
+The template for `new` is `TemplateTable::_new`. This is the AArch64 version (the Mac this course was verified on is Apple silicon). Actual source, [templateTable_aarch64.cpp lines 3535–3632, tag jdk-21.0.11-ga](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/cpu/aarch64/templateTable_aarch64.cpp#L3535-L3632), trimmed with `// …`:
 
 ```cpp
 void TemplateTable::_new() {
@@ -497,7 +539,7 @@ If you've never read assembly, here is what the instructions in it mean (AArch64
 Now read it as the four jobs from Layer 2, in machine code:
 
 1. **Class ready?** Two checks send the template to the *slow case*: the constant-pool entry isn't resolved to a class yet, or the class isn't `fully_initialized`. A third check, `_lh_instance_slow_path_bit`, sends unusual classes (abstract classes, interfaces, `java.lang.Class`, huge instances) to the slow path (details in the box below).
-2. **Allocate:** `tlab_allocate` takes the object's size out of the thread's buffer; if it doesn't fit, slow case.
+2. **Allocate:** `tlab_allocate` takes the object's size out of the thread's buffer; if it doesn't fit, slow case. Moving that buffer's free-space pointer forward by the object's size is called a bump. The new object occupies the bytes the pointer just stepped over.
 3. **Zero:** unless `ZeroTLAB` is set, a loop stores the zero register (`zr`) over every 8 bytes after the header, `sizeof(oopDesc)`. That's the specification's "default initial values", done with plain zeros: 0, `false`, `'\u0000'`, `+0.0` (`float` and `double`) and `null` are all bit patterns of zeros in HotSpot. For `null` that's HotSpot's choice: JVMS §2.4 says *"This specification does not mandate a concrete value encoding null."*
 4. **Header:** the mark word gets its initial "prototype" value, then the class pointer is stored, *"store klass last"*. With compressed class pointers (the default on 64-bit HotSpot 21) the header proper is 12 bytes, an 8-byte mark word and a 4-byte class pointer, while `sizeof(oopDesc)` is 16. The 4 bytes in between, the *klass gap*, may later hold a field, so `store_klass_gap(r0, zr)` zeroes them too.
 

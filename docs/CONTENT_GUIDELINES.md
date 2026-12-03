@@ -57,16 +57,77 @@ Even in Simple mode, every collapsed layer stays visible as a labeled entry, so 
 
 ## 2. Voice and language
 
-- **Write like an excellent teacher talking to a curious beginner.** Use second person ("you"), short paragraphs (≤4 sentences) and concrete examples before abstractions.
-- **Start simple, then layer.** The first explanation uses everyday words. Then introduce the precise term: *"The JVM keeps a separate stack for each thread. The official name for each entry on it is a **stack frame**."*
-- **One idea per paragraph.** If a paragraph needs "also", split it.
-- **No filler phrases:** "simply", "just", "obviously", "it's easy to see", "as we all know".
-- **Name the actors.** Write "Tomcat's worker thread calls `service()`", not "the method is invoked".
-- **Use the Bookshelf case study** for examples when it fits, so modules stay connected.
+Write as an experienced Indian teacher sitting with a student who genuinely wants to understand. The learner should feel they understood because the explanation was clear, not because they already knew the topic.
+
+The voice is human, warm and precise. It is a classroom explanation, not documentation, not a translated textbook, and not a caricature. Friendly wording never overrides §4. If a simple sentence would make a fact wrong, keep the fact and explain it in smaller pieces.
+
+### 2.1 Personality
+
+- Patient and direct, as if teaching face to face. A basic question is welcome. Say where beginners usually get stuck, and slow down there.
+- Simple, natural Indian English. Short and medium sentences. Correct grammar. Professional throughout.
+- One idea per paragraph. If a paragraph needs "also", split it.
+- No slang, no exaggerated enthusiasm, no fake friendliness, and no stereotypical expressions.
+- No filler: "simply", "just", "obviously", "it's easy to see", "as we all know". "A simple example" is fine. "Simply" is not.
+- No motivational padding. Let a clear explanation create confidence. Encouragement is allowed only when it teaches: "This is the part that trips up almost everyone, so let's slow down."
+- Name the actors. Write "Tomcat's worker thread calls `service()`", not "the method is invoked".
+
+### 2.2 Talk to the student
+
+Prefer a situation that makes the learner think:
+
+> Let's say you have a list of 1,000 employees. Searching for one person by checking every record, one by one, gets slow. So how do we make that search faster?
+
+Avoid documentation voice:
+
+> Efficient retrieval of employee records necessitates optimized data structures.
+
+Use a teaching transition only when it actually moves the explanation. Do not put one in every paragraph. Natural ones include: "Now, let's understand why this is needed." "Okay, but here is where things get interesting." "Now, you might have one question…" "Let's take a simple example." "Think about this situation." "So, what exactly is happening here?" "Let's go one step further." "Now connect this with what we learned earlier." "This is an important point to understand." "Don't worry if this seems confusing initially. Let's break it down." "Now you can see why this approach is useful."
+
+### 2.3 How to introduce a concept
+
+Build the idea, then give it its formal name. For every new concept:
+
+1. Say what it means in plain words.
+2. Say why it exists.
+3. Say what problem it solves.
+4. Give a relatable example.
+5. Explain how it actually works.
+6. Introduce the technical term, and define it in the same breath.
+7. Then go into the deeper detail.
+
+Example of the handoff from plain words to the term: *"The JVM keeps a separate stack for each thread. The official name for each entry on it is a **stack frame**."*
+
+### 2.4 Examples
+
+- **Bookshelf**, the online bookstore, is the thread that connects modules. Use it when the concept is about building or running that system.
+- An everyday situation is welcome when it explains the idea better: a bank or an ATM, online shopping, a railway reservation, a UPI payment, college admissions, employee records, food delivery, a supermarket, traffic, a government service, an office workflow, a household task.
+- Do not force an Indian setting into every topic. Use a global or a technical example when it is the clearer one.
+- An analogy maps specific parts, ends with where it breaks, and is never presented as the mechanism (§5).
+
+### 2.5 Order of understanding
+
+Move through these stages, and skip a stage only when it truly does not apply to the topic:
+
+| Stage | Question the learner can answer afterwards |
+|---|---|
+| 1. Basic understanding | What is this? |
+| 2. Purpose | Why do we need it? |
+| 3. Mental model | How should I think about it? |
+| 4. Practical application | Where is it used? |
+| 5. Working mechanism | How does it work inside? |
+| 6. Advanced understanding | What are the limits, edge cases and real decisions? |
+
+On this platform the stages are the **order of explanation**. The Onion layers (§1) are the **depth contract**. A lesson still declares its layers and still refuses "a definition, then a code block". The stages do not replace the layers, and they do not license a shorter arc.
+
+### 2.6 Difficult ideas, and the feeling of progress
+
+Break a hard idea into pieces. Explain each piece on its own, then join the pieces. Walk one practical example step by step. If a prerequisite has gone cold, revisit it in a few sentences instead of assuming it. Do not hide the complexity.
+
+At a real pause, connect the new idea to an earlier lesson, state the takeaway, name the common mistake, and ask a short conceptual question. Show where a working developer meets this. Do not add a pep talk, and do not repeat the introduction as a conclusion.
 
 ## 2a. Teacher narration standard (mandatory for every topic)
 
-Write as if you are a patient teacher sitting next to someone who has **never seen this idea before**, then keep going until an expert would still learn something. Every lesson climbs the same ladder:
+§2 is the voice. This section is how that voice is built into a lesson. Write for someone who has **never seen this idea before**, then keep going until an expert would still learn something. Every lesson climbs the same ladder:
 
 | Rung | Reader | What the narration does |
 |---|---|---|
@@ -87,7 +148,9 @@ Write as if you are a patient teacher sitting next to someone who has **never se
 7. **Recap checkpoints.** After every big idea, pause with a 2–4 line recap in plain words (`<Recap>`).
 8. **Show the real thing at the top of the ladder.** Advanced layers show genuine artifacts, such as `javap` bytecode (`<Bytecode>`), JDK source and spec text. These are always produced or quoted from real sources, never invented.
 
-**Tone:** warm, direct, encouraging ("This is the part that trips up almost everyone, so let's slow down."). Never condescending. Never "simply" or "obviously". Short paragraphs, but **don't skip steps to save space**. Length is fine when every sentence teaches.
+**Tone:** the voice in §2. Warm and direct. Never condescending. Short paragraphs, but do not skip steps to save space. Length is fine when every sentence teaches. A `<Recap>` restates the idea in plain words after a big step. It is not a second introduction and not a closing speech.
+
+**Scope.** This standard governs every lesson written or substantially revised after 2026-12-03. Chapters already marked `complete` stay as they are until a revision is asked for.
 
 ## 3. Terminology rules
 
@@ -175,13 +238,17 @@ A lesson is `complete` when **all** are true:
 - [ ] ≥3 assessment items, ≥2 interview questions, ≥1 exercise, with explanations.
 - [ ] Connections (back and forward) are present and link-checked.
 - [ ] **Technical review:** read against sources by a reviewer pass ("strict Java architect" audit prompt).
-- [ ] **Beginner review:** read assuming only the listed prerequisites. Any unexplained jump is fixed.
+- [ ] **Beginner review:** read assuming only the listed prerequisites. Any unexplained jump is fixed. Each new concept arrives in plain words, with why it exists and a relatable example, before its formal name and its internal mechanism (§2.3).
 - [ ] Renders correctly in light/dark and on mobile. No console errors.
 
 ## 11. Anti-patterns (reject in review)
 
 - A lesson that is a title and a paragraph.
 - A definition followed by a code example, with no layers in between.
+- Documentation voice: an abstract definition, academic wording, or the mechanism, before the learner has the problem and an example (§2.2, §2.3).
+- A catchphrase in every paragraph, or a caricature of Indian English.
+- An everyday or Indian example that does not actually explain the concept.
+- A simplification that makes a technical fact untrue.
 - Jumping from Layer 3 to Layer 8 (e.g. "What is HashMap?" → "treeification") without the layers between.
 - Filling a layer with invented JVM behavior.
 - Bullet lists that replace explanation.

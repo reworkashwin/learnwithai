@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reference-types/FinalizeResurrection.java",
+  "command": "java FinalizeResurrection.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:34:53.535Z",
+  "exitCode": 0,
+  "stdout": "  finalize() runs for priya on thread Finalizer\nafter the first GCs:  saved = priya, weak probe cleared: true\nafter the second GCs: saved = null (finalize() is never run twice)\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "when (and whether) the finalizer thread runs is up to the JVM; System.gc() is only a request"
+}

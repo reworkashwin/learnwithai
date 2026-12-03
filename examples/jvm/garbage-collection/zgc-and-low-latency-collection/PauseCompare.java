@@ -63,4 +63,4 @@ public class PauseCompare {
     }
 }
 // @run-on: 21
-// @nondeterministic: pause counts and times depend on the machine, its load and JIT timing; only the overall shape (Serial longest, ZGC and Shenandoah far below a millisecond) is stable
+// @nondeterministic: pause counts, pause times and request counts depend on the machine, its load and JIT timing; the stable part on this machine was tens of ms (Serial, Parallel, G1) versus well under 1 ms (ZGC), while Shenandoah was usually 0.1-0.2 ms with an occasional pause of a few ms

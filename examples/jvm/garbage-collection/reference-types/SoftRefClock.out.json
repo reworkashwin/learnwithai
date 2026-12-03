@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reference-types/SoftRefClock.java",
+  "command": "java -Xmx64m -XX:SoftRefLRUPolicyMSPerMB=0 SoftRefClock.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:34:55.209Z",
+  "exitCode": 0,
+  "stdout": "after GC 1: idle kept, used kept\nafter GC 2: idle cleared, used kept\nafter GC 3: idle cleared, used kept\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "soft-reference clearing is up to the collector's policy; System.gc() is only a request"
+}

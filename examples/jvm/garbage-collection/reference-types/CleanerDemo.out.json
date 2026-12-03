@@ -1,0 +1,12 @@
+{
+  "file": "jvm/garbage-collection/reference-types/CleanerDemo.java",
+  "command": "java CleanerDemo.java",
+  "javaVersion": "21.0.11",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-02T10:34:52.008Z",
+  "exitCode": 0,
+  "stdout": "1. try-with-resources:\n  using handle 1, open: [1]\n  cleaning action released handle 1 on thread main\n  after close: []\n2. forgot to close, the object becomes unreachable:\n  cleaning action released handle 2 on thread Cleaner-0\n  after GC: []\n3. a cleaning action that refers to the object:\n  after GC: [3]\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "the Cleaner's thread runs actions some time after the GC; System.gc() is only a request"
+}

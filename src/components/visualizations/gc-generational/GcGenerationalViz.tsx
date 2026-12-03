@@ -134,7 +134,7 @@ export default function GcGenerationalViz({ codeHtml, preset }: { codeHtml?: str
               <span>hatched = garbage, not yet collected</span>
               <span>small number = GC age (mark word)</span>
               <span>
-                <span className="inline-block h-2 w-2 rounded-full align-middle" style={{ background: "var(--c-lock)" }} /> dirty card (old → young reference)
+                <span className="inline-block h-2 w-2 rounded-full align-middle" style={{ background: "var(--c-lock)" }} /> red dot = dirty card (old → young reference)
               </span>
             </div>
             {level === "advanced" && (

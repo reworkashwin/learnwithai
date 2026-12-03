@@ -85,3 +85,7 @@ excerpts:
   - { id: throwable-constructor-fillinstacktrace, file: java/lang/Throwable.java, from: 249, to: 259 }
   - { id: reflectionfactory-serialization-ctor, file: jdk/internal/reflect/ReflectionFactory.java, from: 391, to: 413 }
   - { id: string-compact-fields, file: java/lang/String.java, from: 157, to: 180, keep: [157, 158, 160, 161, 162, 163, 164, 165, 170, 171, 173, 174, 176, 177, 178, 179, 180] }
+  - { id: reference-process-pending, file: java/lang/ref/Reference.java, from: 241, to: 275 }
+  - { id: softreference-get, file: java/lang/ref/SoftReference.java, from: 112, to: 117 }
+  - { id: weakhashmap-expunge, file: java/util/WeakHashMap.java, from: 328, to: 355 }
+  - { id: classloader-classes-field, file: java/lang/ClassLoader.java, from: 310, to: 312 }

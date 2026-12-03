@@ -60,6 +60,15 @@ export const VIZ_CATALOG: VizInfo[] = [
     codeExample: "_fixtures/gc-generational/TenuringFixture.java",
   },
   {
+    id: "reference-types",
+    title: "Soft, weak and phantom references through GC cycles",
+    summary: "Hold one Book through a strong variable and soft, weak and phantom references registered with a ReferenceQueue, then drop references, call get(), collect with plenty of memory or under memory pressure, and drain the queue. Which references are cleared and enqueued at each step is checked against a real JDK 21 run.",
+    module: "M01 · JVM Internals",
+    lesson: "jvm/garbage-collection/reference-types",
+    fidelity: "model",
+    codeExample: "_fixtures/reference-types/RefTypesFixture.java",
+  },
+  {
     id: "bytecode-stepper",
     title: "The JVM's stack machine, one instruction at a time",
     summary: "A simulation that steps through real javac output instruction by instruction: local-variable slots, the operand stack, branches, loops, recursion with one frame per call, and longs taking two slots.",

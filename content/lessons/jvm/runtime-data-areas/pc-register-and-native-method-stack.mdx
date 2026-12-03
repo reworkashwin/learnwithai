@@ -21,7 +21,11 @@ Hundreds of threads can run the same method at the same moment, each at a differ
 
 </ThinkFirst>
 
-This lesson covers the two smallest run-time data areas: the **pc register**, which every thread has, and the **native method stack**, which holds the work of C and C++ code that Java calls. They're small, but you meet them in every thread dump, every stack trace, and every JVM crash report.
+The stack lessons showed you the frames on a thread's stack. They did not say how the JVM knows which instruction inside the top frame is running. This lesson is about that small piece of state, and about methods that are not Java at all.
+
+A thread dump is the snapshot Gowtham took: for every thread, the methods it is in the middle of. The pc register is the bookmark that makes the line numbers possible. "pc" means program counter. It says which bytecode instruction is executing now, and every thread has its own.
+
+A native method is a method declared in Java whose body is written in C or C++. It has no bytecode, so the bookmark has nothing to point at. The native method stack is the stack that C code uses for its own calls. You meet both in thread dumps and in crash reports, which is why they are worth a lesson even though each one is small.
 
 </Layer>
 
@@ -109,6 +113,10 @@ Now let's watch a situation like Gowtham's. Two worker threads wait in two diffe
 </Layer>
 
 <Layer n={4} title="What the specification says">
+
+You have read bytecode indexes with `StackWalker`, and you have seen native frames printed as "Native Method". This part is the specification's rule for both, so the dump is not just a tool quirk.
+
+The current method is the one whose frame is on top of the thread's stack. The pc register holds the address of the instruction that method is executing, unless that method is native. Then the specification says the pc is undefined, which means there is no bytecode instruction to name. The quotes below are short. We will take them one sentence at a time.
 
 The JVM specification defines both areas in a few sentences. Here's the pc register, word for word:
 
@@ -252,6 +260,10 @@ Let's follow the `main` thread of `WhereAmI` through that loop, call by call. He
 
 <Layer n={6} title="Native methods in Java code">
 
+You know a native frame has no line number. This part shows the Java code that creates that situation, and how the JVM connects the Java declaration to a C function.
+
+JNI, the Java Native Interface, is that connection. `UnsatisfiedLinkError` is what you get when the call happens and no C function has been linked to the method. The example fails on purpose, so you can see the error before we look at methods that succeed.
+
 ### Declaring one
 
 A native method looks like an ordinary method with the keyword `native` and **no body**, like an abstract method. The body lives in a library of compiled C or C++ code. This program declares one but never provides the library:
@@ -321,6 +333,10 @@ Since **JDK 22**, the Foreign Function & Memory API ([JEP 454](https://openjdk.o
 
 <Layer n={7} title="Where these areas really live in HotSpot">
 
+The specification draws two stacks: one for Java frames, and one for native frames. This part is what HotSpot actually builds, which is not two stacks.
+
+HotSpot is the OpenJDK JVM. For an ordinary platform thread it uses one operating-system stack, and it places Java frames and C frames on it, in call order. `-Xss` sizes that one stack. The next box quotes the troubleshooting guide. Then a small program shows a native frame sitting between two Java frames.
+
 <SpecVsImpl>
 <Spec>
 
@@ -378,6 +394,10 @@ The Concurrency module explains mounting, unmounting and pinning in detail.
 </Layer>
 
 <Layer n={8} title="Under the hood: HotSpot's pc, in registers and tables">
+
+You know the pc as "which instruction", and you have seen it as a bytecode index in `StackWalker`. This part is where HotSpot keeps that value. An index in a Java API is not how the interpreter runs.
+
+A bytecode pointer is the memory address of the current instruction inside the method's bytecode. HotSpot keeps it in a CPU register while the interpreter runs, and it saves the pointer into the frame when the interpreter calls out. The names `rbcp` and `r13` below are those registers. You do not need to memorize the register numbers. You need to see that the "address" in the specification is a real address.
 
 ### In the interpreter: a register called rbcp
 

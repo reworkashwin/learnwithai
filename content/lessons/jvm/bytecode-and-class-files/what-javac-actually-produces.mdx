@@ -12,6 +12,14 @@ He stares at it. `inventory` isn't null; he checked. `isbn` isn't null. There's 
 
 </Scenario>
 
+A `NullPointerException` means the program tried to use an object that is not there. Java stopped. The message names the missing piece.
+
+This lesson is about the gap between the Java you type and the class file `javac` writes. The compiler checks your program, then rewrites convenient forms into simpler instructions. Those instructions are called **bytecode**. Bytecode is what the JVM actually runs.
+
+You need that picture now. A crash can name a method that never appears in your source. The next lessons read those instructions one by one.
+
+In Hello's journey, you watched `javac` turn a `.java` file into a `.class` file, and `java` run that file. Here you open the class file and see the rewrites.
+
 <ThinkFirst answer={<>
 <code>inventory</code> is a <code>Map&lt;String, Integer&gt;</code>. When the ISBN isn't in the map, <code>get</code> returns <code>null</code>: an <code>Integer</code> that doesn't exist. To store it in an <code>int</code>, the compiler silently added a call, <code>inventory.get(isbn).intValue()</code>. That hidden call is what throws. The tempting guess is "the map itself is null", because that's the only dot Rahul can see. The bug is in code Rahul never wrote.
 </>}>
@@ -47,7 +55,11 @@ Imagine a professional translator turning your letter into a formal language. Fi
 
 </Analogy>
 
-`javac` works the same way, in stages. The table below is a <Fidelity level="model" /> simplified picture: the real compiler (described in OpenJDK's [Compilation Overview](https://openjdk.org/groups/compiler/doc/compilation-overview/index.html)) runs some stages on demand, class by class, and interleaves them. But the order of responsibilities is real: each stage is a real method of `javac`'s `JavaCompiler` class (`parse`, `enterTrees`, `processAnnotations`, `attribute`, `flow`, `desugar`, `generate`), implemented by the classes in brackets.
+`javac` works the same way, in stages.
+
+The last row of the table uses a new name. A **constant pool** is a numbered list of the names and fixed values the class uses. An instruction can point at a number in that list instead of repeating a long name.
+
+The table below is a <Fidelity level="model" /> simplified picture: the real compiler (described in OpenJDK's [Compilation Overview](https://openjdk.org/groups/compiler/doc/compilation-overview/index.html)) runs some stages on demand, class by class, and interleaves them. But the order of responsibilities is real: each stage is a real method of `javac`'s `JavaCompiler` class (`parse`, `enterTrees`, `processAnnotations`, `attribute`, `flow`, `desugar`, `generate`), implemented by the classes in brackets.
 
 | Stage (javac class) | What it does | Mistakes it catches |
 |---|---|---|
@@ -96,6 +108,12 @@ Every listing in this lesson was produced exactly like that: compiled with `java
 </Layer>
 
 <Layer n={4} title="What javac hands to the JVM">
+
+You have seen the stages. `javac` checks the program, rewrites convenient forms, and writes a class file. You have also seen `javap` print instructions from that file.
+
+This part names what is inside the file. The next lesson reads the same bytes one by one, so each piece needs an ordinary name first.
+
+**Bytecode** is the list of instructions the JVM runs. You met that word in Layer 1. The **constant pool** is the numbered table from Layer 2. The list below says what each piece holds, including the debug notes a stack trace needs.
 
 For each class, `javac` writes one class file containing:
 
@@ -350,7 +368,13 @@ Use `Iterator.remove()` or `titles.removeIf(…)` instead.
 
 <Layer n={7} title="What the JVM receives, and what it never sees">
 
-From the JVM's point of view, **the Java language doesn't exist**. It receives class files and executes their instructions. Each consequence below is labeled with who guarantees it:
+From the JVM's point of view, **the Java language doesn't exist**. It receives class files and executes their instructions. Each consequence below is labeled with who guarantees it.
+
+You have watched the rewrites in `javap`: hidden slots, `intValue()`, `hashCode()`, and `lookupswitch`. This part separates three authors. The JVM specification promises some effects. `javac` chooses others. HotSpot chooses the rest.
+
+A **stack frame** is the workspace of one running method. The numbered slots from Layer 5 live in that frame, including the nameless ones `javac` added.
+
+The **verifier** is a check the JVM runs when a class is loaded. It looks at the instructions, not at your `.java` file.
 
 - <Fidelity level="spec" /> **The JVM never sees your enhanced `for`, your boxing or your String switch.** It sees index loops, method calls and `lookupswitch`, because that's all the JVM specification's instruction set offers (JVMS Chapter 6). Profilers and debuggers that work on bytecode show *these* operations, not your syntax.
 - <Fidelity level="impl" label="javac" /> **Hidden locals take real frame slots.** The array loop's array copy, length and index each occupy a slot, which is why `total` uses six slots (0 to 5) although it declares only three variables (`pages`, `sum`, `p`). That's `javac`'s choice; another compiler could translate differently.
@@ -368,6 +392,14 @@ From the JVM's point of view, **the Java language doesn't exist**. It receives c
 </Layer>
 
 <Layer n={8} title="Under the hood: javac's own source, and versions">
+
+You have seen the rewrites as `javap` prints them. You have also seen which effects the JVM promises, and which effects are the compiler's choice.
+
+This part opens the compiler's own source. The comments there describe the same rewrites, next to the code that performs them.
+
+`javac` is a Java program. Much of the rewriting of convenient forms lives in a class called `Lower`. Erasure and string concatenation live in other classes, and the text below says which.
+
+A comment in `Lower` is OpenJDK's compiler describing its own translation. It is not the language specification. Where the language requires a translation, the specification text is still shown beside the source.
 
 ### The real rewrite rules, in javac's source
 
@@ -413,6 +445,8 @@ OpenJDK's `javac` compiles `+` to `invokedynamic` with `StringConcatFactory` by 
 
 </Impl>
 </SpecVsImpl>
+
+Two names for the `invokedynamic` you just compared with `StringBuilder`. A **call site** is that one instruction in `label`. A **bootstrap method** is the JDK method the JVM calls the first time the site runs, to choose the strategy. For string `+`, it is a method of `StringConcatFactory`.
 
 <DeepDive title="Inside javac: the compiler is a Java program">
 

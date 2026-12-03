@@ -1,0 +1,660 @@
+<Layer n={1} title="A reference that lets go">
+
+<Scenario title="Gowtham's cover images">
+
+Gowtham builds the cover-image service for **Bookshelf**. Decoding a cover is expensive, so he wants to keep decoded covers in memory, as many as fit, but give the memory back the moment the service needs it for real work. Each decoded cover also owns a **native image handle** from a C library, and those handles are limited: if a cover object is forgotten without `close()`, its handle must still be released eventually.
+
+An old class in the codebase does that with `finalize()`. His IDE strikes the method through: *"deprecated for removal"*. A colleague suggests `WeakReference` for the cache, another says `SoftReference`, a third says "just use a `Cleaner`". *"Three kinds of references, a queue, a cleaner, a deprecated finalizer. Which one does what, and what does the garbage collector actually do with them?"*
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Every reference you've written so far is <strong>strong</strong>: as long as it exists on a path from a root, the collector must keep the object. Gowtham needs references that <em>deliberately don't</em> keep the object alive, each with a different promise. A <strong>soft</strong> reference says "keep it while memory is plentiful": a memory-sensitive cache. A <strong>weak</strong> reference says "don't keep it for my sake at all": the first collection that finds nothing else holding it clears the reference. A <strong>phantom</strong> reference says "tell me after it's gone": it can never hand the object back, but it can be put on a <strong>reference queue</strong> so cleanup code learns the object is dead. <code>Cleaner</code> is the ready-made version of that last idea, and it is what replaces <code>finalize()</code>.
+</>}>
+
+Before reading on: for a cover cache that should shrink under memory pressure, would you want the collector to clear the reference at the **next** collection, or only **when memory runs short**? And how could code run *after* an object is gone, when nothing can refer to it any more?
+
+</ThinkFirst>
+
+### What you already know, and what this lesson adds
+
+<LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" /> quoted the reachability ladder (strongly, softly, weakly, phantom reachable) and ran each kind once; <LessonLink to="jvm/garbage-collection/memory-leaks-in-a-gcd-language" /> showed `WeakHashMap` keeping entries by mistake. This lesson goes underneath:
+
+- What each reference kind promises, word for word from the Java SE 21 API, and what a **reference queue** adds.
+- How a single object moves down the ladder, collection by collection, in a simulation checked against a real JVM.
+- `Cleaner` versus the deprecated `finalize()` (JEP 421), including the classic `Cleaner` bug.
+- How HotSpot processes references in every collection: **discovery**, three phases, and the policy that decides when a soft reference is cleared, with real `-XX:SoftRefLRUPolicyMSPerMB` runs.
+
+</Layer>
+
+<Layer n={2} title="The idea: four ways to hold a library book">
+
+<Analogy
+  title="Bookshelf's lending library"
+  breaks={<>A librarian decides about one book at a time; the collector decides about whole groups at once and atomically: every weak reference to an object is cleared together. A library slip arrives right away; a reference arrives in the queue some time after the collection, through a separate thread. And in the library you could always walk back and grab a book from the reserve shelf; with a soft reference, you get it back only through <code>get()</code>, and only if it hasn't been cleared yet.</>}
+>
+
+Imagine the books are objects and the library's cleaning crew is the garbage collector.
+
+- **Strong:** you're holding the book. Nobody takes it from your hands.
+- **Soft:** you left it on the **reserve shelf** with your name on it. The crew leaves it there while the library has room, and clears the shelf when space runs out.
+- **Weak:** you left it on a **table** with a note "mine, if nobody tidies up". The next tidy-up round takes it away, whether the library is full or not.
+- **Phantom:** you asked for a **slip in your mailbox** once the book has been shredded. You can't use the slip to get the book; it only tells you it's gone, so you can cancel the loan in the catalog.
+- **Reference queue:** your **mailbox**. Notes about cleared reserve-shelf and table books can arrive there too, if you asked for them.
+
+</Analogy>
+
+| In the library | In Java (`java.lang.ref`) |
+|---|---|
+| The book | The <Term id="referent">referent</Term>: the object a reference object points to |
+| Holding it | An ordinary <Term id="strong-reference">strong reference</Term> |
+| Reserve shelf | A <Term id="soft-reference">soft reference</Term>: cleared when memory is needed |
+| Table with a note | A <Term id="weak-reference">weak reference</Term>: cleared at the first collection that finds it weakly reachable |
+| A slip after shredding | A <Term id="phantom-reference">phantom reference</Term>: `get()` always returns `null`; enqueued once the object can be reclaimed |
+| Your mailbox | A <Term id="reference-queue">reference queue</Term> |
+
+The strength decides the object's level of <Term id="reachability">reachability</Term>: an object is only as alive as the **strongest** path to it. A book you hold that also has a slip requested is strongly reachable; the slip changes nothing until you let go.
+
+<Recap>
+
+- Soft: keep while memory is plentiful. Weak: don't keep at all. Phantom: notify after it's gone, never hand it back.
+- The strongest path decides; weaker references only matter once all stronger paths are gone.
+- A queue is where cleared references are delivered, so code can react.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What you write: the API, and two real uses">
+
+Each kind is a class you wrap around an object. The wrapper is itself an ordinary object, the **reference object**, and it holds the referent in a special field. The whole API on one screen (a fragment, not a program; the runnable examples follow):
+
+```java
+// API overview (fragment)
+var queue   = new ReferenceQueue<Book>();
+var soft    = new SoftReference<>(book);             // queue optional
+var weak    = new WeakReference<>(book, queue);      // registered with queue
+var phantom = new PhantomReference<>(book, queue);   // a queue is the whole point
+
+Book b  = soft.get();          // the referent, or null once cleared (a strong reference again!)
+boolean gone = weak.refersTo(null);   // JDK 16+: "cleared?" without strengthening
+Reference<? extends Book> r = queue.poll();          // null if nothing delivered; remove() blocks
+```
+
+A few rules hold for all three, straight from the package documentation:
+
+<Spec source={{ label: "Java SE 21 API: package java.lang.ref", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html" }}>
+
+*"Soft references are for implementing memory-sensitive caches, weak references are for implementing canonicalizing mappings that do not prevent their keys (or values) from being reclaimed, and phantom references are for scheduling post-mortem cleanup actions."*
+
+*"The relationship between a registered reference object and its queue is one-sided. That is, a queue does not keep track of the references that are registered with it. If a registered reference becomes unreachable itself, then it will never be enqueued."*
+
+</Spec>
+
+The second rule surprises almost everyone, so remember it now: **you** must keep the reference objects reachable, or they vanish silently with no notification.
+
+### Example 1: a soft cache that gives memory back
+
+Twenty 1 MB covers held only through soft references in a 32 MB heap. First a `System.gc()` with room to spare, then a 12 MB report that doesn't fit without clearing the cache, then (after refilling) an allocation bigger than the whole heap. The GC log is on, filtered to the lines that matter:
+
+<PredictOutput
+  id="ref-soft-pressure"
+  src="jvm/garbage-collection/reference-types/SoftUnderPressure.java"
+  options={[
+    { text: "0 kept after System.gc(), because nothing strong refers to the covers", why: "Soft references are cleared in response to memory demand. With room to spare, HotSpot kept all twenty." },
+    { text: "20 kept after System.gc(); about 8 kept after the 12 MB allocation (just enough cleared); 0 after the OutOfMemoryError", why: "Reasonable, but HotSpot doesn't clear 'just enough'. Its last-ditch collection clears all soft references at once." },
+    { text: "20 kept after System.gc(); 0 kept after the 12 MB allocation; 20 after refilling; 0 after the OutOfMemoryError", correct: true, why: "While memory is plentiful the soft references survive. When an allocation fails even after a full GC, G1 runs a second full GC that clears all soft references. And the spec guarantees that all of them are cleared before an OutOfMemoryError is thrown." },
+    { text: "20 kept at every line: soft references are only cleared by calling clear()", why: "The collector clears them itself when memory runs short." }
+  ]}
+>
+
+How many of the 20 covers survive each step?
+
+</PredictOutput>
+
+One possible output (times and sizes vary). The log tells the story better than the counts:
+
+- **`Pause Full (System.gc()) 27M->23M`**, then **20 of 20 kept**. The heap still had room, so the soft references survived.
+- **`Attempting full compaction`**, then a full GC **`23M->23M`**: it freed nothing, because soft referents were treated as live.
+- **`Attempting maximal full compaction clearing soft references`**, then **`23M->3M`**: the second full GC cleared every soft reference and reclaimed all 20 MB at once. Then the report fit.
+- **After the impossible allocation:** the same two-step sequence, and then `OutOfMemoryError` anyway (40 MB can never fit in 32 MB). The cache was emptied before the error, as the specification requires.
+
+The two-step sequence is G1's `satisfy_failed_allocation`: allocate → full GC → full GC that clears all soft references → give up ([g1CollectedHeap.cpp, lines 1024–1068](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1CollectedHeap.cpp#L1024-L1068)). <Fidelity level="impl" label="HotSpot 21 G1" />
+
+### Example 2: cleanup after death, with a phantom reference
+
+A `CoverImage` owns a native handle (a number in a set stands in for the C library). A `PhantomReference` subclass remembers the handle number, not the image, and a set keeps the reference objects reachable. Except one, by mistake:
+
+<CodeExample src="jvm/garbage-collection/reference-types/PhantomCleanup.java" output />
+
+One possible output (the order of dequeued handles can differ):
+
+- **`phantom get() while the image is alive: null`.** Even while the image is strongly reachable, a phantom reference never hands it out.
+- **Handles 1 and 2 dequeued, `already cleared: true`.** After the GC, the images were unreachable; the collector cleared their phantom references and they arrived in the queue. The cleanup used the **copy** of the handle number stored in the reference subclass, because the image itself is gone.
+- **`handles still open: [3]`.** Gita's reference object was never stored anywhere. It became garbage together with its image, so it was never enqueued, and handle 3 leaked. That's the "one-sided" rule from the package documentation, in a real run.
+
+<Recap>
+
+- `SoftReference`/`WeakReference`/`PhantomReference` wrap a referent; `get()` returns it (phantom: always `null`); `refersTo(null)` tests clearing without strengthening.
+- Register a reference with a `ReferenceQueue` to be told when it's cleared, and keep the reference object itself reachable.
+- HotSpot G1 keeps soft references while memory allows, then clears **all** of them in a last-ditch full GC before giving up.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="The contracts, and the parts of a reference object">
+
+### What each class promises
+
+The API documentation is the specification here. The key sentences, word for word:
+
+<Spec source={{ label: "Java SE 21 API: java.lang.ref.SoftReference", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/SoftReference.html" }}>
+
+*"Soft reference objects, which are cleared at the discretion of the garbage collector in response to memory demand."*
+
+*"All soft references to softly-reachable objects are guaranteed to have been cleared before the virtual machine throws an OutOfMemoryError. Otherwise no constraints are placed upon the time at which a soft reference will be cleared or the order in which a set of such references to different objects will be cleared. Virtual machine implementations are, however, encouraged to bias against clearing recently-created or recently-used soft references."*
+
+</Spec>
+
+<Spec source={{ label: "Java SE 21 API: java.lang.ref.WeakReference", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/WeakReference.html" }}>
+
+*"Suppose that the garbage collector determines at a certain point in time that an object is weakly reachable. At that time it will atomically clear all weak references to that object and all weak references to any other weakly-reachable objects from which that object is reachable through a chain of strong and soft references."*
+
+</Spec>
+
+<Spec source={{ label: "Java SE 21 API: java.lang.ref.PhantomReference", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/PhantomReference.html" }}>
+
+*"Phantom reference objects, which are enqueued after the collector determines that their referents may otherwise be reclaimed."*
+
+*"In order to ensure that a reclaimable object remains so, the referent of a phantom reference may not be retrieved: The get method of a phantom reference always returns null."*
+
+</Spec>
+
+Three things to take from these sentences:
+
+- **Only soft references wait for memory demand.** Weak and phantom references are cleared as soon as the collector determines the level. "Determines" is the collector's business: a young collection that never looks at the old generation can't determine anything about old objects.
+- **"Atomically… all":** a program never sees one weak reference to an object cleared and another to the same object still set.
+- **The timing guarantee for soft references is only an upper bound** (before `OutOfMemoryError`). Everything else is a recommendation.
+
+### Inside a reference object
+
+`java.lang.ref.Reference` is a `sealed` class: only the JDK's subclasses (`SoftReference`, `WeakReference`, `PhantomReference` and the internal `FinalReference`) extend it directly, because *"reference objects are implemented in close cooperation with the garbage collector"* (its Javadoc). Its fields, in OpenJDK 21's `Reference.java` <Fidelity level="impl" label="OpenJDK 21" />:
+
+| Field | Meaning |
+|---|---|
+| `referent` | The object, *"treated specially by GC"*: the collector doesn't follow it as a strong edge |
+| `queue` | The queue it is registered with, or a marker meaning "enqueued", "dequeued" or "none" |
+| `next` | The link inside a `ReferenceQueue` (a queue is a linked list of reference objects) |
+| `discovered` | Used by the collector to chain references it found during a collection, and then as the link of the **pending list** |
+
+A source comment ([Reference.java, lines 50–82](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/ref/Reference.java#L50-L82)) describes two attributes. A reference is **active** (the collector watches it), **pending** (cleared, waiting on the pending list) or **inactive**. And it is **registered**, **enqueued**, **dequeued** or **unregistered**. A collection moves an active, registered reference to pending. Then a Java thread takes over:
+
+<SourceExcerpt id="reference-process-pending" highlight="246,249,253,254,266" />
+
+The JDK starts this thread, named **"Reference Handler"**, at `Thread.MAX_PRIORITY`. It waits for the VM's pending list (line 246), takes the whole list at once (249), and walks it through the `discovered` links (253–254), calling `enqueueFromPending` on each (266), which adds it to its registered queue. That's why a reference shows up in the queue *shortly after* the collection, not during it. References of the JDK's internal `jdk.internal.ref.Cleaner` class (used by direct buffers) are run right there instead (lines 257–258). <Fidelity level="impl" label="OpenJDK 21" />
+
+<Recap>
+
+- Soft: cleared on memory demand, guaranteed before OOM. Weak: cleared atomically once weakly reachable. Phantom: `get()` always `null`, enqueued once the referent may be reclaimed.
+- A reference object has `referent`, `queue`, `next` and `discovered`; it moves active → pending → enqueued → dequeued.
+- The collector only clears and links references into a pending list; the "Reference Handler" thread puts them into queues.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Step by step: one Book, down the ladder">
+
+<ThinkFirst answer={<>
+No, and this is the part almost everyone gets wrong. After <code>book = null</code> the Book is still <em>softly</em> reachable, because the soft reference wasn't cleared. An object is weakly reachable only if it is <em>neither strongly nor softly</em> reachable. So with memory plentiful, the weak reference stays too, and so does the phantom one. Only when memory pressure clears the soft reference does the Book drop to weakly reachable, and in HotSpot the same collection then clears the weak reference and the phantom reference, one phase after another.
+</>}>
+
+A Book has a soft, a weak and a phantom reference, all registered with one queue. You set `book = null` and call `System.gc()` while memory is plentiful. The weak reference is cleared at the first collection that finds the object weakly reachable. Is it cleared now?
+
+</ThinkFirst>
+
+The simulation below follows one `Book` through exactly that program. Every printed line in its presets is checked against a real JDK 21 run of `RefTypesFixture` (the fixture shown in the code panel; it creates memory pressure by allocating until `OutOfMemoryError`). Step through the preset **"The ladder under memory pressure"**, then try the others:
+
+<Viz id="reference-types" preset="The ladder under memory pressure" />
+
+What each part of the picture means: on the left, `main`'s variables, which are the roots, and the queue. On the right, the heap: the Book card shows its current reachability level, and each reference card shows whether it still points at the Book (`▶`) or has been cleared (`✕`). A faded, hatched card is a reference object nobody holds: garbage. The Advanced view adds each reference's state from `Reference.java` (active/inactive, registered/enqueued/dequeued) and the hidden HotSpot details.
+
+<Steps>
+<Step title="1. Create the Book and three references">
+
+**What:** `book = new Book("Dune")`, then soft, weak and phantom references to it, registered with `queue`. **Why:** each constructor stores the Book in the new reference object's `referent` field. **What changed:** four objects on the heap; `main` holds all of them strongly. **Notice:** the Book has four incoming arrows, but only one is strong, and that's the one that counts.
+
+</Step>
+<Step title="2. GC while book still refers to it">
+
+**What:** `System.gc()`. **Why:** the collector traces strong references and finds the Book directly from `book`. **What changed:** nothing. The real run prints `soft=kept weak=kept phantom=kept`. **Notice:** no reference to a strongly reachable object is ever cleared, of any kind.
+
+</Step>
+<Step title="3. book = null, then GC with plenty of memory">
+
+**What:** the only strong path is gone; `System.gc()` runs. **Why:** the Book is now softly reachable. HotSpot's policy keeps a recently created soft reference while memory is plentiful (Layer 8), so the collector treats the soft link as if it were strong. **What changed:** still nothing: `soft=kept weak=kept phantom=kept`. **Notice:** the weak reference survived a collection with no strong reference left. Softly reachable is *stronger* than weakly reachable.
+
+</Step>
+<Step title="4. Memory pressure">
+
+**What:** the fixture allocates 1 MB arrays until the heap is full. **Why:** before throwing `OutOfMemoryError`, the collector must clear all soft references to softly reachable objects. Once the soft reference is cleared, the Book is weakly reachable, so the weak reference is cleared too; then it's phantom reachable, so the phantom reference is cleared. **What changed:** the real run prints `soft=cleared weak=cleared phantom=cleared queue=[phantom, soft, weak]`; the Book is reclaimed. **Notice:** one collection walked the Book down three rungs. The simulation shows each rung as its own step, in the order HotSpot processes them.
+
+</Step>
+<Step title="5. Drain the queue">
+
+**What:** the program polls the queue until it's empty. **Why:** all three references were registered and still held by `main`, so all three were delivered. **What changed:** the queue is empty, each reference is "dequeued". **Notice:** this is the hook for cleanup code. The queue's real order isn't specified, so the simulation shows it sorted.
+
+</Step>
+</Steps>
+
+<WhatIf q="there was no soft reference at all?">
+
+Pick the preset **"No soft reference: weak and phantom go together"**. After `book = null`, the very first `System.gc()` clears the weak reference *and* the phantom reference, and both are enqueued (the real run prints `weak=cleared phantom=cleared queue=[phantom, weak]`). No memory pressure needed: weak references never wait for it.
+
+</WhatIf>
+
+<WhatIf q="the program calls soft.get() before memory runs out?">
+
+Preset **"get() makes it strong again"**: `book = soft.get()` stores a strong reference in `book`, and the next memory-pressure run clears nothing, because the Book is strongly reachable again. After `book = null`, the next pressure run clears both remaining references. That's the intended use of a soft cache: a hit makes the entry strongly reachable while you use it.
+
+</WhatIf>
+
+The last preset, **"A dropped reference object is never enqueued"**, shows two traps in a row: `book = phantom.get()` sets `book` to `null` (phantom `get()` always returns `null`, so that line threw away the only strong reference), and `weak = null` makes the weak reference object garbage, so after the GC only the phantom reference arrives in the queue.
+
+<Recap>
+
+- An object drops one rung at a time: strong → soft → weak → phantom → unreachable. A weaker reference is only cleared once every stronger path is gone.
+- Without memory pressure, a soft reference holds the whole ladder in place.
+- Under pressure, one HotSpot collection can clear soft, weak and phantom references to the same object, in that order.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Cleaner, and why finalize() is on its way out">
+
+### The old way: finalization (Java 1.0, deprecated)
+
+<Term id="finalization">Finalization</Term> let a class override `Object.finalize()`; the JVM would call it before reclaiming the object. The JLS still describes it, with a new first paragraph in Java SE 21:
+
+<Spec source={{ label: "JLS (Java SE 21) §12.6 Finalization of Class Instances", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6" }}>
+
+*"As of Java SE 21, the Java SE Platform Specification allows finalization of class instances to be disabled in an implementation of the Java SE Platform, in anticipation of the removal of finalization from a future release of the Java SE Platform."*
+
+*"The Java programming language does not specify how soon a finalizer will be invoked, except to say that it will happen before the storage for the object is reused."*
+
+</Spec>
+
+Why it's being removed is easiest to see in a real run. `finalize()` here stores `this` into a static field, which is legal:
+
+<PredictOutput
+  id="ref-finalize"
+  src="jvm/garbage-collection/reference-types/FinalizeResurrection.java"
+  options={[
+    { text: "finalize() runs twice: once per time the Session becomes unreachable", why: "Object.finalize's Javadoc: it is never invoked more than once by a JVM for any given object." },
+    { text: "finalize() runs once on the Finalizer thread; saved = priya; the weak probe is cleared even though the object came back; after the second round, saved = null and finalize() doesn't run again", correct: true, why: "Weak references are cleared before finalization (the object 'becomes eligible for finalization' when they're cleared), so the probe stays cleared even though the object was resurrected. The second time, there is no second finalizer call." },
+    { text: "The weak probe still refers to priya, because finalize() made it reachable again", why: "The probe was cleared first, as WeakReference's contract says, and cleared references never come back." },
+    { text: "Nothing: finalization is disabled by default in JDK 21", why: "It's deprecated for removal but still enabled by default; --finalization=disabled turns it off (JEP 421)." }
+  ]}
+>
+
+What does `finalize()` print, what does `saved` hold, and is the weak probe cleared after the first round? What happens in the second round?
+
+</PredictOutput>
+
+One possible output. Each line is one reason finalization is gone:
+
+- **`finalize() runs … on thread Finalizer`.** A JVM thread you don't control runs your code, at a time you don't control.
+- **`saved = priya`.** The object was **resurrected**: an object the collector had found unreachable is reachable again.
+- **`weak probe cleared: true`.** The weak reference was cleared *before* the finalizer ran, so it no longer reflects reality. The `WeakReference` contract says so: when it clears the weak references, the collector *"will declare all of the formerly weakly-reachable objects to be finalizable"*.
+- **Second round, no output from `finalize()`.** Object's Javadoc: *"The finalize method is never invoked more than once by a Java virtual machine for any given object."* A resurrected object that is dropped again is reclaimed silently.
+
+JEP 421 (JDK 18) deprecated finalization **for removal**; `Object.finalize` has been `@Deprecated(since="9", forRemoval=true)` since then, and the JEP added `--finalization=disabled`. A real run with that flag:
+
+<CodeExample src="jvm/garbage-collection/reference-types/FinalizationDisabled.java" output />
+
+`finalize()` never ran. JEP 421: *"A JVM launched with --finalization=disabled will not run any finalizers — not even those declared within the JDK itself."* It's the way to test whether your application still depends on finalization before a future JDK disables it by default.
+
+### The modern way: try-with-resources, and a Cleaner as the safety net
+
+The first answer to "release a resource" is always explicit: `close()`, used with `try`-with-resources. A <Term id="cleaner">Cleaner</Term> (JDK 9) covers the case where someone forgets. It is built on phantom references and runs a cleaning action on its own thread:
+
+<CodeExample src="jvm/garbage-collection/reference-types/CleanerDemo.java" output />
+
+One possible output (the cleaner runs some time after the GC). Three cases:
+
+1. **`try`-with-resources:** `close()` calls `cleanable.clean()`, which runs the action **on the calling thread** (`main`), right away. A later automatic cleaning won't happen: the action runs at most once.
+2. **Forgotten `close()`:** once the `CoverImage` is phantom reachable, the cleaner's own thread (`Cleaner-0`) runs the action. The handle was released, late but surely.
+3. **`LeakyCoverImage`: nothing happens.** Handle 3 is still open after twenty GCs. Look at the registration: the lambda reads `this.handle`, so it captures `this`. The `Cleaner` holds the action strongly, the action holds the object, and the object can never become phantom reachable.
+
+The `Cleaner` Javadoc says exactly that:
+
+<Spec source={{ label: "Java SE 21 API: java.lang.ref.Cleaner", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Cleaner.html" }}>
+
+*"The cleaning action is a Runnable to be invoked at most once when the object has become phantom reachable unless it has already been explicitly cleaned. Note that the cleaning action must not refer to the object being registered. If so, the object will not become phantom reachable and the cleaning action will not be invoked automatically."*
+
+</Spec>
+
+The working pattern, as in `CoverImage`: a **static** `Cleaner` shared by the class (each `Cleaner.create()` starts a thread), and a **static nested** `State` class holding copies of exactly what cleanup needs (the handle number). No lambdas that mention fields, no inner classes (they capture the outer instance).
+
+<Mistake title="Using the object's fields in a method while its cleaner may run">
+
+A `Cleaner` doesn't care that a method of the object is still running. If a method copies `handle` into a local and keeps working with only the number, the object can become unreachable mid-method, and the cleaner can close the handle under it (the "reachability is not scope" effect from the references lesson). Library code ends such methods with `Reference.reachabilityFence(this)` in a `finally` block.
+
+</Mistake>
+
+<Recap>
+
+- `finalize()`: unknown thread, unknown time, resurrection, runs at most once; deprecated for removal since JDK 18 (JEP 421); `--finalization=disabled` turns it off.
+- `Cleaner`: explicit `clean()` (from `close()`) or automatic after the object is phantom reachable, at most once.
+- The cleaning action must not refer to the object: use a static nested state class, never a lambda that touches `this`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Reference processing in HotSpot: discovery and phases">
+
+<SpecVsImpl>
+<Spec source={{ label: "Java SE 21 API: package java.lang.ref (Notification)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html" }}>
+
+The specification says *what*: *"Some time after the garbage collector determines that the reachability of the referent has changed to the value corresponding to the type of the reference, it will clear the reference and add it to the associated queue."* It doesn't say how a collector finds the reference objects, in which order it treats the kinds, or how long "some time" is.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21): Serial, Parallel, G1" source={{ label: "referenceProcessor.cpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp" }}>
+
+Serial, Parallel and G1 share one `ReferenceProcessor`; ZGC and Shenandoah have their own (`zReferenceProcessor.cpp`, `shenandoahReferenceProcessor.cpp`) that run concurrently. The shared one works in two stages.
+
+**1. Discovery, during marking.** When the marking code meets a `Reference` object, it calls `discover_reference` instead of following the `referent` as a normal edge ([lines 931–995](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L931-L995)). The key lines (actual source, lines 949–969, trimmed):
+
+```cpp
+  // We only discover references whose referents are not (yet)
+  // known to be strongly reachable.
+  if (is_alive_non_header() != nullptr) {
+    // …
+    if (is_alive_non_header()->do_object_b(referent)) {
+      return false;  // referent is reachable
+    }
+  }
+  if (rt == REF_SOFT) {
+    // For soft refs we can decide now if these are not
+    // current candidates for clearing, in which case we
+    // can mark through them now, rather than delaying that
+    // to the reference-processing phase. …
+    if (!_current_soft_ref_policy->should_clear_reference(obj, _soft_ref_timestamp_clock)) {
+      return false;
+    }
+  }
+```
+
+Returning `false` means "not discovered: treat it as an ordinary object", so the referent gets marked through it. Otherwise the reference goes on a <Term id="reference-discovery">discovered</Term> list for its kind, chained through its `discovered` field.
+
+**2. Processing, after marking** (`process_discovered_references`, [lines 182–224](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L182-L224)), in three phases (`enum RefProcPhases`, [referenceProcessor.hpp, lines 201–206](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.hpp#L201-L206)):
+
+| Phase | What it does |
+|---|---|
+| `SoftWeakFinalRefsPhase` | For soft, then weak, then final references: if the referent turned out to be marked after all, **drop** the reference from the list; otherwise **clear** the referent and put the reference on the pending list (`process_discovered_list_work`, [lines 328–372](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L328-L372)). |
+| `KeepAliveFinalRefsPhase` | For objects with a `finalize()` method: mark them and everything they reach **alive** again, so the finalizer can run. (This is how resurrection is even possible.) |
+| `PhantomRefsPhase` | Phantom references last, after finalizable objects were kept alive: clear and pend those whose referents are still unmarked. |
+
+That order is the reachability ladder, implemented: weak references are decided before finalizers revive objects (the probe in Layer 6 was cleared although the object came back), and phantom references only after.
+
+</Impl>
+</SpecVsImpl>
+
+### Watching it in a real log
+
+`-Xlog:gc+phases+ref=debug` prints those phases for every collection. This program creates 1,000 soft references to fresh arrays, 2,000 weak references to arrays nothing else holds, 300 weak references to an object still in use, and 400 phantom references, then asks for one full GC:
+
+<CodeExample src="jvm/garbage-collection/reference-types/RefProcessingLog.java" output />
+
+One possible output (timings vary). The counters at the bottom are the interesting part, each read against the source above:
+
+- **`SoftReference Discovered: 0`.** None of the 1,000 soft references was even discovered: fresh, with lots of free heap, the policy said "don't clear", so the GC marked through them as if they were strong.
+- **`WeakReference Discovered: 2000 … Processed: 2000`.** Exactly our 2,000 weak references with dead referents, all cleared. The **300 weak references to `inUse`** don't appear at all: their referent was already marked when the GC reached them, so they weren't discovered.
+- **`PhantomReference Discovered: 401, Dropped: 1, Processed: 400`.** Our 400 were cleared and pended. The extra one is a JDK-internal phantom reference whose referent turned out to be alive.
+- **The phase lines** (`Notify Soft/WeakReferences`, `Notify and keep alive finalizable`, `Notify PhantomReferences`) are the three phases, with their time per worker thread. `FinalRef … skipped`: nothing in this program has a `finalize()` method.
+
+<Recap>
+
+- The spec only says references are cleared and enqueued "some time after" the reachability change; how is up to each collector.
+- HotSpot (Serial/Parallel/G1) **discovers** references during marking, skipping those whose referents are already marked and soft references the policy wants to keep, then **processes** them in three phases: soft/weak/final, keep finalizable objects alive, phantom.
+- `-Xlog:gc+phases+ref=debug` shows per-kind counts: discovered, dropped (referent alive after all), processed (cleared).
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="Under the hood: when exactly is a soft reference cleared?">
+
+The specification only encourages implementations to *"bias against clearing recently-created or recently-used soft references"*. The references lesson introduced HotSpot's answer, the `LRUMaxHeapPolicy` in `referencePolicy.cpp` (<LessonLink to="jvm/objects-inside-the-jvm/references-and-reachability" />, Layer 7). Here are the moving parts, and real runs that make each one visible. <Fidelity level="impl" label="HotSpot 21" />
+
+**1. Every soft reference has a timestamp.** `SoftReference` keeps a static `clock` (written by the collector) and a per-object `timestamp`, set from the clock in the constructor and refreshed by every successful `get()` (actual source, OpenJDK 21):
+
+<SourceExcerpt id="softreference-get" highlight="114,115" />
+
+**2. The allowed idle time scales with free memory.** With the C2 compiler present (the normal case), HotSpot uses `LRUMaxHeapPolicy`: at the start of a collection it computes *(max heap − heap used at the last GC) in MB × `SoftRefLRUPolicyMSPerMB`* ([referencePolicy.cpp, lines 60–72](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referencePolicy.cpp#L60-L72); the choice between policies is in [referenceProcessor.cpp, lines 64–69](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L64-L69)). A soft reference is cleared when `clock − timestamp` exceeds that (lines 74–87). The flag's default, 1000, is documented in the JDK 21 `java` manual: *"The default value is one second of lifetime per free megabyte in the heap."*
+
+**3. The clock only moves at collections.** It's advanced *after* each round of reference processing (`update_soft_ref_master_clock`, [referenceProcessor.cpp, lines 140–165](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L140-L165)), not continuously.
+
+### Run 1: `-XX:SoftRefLRUPolicyMSPerMB=0`
+
+Zero milliseconds per free MB: no idle time allowed. Two soft references; one is touched with `get()` before every GC:
+
+<PredictOutput
+  id="ref-soft-clock"
+  src="jvm/garbage-collection/reference-types/SoftRefClock.java"
+  options={[
+    { text: "Both cleared at the first GC: zero idle time is allowed", why: "Idle time is measured in clock ticks, and the clock still holds its startup value at the first GC: both references look 0 ms old, and 0 ≤ 0 keeps them." },
+    { text: "GC 1: both kept; GC 2 and 3: idle cleared, used kept", correct: true, why: "At GC 1 the clock still has the value both timestamps were set from, so both are '0 ms idle'. GC 1 advances the clock. At GC 2 the idle reference is older than the allowed 0 ms and is cleared; the used one got the current clock value from get() and is still at 0." },
+    { text: "All three GCs: both kept, because the heap is mostly empty", why: "With SoftRefLRUPolicyMSPerMB=0 the free heap doesn't matter: the allowance is 0 ms." },
+    { text: "GC 1: idle cleared, used kept", why: "Close, but at the first GC the clock hasn't moved since the references were created." }
+  ]}
+>
+
+With the allowance at 0 ms, after which GC is the idle reference cleared? And the one touched by `get()`?
+
+</PredictOutput>
+
+The verified output shows the clock lag. The policy compares against the clock as of the **previous** collection, so even with a zero allowance, every soft reference survives at least one collection after it was last used.
+
+### Run 2: `-XX:SoftRefLRUPolicyMSPerMB=10` in a 64 MB heap
+
+About 58 MB free × 10 ms = an allowance of about 580 ms. GCs at roughly 0, 200, 400 and 1,400 ms, then one more right away:
+
+<CodeExample src="jvm/garbage-collection/reference-types/SoftRefWindow.java" output />
+
+One possible output (times vary by a few milliseconds). The idle reference survived the GC at about 1,470 ms, although it had been idle for well over 580 ms by then. Why? At that collection, the clock still said "the GC at about 450 ms", so the idle time looked like about 450 ms. The GC moved the clock to about 1,470 ms, and **the next collection** saw roughly 1,470 ms of idleness and cleared it. The `used` reference, refreshed by `get()` every time, was never older than one GC.
+
+The same rule explains the default: with an 8 GB heap that's mostly free, a soft reference survives about 8,000 MB × 1 s, more than two hours, of not being used. That's why soft-reference caches tend to grow until the heap is nearly full, and then get emptied all at once by the last-ditch collection in Layer 3.
+
+### PhantomReference and `refersTo`: two version changes
+
+- **JDK 9: phantom references are cleared automatically.** Before, the collector enqueued a phantom reference *without* clearing it, and the referent's memory stayed until the program cleared the reference. [JDK-8071507](https://bugs.openjdk.org/browse/JDK-8071507), fixed in JDK 9: *"This proposes to make phantom references automatically-cleared reference as soft and weak references do."* (It was later backported to JDK 8 update releases, so current JDK 8 documentation shows the new wording too.) The `already cleared: true` lines in `PhantomCleanup` are this behavior. Old code that calls `clear()` on dequeued phantom references is harmless but no longer necessary.
+- **JDK 16: `refersTo`, and `isEnqueued` deprecated.** `Reference.refersTo(obj)` tests the referent without creating a strong reference (`get()` would). The same release deprecated `isEnqueued()`; its Javadoc says it *"was originally specified to test if a reference object has been cleared and enqueued but was never implemented to do this test"*.
+
+<Recap>
+
+- HotSpot clears a soft reference when `clock − timestamp` > (free MB at the last GC) × `SoftRefLRUPolicyMSPerMB`; `get()` refreshes the timestamp.
+- The clock moves only at collections, so a soft reference survives at least one collection after its last use, even with the flag at 0.
+- Phantom references are cleared automatically since JDK 9; `refersTo` exists since JDK 16.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Costs, trade-offs and mistakes">
+
+- **Soft references make poor caches.** Eviction is decided by the collector, not by your hit rate: entries survive for hours while memory is free (Layer 8), the heap runs nearly full, and then a last-ditch collection empties the whole cache at once, exactly when the service is under the most pressure. Real runs in Layer 3 showed both full GCs. A bounded cache (size or time limit, evicting least-recently-used entries) is predictable; use soft references only as a last line of defense.
+- **Reference objects cost GC work.** Every discovered reference is put on a list, revisited after marking, and possibly cleared and enqueued; the log counted them. Millions of `WeakReference`s (for example, a huge `WeakHashMap`) add measurable time to collections.
+- **Weak and phantom notifications are not prompt.** They happen after a collection finds the object, and a young collection only looks at young objects. An old object can stay "alive" for a long time if old-generation collections are rare. Never rely on a `Cleaner` to release something scarce on time: close it.
+- **One `Cleaner` per library, not per object.** Each `Cleaner.create()` starts a daemon thread.
+- **Cleaning actions run on another thread.** They must be quick, must not block, and must be safe to run concurrently with other cleaning actions (the `Cleaner` Javadoc asks for all three).
+- **Keep the reference objects reachable,** or they're never enqueued (`PhantomCleanup` leaked handle 3).
+
+| Need | Use | Not |
+|---|---|---|
+| Release a resource | `try`-with-resources / `close()` | `finalize()`, or a `Cleaner` alone |
+| Safety net for a forgotten `close()` | `Cleaner` with a static state class | a lambda that touches `this` |
+| Cache with predictable memory | A bounded cache | `SoftReference` |
+| Metadata attached to objects you don't own, gone when they are | `WeakHashMap` (values must not refer to keys) | `HashMap` |
+| "Is it collected yet?" in tests or tools | `refersTo(null)` | `get() == null`, `isEnqueued()` |
+
+<Recap>
+
+- Soft caches are unpredictable; reference objects add GC work; notifications come late.
+- Explicit close first, `Cleaner` as a safety net, finalization never.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Where you'll use this">
+
+<Scenario title="Gowtham's design">
+
+Gowtham's final design has no `finalize()` and almost no soft references. Decoded covers live in a bounded cache with a size limit. Each `CoverImage` implements `AutoCloseable`; the cache closes images it evicts, and request code uses `try`-with-resources. A single static `Cleaner` registers a static `NativeHandle` state object per image, as the safety net. In code review, he catches a colleague's `CLEANER.register(this, () -> lib.free(this.ptr))` and points at the `Cleaner` Javadoc: the lambda captures `this`, so it would never run. And to test the safety net, he runs the service once with `--finalization=disabled` to prove nothing still depends on the old finalizer.
+
+</Scenario>
+
+- **Libraries you already use:** direct `ByteBuffer`s free native memory through a JDK-internal cleaner (<LessonLink to="jvm/runtime-data-areas/code-cache-and-direct-memory" />); `WeakHashMap` and `ThreadLocal`'s map use weak references; JFR and heap analyzers let you exclude weak and soft paths when looking for leaks (<LessonLink to="jvm/garbage-collection/memory-leaks-in-a-gcd-language" />).
+- **GC tuning:** `-Xlog:gc+phases+ref=debug` when reference processing shows up in pause times; `SoftRefLRUPolicyMSPerMB` when soft caches crowd the heap.
+- **Collectors:** <LessonLink to="jvm/garbage-collection/zgc-and-low-latency-collection" /> processes references concurrently, with its own reference processor.
+
+<Preview to="collections/other-maps/weakhashmap">
+
+The Collections module's `WeakHashMap` lesson opens up the map built on this lesson's mechanism: entries that are weak references to their keys, a private reference queue, and `expungeStaleEntries` removing what the collector cleared.
+
+</Preview>
+
+### Check your understanding
+
+<Quiz
+  id="ref-ladder-quiz"
+  options={[
+    { text: "Yes: weak references are cleared at the first GC after the last strong reference is gone", why: "Only once the object is weakly reachable, and with an uncleared soft reference it's still softly reachable." },
+    { text: "No: the Book is still softly reachable, so it isn't weakly reachable, and the weak reference stays", correct: true, why: "Weakly reachable means neither strongly nor softly reachable. The real fixture run printed soft=kept weak=kept after book = null and a GC with plenty of memory." },
+    { text: "No: weak references are only cleared under memory pressure", why: "That's soft references. Without a soft reference, the first GC cleared the weak one (second preset)." },
+    { text: "Yes, and the soft reference is cleared too", why: "With memory plentiful and the reference fresh, HotSpot's policy keeps it." }
+  ]}
+>
+
+A Book has a soft and a weak reference. You drop the last strong reference and call `System.gc()` with lots of free heap. Is the weak reference cleared?
+
+</Quiz>
+
+<Quiz
+  id="ref-cleaner-bug"
+  options={[
+    { text: "Nothing: the Cleaner runs the action after the Connection becomes unreachable", why: "It never becomes phantom reachable: the action refers to it." },
+    { text: "The lambda reads this.socket, so it captures this. The Cleaner holds the action, the action holds the Connection, so the Connection never becomes phantom reachable and the action never runs automatically", correct: true, why: "The Cleaner Javadoc: the cleaning action must not refer to the object being registered. CleanerDemo's LeakyCoverImage kept its handle open after twenty GCs. Fix: a static nested State class holding only the socket." },
+    { text: "Cleaner.create() must be called once per object", why: "The opposite: one shared Cleaner; each create() starts a thread." },
+    { text: "register() must be called after the constructor returns", why: "Registering in the constructor is the documented pattern (see CleaningExample in the Javadoc)." }
+  ]}
+>
+
+Spot the bug:
+
+```java
+class Connection implements AutoCloseable {
+    private static final Cleaner CLEANER = Cleaner.create();
+    private final Socket socket;
+    private final Cleaner.Cleanable cleanable;
+
+    Connection(Socket s) {
+        this.socket = s;
+        this.cleanable = CLEANER.register(this, () -> closeQuietly(this.socket));
+    }
+    public void close() { cleanable.clean(); }
+}
+```
+
+</Quiz>
+
+<Quiz
+  id="ref-phantom-quiz"
+  options={[
+    { text: "To read the object's fields one last time before it is reclaimed", why: "A phantom reference's get() always returns null; the referent can never be retrieved." },
+    { text: "To learn, through its queue, that the object can be reclaimed, and run cleanup using data stored elsewhere (for example in a subclass of the reference)", correct: true, why: "That's what PhantomCleanup and Cleaner do: the reference carries a copy of the handle, not the object." },
+    { text: "To keep the object alive until the program calls clear()", why: "That was the pre-JDK 9 behavior; since JDK 9 the collector clears phantom references automatically." },
+    { text: "To make the object eligible for finalization", why: "Phantom references are processed after finalization; they're the replacement for it." }
+  ]}
+>
+
+What is a phantom reference for?
+
+</Quiz>
+
+<Quiz
+  id="ref-soft-policy-quiz"
+  options={[
+    { text: "About 4 seconds: the default is 1000 ms per MB of free heap", why: "Per MB, not total: 4,000 MB free × 1 s per MB is about 4,000 seconds." },
+    { text: "Until the next GC", why: "That's how a weak reference behaves, not a soft one." },
+    { text: "Roughly 4,000 seconds (over an hour) of not being used, measured in the GC clock, so actually until the first GC after that", correct: true, why: "LRUMaxHeapPolicy: idle allowance = free MB at the last GC × SoftRefLRUPolicyMSPerMB. The clock moves at collections, so clearing happens at the first GC that sees the age above the allowance, as SoftRefWindow showed." },
+    { text: "Forever, until OutOfMemoryError", why: "The guarantee before OOM is the upper bound; HotSpot's LRU policy clears idle references much earlier." }
+  ]}
+>
+
+A service runs on HotSpot 21 with a 6 GB heap, about 4 GB free after collections, default flags. How long can a soft reference sit unused before a GC may clear it?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Explain soft, weak and phantom references. When is each cleared, and what is each used for?" level="Senior" followUp="Why might a weak reference not be cleared by a collection even though no strong reference to its referent exists?">
+
+All three are reference objects whose link to the referent doesn't count as a strong reference. A **soft** reference is cleared at the collector's discretion in response to memory demand, and all soft references to softly reachable objects are guaranteed cleared before `OutOfMemoryError`; HotSpot uses an LRU policy (idle time vs free heap × `SoftRefLRUPolicyMSPerMB`). It's meant for memory-sensitive caches, though bounded caches are usually better. A **weak** reference is cleared atomically, together with all weak references to that object, as soon as the collector determines the object is weakly reachable; it's used for canonicalizing maps and `WeakHashMap` keys. A **phantom** reference always returns `null` from `get()`; it is enqueued after the referent may be reclaimed (and, since JDK 9, cleared automatically), and it's used for post-mortem cleanup, which `Cleaner` packages up. Any of them can be registered with a `ReferenceQueue` to be notified; the reference object itself must stay reachable or it's never enqueued. Follow-up: the object may still be **softly** reachable (a soft reference that the policy keeps makes it stronger than weakly reachable), or the collection may not have examined it: a young collection doesn't determine anything about old-generation objects.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why was finalize() deprecated for removal, and what do you use instead?" level="Mid" followUp="What's the most common mistake when converting a finalizer to a Cleaner?">
+
+Finalizers run on an unspecified thread after an unspecified delay (possibly never, if the collector doesn't run), can resurrect the object, run at most once, slow down allocation and collection of every object with a finalizer, and make resource release depend on GC timing. JEP 421 deprecated finalization for removal in JDK 18; `--finalization=disabled` lets you test without it. Instead: make the class `AutoCloseable` and release resources in `close()`, used with `try`-with-resources. If you need a safety net for forgotten closes, register a cleaning action with a shared static `Cleaner`; `close()` calls `cleanable.clean()`, so the action runs at most once either way. Follow-up: a cleaning action that refers to the object, typically a lambda that reads `this.field` or an inner class. Then the object can never become phantom reachable and the action never runs; the fix is a static nested state class holding copies of what cleanup needs. A close second: methods that use the native resource via a copied handle after the last use of `this`, which needs `Reference.reachabilityFence(this)`.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the clock">
+
+Without running anything, predict the output of `SoftRefClock` if you change the loop to run **five** GCs, and the `used.get()` line is removed, so neither reference is ever touched. Then explain, using `referencePolicy.cpp`'s rule, why the first collection can't clear either of them even with `-XX:SoftRefLRUPolicyMSPerMB=0`.
+
+<Hint n={1}>The allowance is 0 ms. What is `clock − timestamp` for a reference created before the first GC, at that first GC?</Hint>
+
+<Hint n={2}>When does the clock move: during the collection's discovery, or after its reference processing? Compare with the `idle` reference in the verified output.</Hint>
+
+<Solution>
+
+Both references then behave exactly like `idle` in the first run: **kept after GC 1, cleared after GC 2, 3, 4 and 5**. Here is that variant, run for real:
+
+<CodeExample src="jvm/garbage-collection/reference-types/SoftRefClockUntouched.java" output />
+
+Why: At GC 1, the clock still holds the value it had when both references were created, so `clock − timestamp = 0`, and the rule clears only when the interval is greater than the allowance (`interval <= _max_interval` keeps it; 0 ≤ 0). GC 1 then advances the clock (`update_soft_ref_master_clock` runs after processing). At GC 2, the interval is the time since the first clock value, more than 0 ms, so both are cleared. The verified `SoftRefClock` output shows this for `idle` (`after GC 1: idle kept`, `after GC 2: idle cleared`), while `used`, refreshed by `get()` before every GC, stayed `kept` all three times.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`CLEANER.register(this, new State(handle));   // in CoverImage's constructor`}>
+
+1. **API:** `Cleaner.register` creates a `Cleanable` (in OpenJDK, a phantom reference to the `CoverImage`) holding the `State` action, and keeps it in the cleaner's own list, so the reference object stays reachable.
+2. **Graph:** the cleaner → `Cleanable` (strong) → `State` (strong) → only an `int`. The `Cleanable` → `CoverImage` link is phantom: it doesn't keep the image alive.
+3. **Use:** while code holds the image, it's strongly reachable; `close()` → `clean()` runs `State.run()` on the caller's thread and unregisters it.
+4. **Forgotten close:** the image becomes unreachable except through the phantom reference. A collection discovers it (HotSpot: `discover_reference` during marking) and, in the phantom phase, clears it and puts it on the pending list.
+5. **Delivery:** the "Reference Handler" thread enqueues it on the cleaner's queue; the cleaner's thread (`Cleaner-0`) removes it and runs `State.run()` at most once; the handle is released.
+6. **Reclaim:** nothing refers to the image any more; its memory is reused. Had `State` referred to the image (a lambda using `this`), step 4 would never happen.
+
+</TraceThisLine>
+
+<Summary>
+
+- **Soft** references are cleared in response to memory demand (all before `OutOfMemoryError`); **weak** references are cleared atomically once the object is weakly reachable; **phantom** references never return the referent and are enqueued (and, since JDK 9, cleared) once it can be reclaimed.
+- An object is as alive as its **strongest** path: a kept soft reference holds the weak and phantom references in place. One HotSpot collection can then clear soft, weak and phantom references in order.
+- A **ReferenceQueue** delivers cleared references via the "Reference Handler" thread; a reference object that becomes unreachable is never enqueued.
+- **`Cleaner`** replaces **`finalize()`** (deprecated for removal since JDK 18, JEP 421; `--finalization=disabled`): static cleaner, static state class, explicit `close()` first. A cleaning action that refers to the object never runs.
+- HotSpot (Serial/Parallel/G1) **discovers** references during marking and processes them in three phases (soft/weak/final, keep finalizable alive, phantom). Soft references follow an LRU rule: idle time vs free MB × `SoftRefLRUPolicyMSPerMB`, with a clock that moves only at collections.
+
+</Summary>
+
+</Layer>

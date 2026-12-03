@@ -67,7 +67,7 @@ One possible output. Three things to see before Layer 3 explains every field:
 
 - **Every GC pause is a safepoint.** Each `Pause Young` is followed by a `Safepoint "G1CollectForAllocation"` line, and `Pause Full` by `"G1CollectFull"`.
 - **Not every safepoint is a GC.** `Thread.getAllStackTraces()` caused `Safepoint "ThreadDump"`: to read a thread's stack consistently, the thread must stand still too.
-- **Reaching the safepoint took a few microseconds** (`Reaching safepoint: 1875 ns`), and the work took a few hundred (`At safepoint: 525875 ns`, about half a millisecond, for the first young GC).
+- **Reaching the safepoint took a few microseconds** (the `Reaching safepoint` value, in nanoseconds), while the work of the first young GC took a few hundred microseconds (`At safepoint`). The exact numbers change on every run; that ratio is typical.
 
 <Recap>
 
@@ -81,11 +81,19 @@ One possible output. Three things to see before Layer 3 explains every field:
 
 <Layer n={3} title="What you can see: the safepoint log and latency percentiles">
 
-You don't write safepoints; the JIT compiler and the interpreter put the checks in your code. What you can do is observe them. With `-Xlog:safepoint` (or `-Xlog:safepoint:file=safepoint.log`), HotSpot 21 prints one line per safepoint. Take the young GC line from `SafepointLog`:
+You don't write safepoints; the JIT compiler and the interpreter put the checks in your code. What you can do is observe them. With `-Xlog:safepoint` (or `-Xlog:safepoint:file=safepoint.log`), HotSpot 21 prints one line per safepoint. Look again at the first `Safepoint "G1CollectForAllocation"` line in the `SafepointLog` output in Layer 2. Its fields, in the order HotSpot prints them (Layer 8 shows the format string in the source), mark consecutive moments of one pause:
+
+<Figure caption="Conceptual timeline of one safepoint, HotSpot 21. Each field of the -Xlog:safepoint line is the time between two consecutive moments; Total is from the first to the last. Not to scale: in the SafepointLog run, Reaching was a few microseconds and At safepoint a few hundred.">
 
 ```text
-[safepoint] Safepoint "G1CollectForAllocation", Time since last: 32925250 ns, Reaching safepoint: 1875 ns, Cleanup: 1500 ns, At safepoint: 525875 ns, Leaving safepoint: 3292 ns, Total: 532542 ns
+ app running ──▶│ begin            │ all threads    │ cleanup │ operation │ threads
+                │ (polls armed)    │ stopped        │ done    │ done      │ released
+                ├──── Reaching ────┼─── Cleanup ────┼── At safepoint ─────┼─ Leaving ─┤
+                ├──────────────────────────── Total ─────────────────────────────────┤
+ ◀── Time since last ──┘  (since the previous safepoint ended)
 ```
+
+</Figure>
 
 | Field | Meaning |
 |---|---|
@@ -97,7 +105,7 @@ You don't write safepoints; the JIT compiler and the interpreter put the checks 
 | `Leaving safepoint` | Releasing the threads. |
 | `Total` | The whole pause as the application experienced it. |
 
-These are all wall-clock times, and all of them are paid by **every** Java thread: during those 532 µs, no Java code ran anywhere in the process.
+These are all wall-clock times, and all of them are paid by **every** Java thread: for the whole `Total` (a few hundred microseconds for that young GC), no Java code ran anywhere in the process.
 
 ### What a pause looks like from a request's point of view
 
@@ -127,9 +135,11 @@ One possible output (latencies depend on the machine and on what else is running
 <Layer n={4} title="Inside: what the specification says, and what HotSpot builds">
 
 <SpecVsImpl>
-<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap and Chapter 2 introduction", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
+<Spec source={{ label: "JVMS (Java SE 21) §2.5.3 and Chapter 2 introduction; JLS (Java SE 21) §12.6", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
 
-The JVM specification requires a garbage collector and leaves *"the garbage-collection algorithm used"* to the implementor. It never mentions pauses, safepoints or stopping threads. Whether a JVM stops all threads, some threads, or none (some research and commercial collectors avoid global pauses almost entirely) is an implementation choice. The Java language promises only that a program's behavior is as if the collector weren't there, apart from timing.
+The JVM specification requires a garbage collector and leaves *"the garbage-collection algorithm used"* to the implementor. It never mentions pauses, safepoints or stopping threads. Whether and how long a JVM stops its threads is an implementation choice.
+
+The language side is about reachability, not timing. The JLS defines *"A reachable object is any object that can be accessed in any potential continuing computation from any live thread"* (§12.6.1), and its finalization rules describe storage being reclaimed once the collector has found objects unreachable: *"If the automatic storage manager later finds that the objects are unreachable, then their storage can be reclaimed"* (§12.6) ([JLS §12.6](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.6)). Reference objects (`java.lang.ref`) even make collection observable, but nothing in the specifications says *when* collection happens or how long it takes.
 
 </Spec>
 <Impl version="HotSpot (OpenJDK 21)" source={{ label: "safepoint.cpp (jdk-21.0.11-ga): SafepointSynchronize::begin / arm_safepoint", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/safepoint.cpp#L296-L351" }}>
@@ -190,7 +200,7 @@ So time to safepoint is decided by the **running** threads: how long until each 
 
 <Layer n={5} title="Step by step: one young GC pause, as every thread lives it">
 
-Take the first young GC of `SafepointLog`: G1, `Safepoint "G1CollectForAllocation"`, total 532 µs. Follow it from the allocation that triggers it to the moment the threads run again.
+Take the first young GC of `SafepointLog`: G1, `Safepoint "G1CollectForAllocation"`, a total of a few hundred microseconds in the run shown. Follow it from the allocation that triggers it to the moment the threads run again.
 
 <Steps>
 <Step title="1. An allocation doesn't fit">
@@ -205,24 +215,31 @@ Take the first young GC of `SafepointLog`: G1, `Safepoint "G1CollectForAllocatio
 </Step>
 <Step title="3. Waiting for the last thread: time to safepoint">
 
-**What:** `synchronize_threads` loops until every thread is safe: running threads stop at their next poll, threads in native code or blocked are counted as safe immediately. **Why:** the GC is about to move objects; a single thread still running could read or write a moved object. **What changed:** one by one, threads park themselves. **Notice:** here it took 1,875 ns: everyone was close to a poll. This is the `Reaching safepoint` field, and it is decided entirely by the slowest thread.
+**What:** `synchronize_threads` loops until every thread is safe: running threads stop at their next poll, threads in native code or blocked are counted as safe immediately. **Why:** the GC is about to move objects; a single thread still running could read or write a moved object. **What changed:** one by one, threads park themselves. **Notice:** in the run shown it took a few microseconds: everyone was close to a poll. This is the `Reaching safepoint` field, and it is decided entirely by the slowest thread.
 
 </Step>
 <Step title="4. At the safepoint: the GC does its work">
 
-**What:** with every Java thread stopped, G1's worker threads evacuate the live objects out of eden into survivor regions and update every reference to them, using the threads' oop maps to find references on their stacks. **Why:** this is the part that needs a frozen heap. **What changed:** eden is empty; survivors have new addresses; every reference points to the new copies. **Notice:** 525,875 ns, the bulk of the pause, matches the `Pause Young … 0.495ms` line of `-Xlog:gc` (the two logs measure slightly different intervals, so they never match exactly).
+**What:** with every Java thread stopped, G1's worker threads evacuate the live objects out of eden into survivor regions and update every reference to them, using the threads' oop maps to find references on their stacks. **Why:** this is the part that needs a frozen heap. **What changed:** eden is empty; survivors have new addresses; every reference points to the new copies. **Notice:** this is the bulk of the pause, a few hundred microseconds, and it is close to the duration on the `Pause Young` line just above it in the output (the two logs measure slightly different intervals, so they never match exactly).
 
 </Step>
 <Step title="5. Leaving: disarm, release, resume">
 
-**What:** `SafepointSynchronize::end()` disarms the polls and wakes the threads; `main` gets its `Book`, allocated in a fresh TLAB in a fresh eden region. **Why:** the heap is consistent again. **What changed:** the safepoint state is "not synchronized"; `Time since last` starts counting again. **Notice:** from `main`'s point of view, `new Book(…)` took 532 µs instead of a few nanoseconds. Every other Java thread lost the same 532 µs at whatever line it was on, even if it allocated nothing.
+**What:** `SafepointSynchronize::end()` disarms the polls and wakes the threads; `main` gets its `Book`, allocated in a fresh TLAB in a fresh eden region. **Why:** the heap is consistent again. **What changed:** the safepoint state is "not synchronized"; `Time since last` starts counting again. **Notice:** from `main`'s point of view, `new Book(…)` took the whole `Total`, a few hundred microseconds, instead of a few nanoseconds. Every other Java thread lost the same time at whatever line it was on, even if it allocated nothing.
 
 </Step>
 </Steps>
 
 <WhatIf q="one thread is in a long loop that never polls?">
 
-C2, HotSpot's optimizing JIT compiler, removes the poll from the back-edge of a **counted loop** (a loop over an `int` index with a known bound, like `for (int i = 0; i < a.length; i++)`), because a poll on every iteration costs time in exactly the loops that matter most. Then a thread in such a loop over a huge array may not reach a poll until the loop ends. `SlowToSafepoint` makes a `worker` thread sum a 100-million-element `int[]` (tens of milliseconds per pass) while `main` calls `System.gc()` three times, and runs this in three configurations:
+C2, HotSpot's optimizing JIT compiler, removes the poll from the back-edge of a **counted loop** (a loop over an `int` index with a known bound, like `for (int i = 0; i < a.length; i++)`), because a poll on every iteration costs time in exactly the loops that matter most. In C2's loop optimizer, `IdealLoopTree::counted_loop` marks an int counted loop as not needing a safepoint when `LoopStripMiningIter` is 0 and removes its polls; a loop that isn't counted keeps one ([loopnode.cpp, lines 4083–4106](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/loopnode.cpp#L4083-L4106), HotSpot 21, implementation detail). Compare two loops:
+
+```java
+for (int i = 0; i < prices.length; i++) total += prices[i];   // counted: int index, known bound → poll removed (without strip mining)
+while (node != null) { total += node.price; node = node.next; } // not counted: C2 can't know how often it runs → keeps a poll
+```
+
+The first is the fast, dangerous kind. Then a thread in such a loop over a huge array may not reach a poll until the loop ends. `SlowToSafepoint` makes a `worker` thread sum a 100-million-element `int[]` (tens of milliseconds per pass) while `main` calls `System.gc()` three times, and runs this in three configurations:
 
 <CodeExample src="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency/SlowToSafepoint.java" output />
 
@@ -250,11 +267,11 @@ A thread blocked in a socket read is in native code (or blocked), so the VM thre
 
 Java code can't detect a safepoint directly: a pause looks exactly like the thread being slow for a while. That's the source of several mistakes.
 
-**Misconception 1: "The GC pause in the log is how long my requests waited."** A request waits for the **whole safepoint**: time to safepoint + the work + leaving. `-Xlog:gc`'s `Pause Young … 0.5ms` measures the GC's part. In `SlowToSafepoint` with Parallel defaults, the GC's own work was a few milliseconds and the pause was ten times that. Always check `-Xlog:safepoint` (or JFR's `jdk.SafepointBegin`/`jdk.SafepointStateSynchronization` events) when tail latency doesn't match the GC log.
+**Misconception 1: "The GC pause in the log is how long my requests waited."** A request waits for the **whole safepoint**: time to safepoint + the work + leaving. `-Xlog:gc`'s `Pause Young … 0.5ms` measures the GC's part. In `SlowToSafepoint` with Parallel defaults, the GC's own work was a few milliseconds and the pause was several times that, in this run. Always check `-Xlog:safepoint` (or JFR's `jdk.SafepointBegin`/`jdk.SafepointStateSynchronization` events) when tail latency doesn't match the GC log.
 
 **Misconception 2: "Only threads that allocate are paused."** Every Java thread is stopped, including one that only does arithmetic. In `SafepointLog` the ThreadDump stopped every thread although no GC was involved.
 
-**Misconception 3: "Only garbage collection stops the world."** HotSpot uses safepoints for other VM operations too: `Thread.getAllStackTraces()` / `jstack` (the `ThreadDump` above), some deoptimizations of JIT-compiled code, class redefinition by agents. Many former reasons were moved to cheaper per-thread **handshakes** in recent JDKs, which stop one thread at a time; global safepoints remain for operations that need everyone.
+**Misconception 3: "Only garbage collection stops the world."** HotSpot uses safepoints for other VM operations too: `Thread.getAllStackTraces()` / `jstack` (the `ThreadDump` above), class redefinition by agents (`RedefineClasses`), and more; both names are in HotSpot 21's list of VM operations ([vmOperation.hpp, lines 37–79](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/vmOperation.hpp#L37-L79)). Since JDK 10, HotSpot can also run an operation on individual threads with a thread-local **handshake** ([JEP 312](https://openjdk.org/jeps/312)): each thread is paused only while its own part runs, with no global safepoint. Several operations moved to handshakes; global safepoints remain for those that need everyone stopped (e.g. `ThreadDump`, `RedefineClasses`). <Fidelity level="impl" label="HotSpot 21" />
 
 **Misconception 4: "`System.nanoTime()` around my code measures my code."** It measures wall time, including any pause that happened in between. That's what `RequestLatency` exploits: its slowest request didn't do more work; it was frozen during a pause.
 
@@ -365,7 +382,25 @@ The two flags in the `SlowToSafepoint` experiment are C2 flags, both off by defa
 #endif
 ```
 
-"Strip mining" splits a counted loop into an inner loop of 1,000 iterations without a poll and an outer loop with one, so the poll costs almost nothing per iteration but is never more than 1,000 iterations away. Serial and Parallel, the collectors chosen for throughput, keep the poll-free loops. The flag tables printed in the neighbouring lessons show the result on JDK 21: `UseCountedLoopSafepoints = false` and `LoopStripMiningIter = 0` under `-XX:+UseSerialGC` (`GenerationFlags` in <LessonLink to="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split" />), `true` and `1000` under G1 (`G1Startup` in <LessonLink to="jvm/garbage-collection/g1" />); the `SlowToSafepoint` run above shows the Parallel case behaving like Serial.
+The removal itself happens in C2's loop optimizer, `IdealLoopTree::counted_loop` ([loopnode.cpp, lines 4083–4093](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/loopnode.cpp#L4083-L4093)):
+
+```cpp
+  if (_head->is_CountedLoop() ||
+      phase->is_counted_loop(_head, loop, T_INT)) {
+
+    if (LoopStripMiningIter == 0 || _head->as_CountedLoop()->is_strip_mined()) {
+      // Indicate we do not need a safepoint here
+      _has_sfpt = 1;
+    }
+
+    // Remove safepoints
+    bool keep_one_sfpt = !(_has_call || _has_sfpt);
+    remove_safepoints(phase, keep_one_sfpt);
+```
+
+With `LoopStripMiningIter == 0` (Serial's and Parallel's default) an int counted loop is marked as not needing a safepoint, so its polls are removed. With strip mining, the inner loop is likewise poll-free, but the poll survives in the outer loop that C2 builds around it.
+
+"Strip mining" splits a counted loop into an inner loop of 1,000 iterations without a poll and an outer loop with one, so the poll costs almost nothing per iteration but is never more than 1,000 iterations away. ZGC and Shenandoah switch on the same two flags in JDK 21 ([zArguments.cpp, lines 191–194](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/z/zArguments.cpp#L191-L194), [shenandoahArguments.cpp, lines 124–127](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shenandoah/shenandoahArguments.cpp#L124-L127)): every low-pause collector needs a bounded time to safepoint. Serial and Parallel, the collectors chosen for throughput, keep the poll-free loops. The flag tables printed in the neighbouring lessons show the result on JDK 21: `UseCountedLoopSafepoints = false` and `LoopStripMiningIter = 0` under `-XX:+UseSerialGC` (`GenerationFlags` in <LessonLink to="jvm/garbage-collection/generational-hypothesis-and-the-youngold-split" />), `true` and `1000` under G1 (`G1Startup` in <LessonLink to="jvm/garbage-collection/g1" />); the `SlowToSafepoint` run above shows the Parallel case behaving like Serial.
 
 <Recap>
 
@@ -388,15 +423,24 @@ Improving one usually costs another. `HeapSizeTriangle` runs the same workload (
 
 <CodeExample src="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency/HeapSizeTriangle.java" output />
 
-One possible output. With **160 MB** the live data barely fits: the collector runs constantly and the program spends most of the time paused (throughput around 10%). With **400 MB** there's more room, so throughput rises, but pauses are still long. With **1,600 MB** collections are rare and short, throughput is high, and the price is **footprint**: the process holds about ten times as much memory. The exact numbers vary between runs; the direction doesn't.
+One possible output. With **160 MB** the live data barely fits: the collector runs constantly and the program spends most of the time paused (throughput around 10%). With **400 MB** there's more room, so throughput rises, but pauses are still long. With **1,600 MB** collections are rare and short, throughput is high, and the price is **footprint**: the process holds about ten times as much memory. (The launcher sets `-Xms` equal to `-Xmx`, so the heap is committed up front; the last column is what `Runtime.totalMemory()` reports, slightly below `-Xmx`.) The exact numbers vary between runs; the direction doesn't.
 
 The collectors themselves sit at different corners by design. Parallel's goal is throughput: its default `GCTimeRatio` is 99, a target of 1/(1+99) = 1% of time in GC, and it does all its work in pauses. G1's default `GCTimeRatio` is 12, which the guide says *"results in a target with about 8% of the time to be spent in garbage collection"* ([ch. 8](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html)): it accepts more GC overhead (and runs some work concurrently) in exchange for a pause-time goal. ZGC goes further towards latency.
 
 ### Why rare pauses still hurt a web application
 
-A pause of 50 ms every few seconds affects a tiny fraction of requests, so why care? Because one user action usually needs many requests. If a page needs 20 backend calls and each call has a 1% chance of hitting a slow moment, the chance that the page avoids all of them is 0.99²⁰ ≈ 82%: **about 18% of page loads** wait for at least one slow call. The tail of each service becomes the typical experience of the user. That's why web teams watch p99 and p99.9, not averages, and why a collector's longest pause matters more than its total time for interactive services.
+A pause of 50 ms every few seconds affects a tiny fraction of requests, so why care? Because one user action usually needs many requests. If a page needs 20 backend calls and each call has a 1% chance of hitting a slow moment, the chance that the page avoids all of them is 0.99²⁰ ≈ 82%: **about 18% of page loads** wait for at least one slow call. The more calls, the worse:
 
-**Common mistakes.** Judging a collector by average pause or total GC time when the service's goal is tail latency (or the reverse, for batch jobs); ignoring time to safepoint; and "fixing" pauses with a smaller heap, which makes them more frequent and can push throughput off a cliff, as at 160 MB above.
+| Backend calls per page | Chance a page hits at least one slow call (1% each) |
+|---|---|
+| 1 | 1% |
+| 5 | 1 − 0.99⁵ ≈ 4.9% |
+| 20 | 1 − 0.99²⁰ ≈ 18.2% |
+| 100 | 1 − 0.99¹⁰⁰ ≈ 63.4% |
+
+ The tail of each service becomes the typical experience of the user. That's why web teams watch p99 and p99.9, not averages, and why a collector's longest pause matters more than its total time for interactive services.
+
+**Common mistakes.** Judging a collector by average pause or total GC time when the service's goal is tail latency (or the reverse, for batch jobs); ignoring time to safepoint; and "fixing" pauses with a smaller heap, which makes them longer and more expensive in total, as at 160 MB above (about 1.8 s of the 2 s paused, with a longest pause several times that of the biggest heap).
 
 <Recap>
 
@@ -520,7 +564,7 @@ Bookshelf's product page makes **20** backend calls in parallel and is slow if *
 
 - A **stop-the-world pause** stops every Java thread so the JVM can safely do work like moving objects. HotSpot stops threads only at **safepoints**, where it knows where each thread's references are.
 - The VM thread **arms** a per-thread poll; interpreted code polls at branches and returns, compiled code at returns and loop back-edges; threads in native code or blocked are already safe. A pause = **time to safepoint** + work + leaving; `-Xlog:safepoint` shows each part.
-- C2 drops polls from counted loops unless `UseCountedLoopSafepoints` is on; G1 enables it (strip mining every 1,000 iterations), Serial and Parallel don't. One long loop made every thread wait tens of milliseconds with Parallel, microseconds with G1.
+- C2 drops polls from counted loops unless `UseCountedLoopSafepoints` is on; G1, ZGC and Shenandoah enable it (strip mining every 1,000 iterations), Serial and Parallel don't. One long loop made every thread wait tens of milliseconds with Parallel, microseconds with G1.
 - Safepoints are also used for non-GC operations (thread dumps, for example).
 - Pauses barely affect the median but dominate **tail latency**, which fan-out turns into a common user experience. Collectors and heap sizes trade **throughput**, **latency** and **footprint**: you choose two corners at most.
 

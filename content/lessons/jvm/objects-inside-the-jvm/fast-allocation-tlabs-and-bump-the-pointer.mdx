@@ -8,6 +8,10 @@ Meera expected `new` to be expensive. In the heap lesson she learned that the he
 
 </Scenario>
 
+In the heap lesson the heap was one shared area. In <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does">What new really does</LessonLink>, taking memory is the step that runs before any constructor. This lesson is only about that step: how 200 threads can take memory from the same heap at the same time.
+
+You need it because almost every request creates objects. If each `new` had to take a turn on that one shared heap, the threads would wait even when the constructors themselves are small. The design that avoids the waiting is the subject of the guess below. Hold the guess until you have tried it.
+
 <ThinkFirst answer={<>
 They don't share it object by object. HotSpot hands each thread its own private chunk of the heap, a <strong>thread-local allocation buffer (TLAB)</strong>. Inside its own chunk, a thread creates an object by moving one pointer forward by the object's size: no lock, no other thread involved. Threads touch shared state only when their chunk runs out and they need a new one, which happens about once every 10,000–20,000 small objects (one 471 KB TLAB holds about 20,000 objects of 24 bytes). The heap is shared; the act of carving memory out of it is, almost always, private.
 </>}>
@@ -18,7 +22,7 @@ Before reading on, make a guess. If 200 threads all allocate from one shared hea
 
 ### The questions this lesson answers
 
-Earlier lessons told you *where* objects live (the heap) and *when* they may be reclaimed (when unreachable). The lesson <LessonLink to="jvm/objects-inside-the-jvm/what-new-really-does" /> follows one `new` from the bytecode to the constructor. This lesson zooms in on one step of it, **getting the memory**, and answers:
+Here is what that step has to answer. One name in the list: a TLAB is a thread-local allocation buffer, a private stretch of the heap that one thread allocates into. Layer 2 shows why that stretch exists.
 
 - Why must allocation be fast at all, and what's the fastest possible way to hand out memory?
 - What goes wrong when many threads use that fastest way on one shared area?
@@ -157,6 +161,12 @@ One possible output (the TLAB sizes can differ between runs). Read it line by li
 </Layer>
 
 <Layer n={4} title="Inside: what the spec leaves open, and what HotSpot builds">
+
+You have the shop picture. Each thread bumps a private pointer inside its own chunk, and threads share a pointer only when a chunk runs out. This part is what the specification promises about that, and then the real fields HotSpot stores for one chunk.
+
+The specification says the heap is shared, and that the heap's memory does not have to be one block. It does not say how a thread gets the bytes for the next object. That silence is why a TLAB can exist. A TLAB, a thread-local allocation buffer, is the private chunk.
+
+The next word in the source is a HeapWord. It is HotSpot's unit for a heap address. On a 64-bit JVM one HeapWord is 8 bytes. The fields you are about to see are the start, the free point, and the end of one thread's buffer.
 
 ### The specification says nothing about how
 
@@ -310,6 +320,10 @@ TLABs are invisible to the Java language, and that's the point: they're a pure s
 
 <Layer n={7} title="TLABs inside G1's heap">
 
+You know a TLAB is a private stretch of free heap, and that a very large object never goes into one. In the heap lesson those two places had names: eden, where new objects are allocated, and a humongous object, bigger than half a G1 region. This part puts the TLAB inside G1's regions, and says clearly that the specification does not require any of it.
+
+The next word is a filler object. When a thread gives a TLAB back, unused bytes remain at the end. A filler is a dummy object HotSpot writes into that gap, so a walk from one object to the next never steps into empty memory. The notes below say when that write happens.
+
 <SpecVsImpl>
 <Spec source={{ label: "JVMS (Java SE 21) Chapter 2 introduction", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html" }}>
 
@@ -348,6 +362,10 @@ Why does eden get emptied so cheaply that bump-the-pointer is possible again aft
 </Layer>
 
 <Layer n={8} title="Under the hood: the real source, the sizing rule and the real log">
+
+You have the four paths: a bump inside the TLAB, a refill when the TLAB is nearly done, an object allocated outside it, and a humongous object that never enters one. This part is the C++ and the machine code for the fast path, then the rule HotSpot uses to pick a TLAB's size, then a real log.
+
+Bump-the-pointer means the object is placed at the current top, and top moves forward by the object's size. Layer 2 drew that. Here it is a few lines that read top, add the size, and store top. No other thread writes that top.
 
 All source below is **actual source** from OpenJDK at tag `jdk-21.0.11-ga`, copied unchanged unless marked trimmed.
 

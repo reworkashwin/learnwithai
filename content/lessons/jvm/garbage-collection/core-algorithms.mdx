@@ -52,7 +52,7 @@ The vocabulary:
 - <Term id="fragmentation">Fragmentation</Term>: free memory split into pieces too small for the request at hand, even though their total is large enough.
 - <Term id="mark-compact">Mark-compact</Term>: mark, then **slide** live objects together so the free memory becomes one contiguous block.
 - A <Term id="forwarding-pointer">forwarding pointer</Term>: an object's new address, recorded with the object (in HotSpot, in its header) while the collector moves it, so references can be redirected.
-- <Term id="copying-collection">Copying collection</Term>: copy every reachable object into an empty space, then treat the whole old space as free.
+- <Term id="copying-collection">Copying collection</Term>: copy every reachable object into an empty space, then treat the whole old space as free. The version used here scans the copies with two pointers and is named after its inventor: Cheney's algorithm (C. J. Cheney, 1970).
 
 <Recap>
 
@@ -81,7 +81,7 @@ Now Parallel, the multi-threaded throughput collector:
 
 <CodeExample src="jvm/garbage-collection/core-algorithms/ParallelPhases.java" output />
 
-Different phase names, same family: *Marking Phase*, *Summary Phase* (compute where everything goes), *Adjust Roots*, *Compaction Phase*. Parallel's full GC is a parallel **mark-compact**; its young collections are parallel **copying**. (It also ran a young collection first for `System.gc()`.)
+Different phase names, same family: *Marking Phase*; *Summary Phase* (compute where everything goes); *Adjust Roots*, which rewrites only the roots, because Parallel fixes the references *inside* objects while it moves them (*"The compaction phase moves objects to their new location and updates all references in the object"*, [psParallelCompact.hpp L936–937](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psParallelCompact.hpp#L936-L937)); *Compaction Phase*; and *Post Compact*, clean-up such as updating the few objects that straddle a region boundary and were moved without their references updated (same comment, lines 939–944). Parallel's full GC is a parallel **mark-compact**; its young collections are parallel **copying**. (It also ran a young collection first for `System.gc()`.)
 
 And G1, the default:
 
@@ -89,17 +89,23 @@ And G1, the default:
 
 The young pause is G1's **evacuation** (copying live objects out of regions). The full collection is a parallel **mark-compact** in five phases: mark, prepare compaction, adjust pointers, compact, reset metadata.
 
+<Preview to="jvm/garbage-collection/g1">
+
+G1 divides the heap into equal-sized *regions* (you met them, and humongous objects, in the heap lesson). Which regions a pause evacuates, and how it finds references into them without scanning the whole heap, is the G1 lesson's subject.
+
+</Preview>
+
 ### Objects really move
 
-If collectors move objects, can a program see it? Not through normal Java: a reference is opaque. This experiment cheats on purpose, with `sun.misc.Unsafe` (an internal, unsupported API that real code should never use), to read the raw 32-bit value stored in an array slot that refers to a `Book`. With compressed references that value is an encoded address.
+If collectors move objects, can a program see it? Not through normal Java: a reference is opaque. This experiment cheats on purpose, with `sun.misc.Unsafe` (an internal, unsupported API that real code should never use), to read the raw 32-bit value stored in an array slot that refers to a `Book`. With compressed references that value is an encoded address. The program assumes compressed references (oops), HotSpot's default for heaps under 32 GB (<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />); with a bigger heap a slot holds a 64-bit address and this program would read only half of it.
 
 <PredictOutput
   id="gc3-moves"
   src="jvm/garbage-collection/core-algorithms/ObjectsMove.java"
   options={[
     { text: "moved by the young GCs: false; moved by the full GC: false: objects never move in Java", why: "The Java language doesn't let you see addresses, but HotSpot's collectors do move objects. The raw reference value changed." },
-    { text: "moved by the young GCs: true; moved by the full GC: true; same title, same identity hash", correct: true, why: "Serial's young collection copied the Book out of eden; the full GC's compaction moved it again. Every reference (here the array slot) was updated, and the identity hash survives because it is stored in the object's header, not computed from the address." },
-    { text: "moved by both, but the identity hash changed", why: "System.identityHashCode is computed once and stored in the object's mark word; moving the object copies the header, so the hash stays the same." },
+    { text: "moved by the young GCs: true; moved by the full GC: true; same title, same identity hash", correct: true, why: "Serial's young collection copied the Book out of eden; the full GC's compaction moved it again. Every reference (here the array slot) was updated, and the identity hash stays the same, as Object.hashCode's contract requires; HotSpot keeps it in the object's header, not computed from the address." },
+    { text: "moved by both, but the identity hash changed", why: "The specification requires the identity hash to stay the same for the object's whole life. HotSpot computes it once and stores it in the object's mark word, so moving the object moves the hash with it." },
     { text: "a crash: the array slot points to the old address", why: "The collector rewrites every reference to a moved object: roots, fields, array elements. That's the adjust step." }
   ]}
 >
@@ -112,7 +118,7 @@ One possible output (the raw values differ on every run). Three facts in four li
 
 - **Young collections moved it** (copying), and **the full collection moved it again** (compaction).
 - **The array slot was updated each time**, so `SLOT[0]` still leads to the same `Book`, title intact.
-- **`System.identityHashCode` didn't change**: it's stored in the object's header the first time it's asked for (<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />), not derived from the address. That's why a moving collector and identity hash codes can coexist.
+- **`System.identityHashCode` didn't change.** The specification requires that: `System.identityHashCode` returns what `Object.hashCode` would, and `Object.hashCode`'s contract says *"Whenever it is invoked on the same object more than once during an execution of a Java application, the hashCode method must consistently return the same integer, provided no information used in equals comparisons on the object is modified."* ([Java SE 21 API: Object.hashCode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#hashCode())). HotSpot keeps that promise by storing the hash in the object's header the first time it's asked for <Fidelity level="impl" label="HotSpot 21" /> (<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout" />), so moving the object moves the hash with it.
 
 ### Which collector is running here?
 
@@ -125,7 +131,7 @@ On this machine `UseG1GC` is `true` and marked `{ergonomic}`: the JVM chose G1 i
 <Recap>
 
 - HotSpot 21: young collections **copy** (Serial, Parallel, G1); full collections **mark-compact** (Serial in 4 phases, Parallel, G1 in 5 phases).
-- Objects really move; references are rewritten; identity hash codes stay because they live in the header.
+- Objects really move; references are rewritten; identity hash codes stay the same, as the specification requires (HotSpot keeps them in the header).
 - `-Xlog:gc+phases` shows the phases; `-XX:+PrintFlagsFinal` shows which collector ergonomics picked.
 
 </Recap>
@@ -133,17 +139,6 @@ On this machine `UseG1GC` is `true` and marked `{ergonomic}`: the JVM chose G1 i
 </Layer>
 
 <Layer n={4} title="Inside: what each algorithm needs">
-
-Each algorithm needs a few data structures besides the objects themselves:
-
-| | Mark-sweep | Mark-compact (sliding) | Copying (Cheney) |
-|---|---|---|---|
-| Liveness | mark bit per object | mark bit per object | "has it been copied?" (a forwarding pointer) |
-| Free memory afterwards | a **free list** of chunks | one block above a **top** pointer | one block above a **free** pointer in the new space |
-| Moving | never | live objects slide toward the bottom, order kept | live objects copied to the other space, breadth-first order |
-| Bookkeeping while moving | none | a **forwarding address** per live object | a **forwarding pointer** left in each old copy; **scan** and **free** pointers |
-| Passes over the heap | mark + 1 sweep | mark + 3 (compute, adjust, move) | 1 (copying *is* the marking) |
-| Extra space | none | none | an empty space as big as the live data can get |
 
 <Figure caption="Teaching model of one heap after each algorithm, starting from the same 20-word heap where Tmp1, Tmp2 and Tmp3 are dead. Numbers are word addresses. Sweep leaves three 2-word holes; compaction leaves one 6-word block at the top; copying fills the bottom of the other space in breadth-first order and leaves the whole old space free.">
 
@@ -161,6 +156,17 @@ Every component in the picture:
 - **Free list (sweep):** three separate 2-word chunks. A request for 4 words fails, though 6 are free.
 - **Top / free pointer (compact, copying):** everything above it is free, so the next allocation is a bump, exactly like a TLAB.
 - **Order:** compaction keeps the original order (`Library, Dune, Herbert, Cart, Order`); copying produces breadth-first order from the roots (`Library`, then its fields `Dune` and `Cart`, then their fields `Herbert` and `Order`).
+
+In general, each algorithm needs a few data structures besides the objects themselves:
+
+| | Mark-sweep | Mark-compact (sliding) | Copying (Cheney) |
+|---|---|---|---|
+| Liveness | mark bit per object | mark bit per object | "has it been copied?" (a forwarding pointer) |
+| Free memory afterwards | a **free list** of chunks | one block above a **top** pointer | one block above a **free** pointer in the new space |
+| Moving | never | live objects slide toward the bottom, order kept | live objects copied to the other space, breadth-first order |
+| Bookkeeping while moving | none | a **forwarding address** per live object | a **forwarding pointer** left in each old copy; **scan** and **free** pointers |
+| Passes over the heap | mark + 1 sweep | mark + 3 (compute, adjust, move) | 1 (copying *is* the marking) |
+| Extra space | none | none | an empty space as big as the live data can get |
 
 ### How HotSpot 21's collectors map onto them
 
@@ -288,8 +294,8 @@ Pick **"Everything live: compaction moves nothing"**: every object's forwarding 
 Why may a collector move objects at all, when your program holds references to them? Because of the rules from the first lesson of this chapter:
 
 - **References are opaque.** Java code can copy, compare and follow a reference, never read it as a number. So when the collector rewrites every reference in phase 3 (or while scanning copies), no stale copy of the old address can exist anywhere the program could use it.
-- **Identity survives moving.** `==` compares references, and every reference to the object was rewritten to the same new address, so `a == b` is unaffected. `System.identityHashCode` is stored in the header once computed (`ObjectsMove` showed it unchanged after two moves).
-- **The header is reused while moving.** Compaction and copying write the forwarding address *into the mark word*. A mark word holding something worth keeping (an identity hash, or lock state) is saved aside first and restored afterwards: HotSpot's rule is `return (!is_unlocked() || !has_no_hash());` (`markWord::must_be_preserved`, [markWord.hpp L164–166](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L164-L166)), applied during marking by `MarkSweep::mark_object` ([markSweep.cpp L168–185](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/markSweep.cpp#L168-L185)).
+- **Identity survives moving.** `==` compares references, and every reference to the object was rewritten to the same new address, so `a == b` is unaffected. `System.identityHashCode` must stay the same for the object's life (the `Object.hashCode` contract), and HotSpot stores it in the header once computed <Fidelity level="impl" label="HotSpot 21" /> (`ObjectsMove` showed it unchanged after two moves).
+- **The header is reused while moving** <Fidelity level="impl" label="HotSpot 21" />. The forwarding address is written *into the mark word*, and the two kinds of moving handle the old mark word differently. **Copying** first copies the whole object, header included, so the copy keeps the original mark word and the *old* copy's mark word can simply be overwritten with the forwarding pointer (`old->forward_to(obj)` after `Copy::aligned_disjoint_words`, [defNewGeneration.cpp L947–957](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L947-L957)). **In-place compaction** overwrites the mark word of the object that is about to move, so a mark word holding something worth keeping (an identity hash, or lock state) is saved aside during marking and restored after the move: HotSpot's rule is `return (!is_unlocked() || !has_no_hash());` (`markWord::must_be_preserved`, [markWord.hpp L164–166](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/oops/markWord.hpp#L164-L166)), applied during marking by `MarkSweep::mark_object`, which calls `preserve_mark` ([markSweep.cpp L168–185](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/markSweep.cpp#L168-L185)); `restore_marks()` puts them back after phase 4 ([genMarkSweep.cpp L103](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/genMarkSweep.cpp#L103)).
 - **Native code is told objects move.** The JNI specification says *"the garbage collector must be able to move an object referred to by the native code"*, which is why native code holds objects through JNI handles that the collector updates, never through raw addresses.
 
 <Mistake title="Caching anything derived from an address">
@@ -313,12 +319,12 @@ Code that turns an object into a number through `Unsafe` (like `ObjectsMove`), o
 <SpecVsImpl>
 <Spec source={{ label: "JVMS (Java SE 21) §2.5.3 Heap", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3" }}>
 
-The specification doesn't mention sweeping, compacting or copying. It says the storage management technique *"may be chosen according to the implementor's system requirements"*, and even *"The memory for the heap does not need to be contiguous."* A JVM with a non-moving mark-sweep collector would be just as conforming as HotSpot. What the specification forbids is *observable* effects: a program can't detect a move except through unsupported APIs like `Unsafe`.
+The specification doesn't mention sweeping, compacting or copying. It says the storage management technique *"may be chosen according to the implementor's system requirements"*, and even *"The memory for the heap does not need to be contiguous."* A JVM with a non-moving mark-sweep collector would be just as conforming as HotSpot. The specification gives programs no way to observe an address, so a move can be detected only through unsupported APIs such as `Unsafe`.
 
 </Spec>
 <Impl version="HotSpot (OpenJDK 21)" source={{ label: "genMarkSweep.cpp (jdk-21.0.11-ga), invoke_at_safepoint", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/genMarkSweep.cpp#L89-L101" }}>
 
-Every HotSpot 21 collector moves objects, because bump-the-pointer allocation (TLABs) needs contiguous free space. The heart of Serial's full GC is four calls, in order (actual source, lines 89–101):
+Every HotSpot 21 collector that reclaims memory moves objects (Epsilon never reclaims, so it never moves), because bump-the-pointer allocation (TLABs) needs contiguous free space. The heart of Serial's full GC is four calls, in order (actual source, lines 89–101):
 
 ```cpp
   mark_sweep_phase1(clear_all_softrefs);
@@ -441,7 +447,7 @@ Compacting a nearly-full heap to win back a few holes near the bottom moves a lo
       }
 ```
 
-`ratio` comes from `MarkSweepDeadRatio` (5 by default for Serial: *"Percentage (0-100) of the old gen allowed as dead wood"*, [gc_globals.hpp L663–664](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L663-L664)), and every fourth full collection compacts fully (`MarkSweepAlwaysCompactCount` = 4). You saw both values in `CollectorFlags`' output. Dead runs near the bottom are turned into filler objects that are treated as live and not moved. It's a small, deliberate dose of mark-sweep inside a mark-compact collector: the trade-off of this lesson, tuned by a flag.
+`ratio` comes from `MarkSweepDeadRatio` (5 by default for Serial: *"Percentage (0-100) of the old gen allowed as dead wood"*, [gc_globals.hpp L663–664](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L663-L664)), and every fourth full collection compacts fully (`MarkSweepAlwaysCompactCount` = 4). You saw both values in `CollectorFlags`' output. Dead runs near the bottom are turned into filler objects that are treated as live and not moved. A worked number: in a 100 MB space, up to 5 MB of dead objects lying before the first live objects may stay in place during three full collections out of four; the fourth compacts everything. It's a small, deliberate dose of mark-sweep inside a mark-compact collector: the trade-off of this lesson, tuned by a flag.
 
 <DeepDive title="Parallel's 'summary phase' and the dense prefix">
 
@@ -487,13 +493,15 @@ One possible output (timings vary; compare their sizes). Mark-compact's cost has
 
 | | Mark-sweep | Mark-compact | Copying |
 |---|---|---|---|
-| Time | mark ∝ live, sweep ∝ heap | mark ∝ live, 3 walks ∝ heap, moves ∝ live | ∝ live only |
+| Time | mark ∝ live, sweep ∝ heap | mark ∝ live; phase 2 walk ∝ used heap; adjust and move ∝ live (they skip dead runs) | ∝ live only |
 | Space overhead | none (but fragments) | none | a reserve as big as the live data |
 | Fragmentation | yes | none | none |
 | Allocation afterwards | free-list search | bump-the-pointer | bump-the-pointer |
-| Locality | unchanged, scattered over time | original order kept | breadth-first: related objects end up close |
+| Locality | unchanged, scattered over time | original order kept | breadth-first: siblings end up adjacent, but a parent and its children can end up far apart |
 | References rewritten | no | all, to moved objects | all |
 | Best when | moving is impossible or too costly | most data is live (old objects) | most data is dead (young objects) |
+
+A note on the copying column's locality: that's Cheney's textbook order. HotSpot's parallel young collectors copy in a mostly depth-first order from work-stealing stacks <Fidelity level="impl" label="HotSpot 21" /> (Parallel's `push_depth` / `_claimed_stack_depth`, [psPromotionManager.hpp L84–106](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psPromotionManager.hpp#L84-L106)).
 
 The last row is the key to the next lesson: a young collection, where most objects are dead, copies; a full collection, where most objects are live, compacts.
 
@@ -511,7 +519,7 @@ A full collection's pause is dominated by live data and heap walks, not by garba
 
 <Recap>
 
-- Real run: marking follows live data, the address-order walks follow heap size (2 million dead objects still cost ~5.7 ms in phase 2), moving follows what moves.
+- Real run: marking follows live data, the address-order walks follow heap size (2 million dead objects still cost several ms in phase 2, about 10× the mark), moving follows what moves.
 - Copying ∝ live only but needs reserve space; compaction is space-free but walks the heap; sweeping fragments.
 - Young (mostly dead) → copying; old (mostly live) → compaction. Fragmentation survives in promotion buffers, humongous regions and TLAB tails.
 
@@ -566,7 +574,7 @@ Why are copying collections a good fit for the young generation?
   id="gc3-spot-the-bug"
   options={[
     { text: "Nothing: an object's address never changes once allocated", why: "HotSpot's collectors move objects in young collections and compactions; ObjectsMove showed it moving twice." },
-    { text: "The key is the object's address at registration time; after a moving collection the same Session has a different address, so lookups miss and entries leak", correct: true, why: "Use the object itself as the key in an IdentityHashMap (or a WeakHashMap if the entry shouldn't keep it alive), or give Session an explicit id. System.identityHashCode is stable; addresses are not." },
+    { text: "The key is the object's address at registration time; after a moving collection the same Session has a different address, so lookups miss and entries leak", correct: true, why: "Use the object itself as the key in an IdentityHashMap, or give Session an explicit id. System.identityHashCode is stable; addresses are not." },
     { text: "Unsafe.getLong is slower than a HashMap lookup", why: "Speed isn't the bug; correctness is." },
     { text: "The map should be a ConcurrentHashMap", why: "Thread safety is a separate issue. The keys are wrong even single-threaded." }
   ]}
@@ -622,7 +630,7 @@ Take the 20-word heap from Layer 4, but suppose `Cart` is garbage too (nothing r
 1. **Java:** a request for a collection (`System.gc` is best-effort by specification); HotSpot's `CollectedHeap::collect` runs, and for Serial that means a full collection.
 2. **Pause:** all Java threads are brought to a safepoint and stopped (the stop-the-world lesson explains how).
 3. **Phase 1, mark:** roots (thread stacks, class loader data, OopStorages) are traced; each reached object's mark word is set to "marked" and it's pushed on the marking stack; important mark words (identity hash, locks) are saved aside.
-4. **Phase 2, compute new addresses:** one walk over each space in address order; each live object gets a forwarding address in its mark word, non-moving ones keep their mark; up to `MarkSweepDeadRatio` dead wood may be left in place.
+4. **Phase 2, compute new addresses:** one walk over each space in address order; each live object gets a forwarding address in its mark word, non-moving ones get their normal, unmarked header back (`init_mark()`); up to `MarkSweepDeadRatio` dead wood may be left in place.
 5. **Phase 3, adjust pointers:** roots and every live object's reference fields are rewritten to their targets' forwarding addresses.
 6. **Phase 4, move:** live objects slide down to their new addresses; saved mark words are restored.
 7. **Result:** live objects packed at the bottom, one free block above them, bump-the-pointer allocation resumes; threads restart. `-Xlog:gc+phases` prints one line per phase with its time.

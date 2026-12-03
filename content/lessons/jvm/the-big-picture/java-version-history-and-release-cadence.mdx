@@ -8,6 +8,16 @@ Four people, four different ideas about what "Java" even is right now.
 
 </Scenario>
 
+Before you answer the meeting's question, three words in it need ordinary meanings. The rest of the lesson builds on them.
+
+A **release** is a published edition of Java, the way a textbook has editions. Some editions are looked after with security fixes for many years. Those are called long-term support, or LTS. The editions in between are current for about six months, and then the next edition replaces them.
+
+A feature that "doesn't compile" is often a **preview**. The compiler knows the feature, but it is switched off until you ask for it, and Java is allowed to change it or remove it later. It is finished enough to try. It is not yet a promise.
+
+And `void main()` with no class around it is a newer, shorter way to write a tiny program. A compiler that follows an older rulebook has never heard of that form, so it rejects the file. The compiler is not being difficult. It is reading the edition it was given.
+
+Now the question from the meeting is a real decision, not a vocabulary test.
+
 <ThinkFirst answer={<>
 Probably not. In practice, teams choose <strong>long-term support (LTS)</strong> releases for production, because they get security updates for years. Java 27 is a non-LTS release, supported only until the next release six months later. The blog feature that "doesn't compile" was likely a <strong>preview feature</strong>: available in a release but switched off unless you ask for it, and allowed to change or even disappear. This lesson explains how to read Java's versions so you can make that call yourself.
 </>}>
@@ -87,7 +97,7 @@ Before Java 9, versions were written `1.x`: Java 8 was internally "1.8", and upd
 
 <Layer n={4} title="Java's history in one table">
 
-You don't need to memorize dates. What helps is seeing **why** each major release mattered, because older code (and older tutorials) will show you how Java looked at the time.
+You can now read a version number such as `21.0.11`. The table below is the same idea across thirty years: which edition came when, and which of those editions companies stayed on. You do not need to memorize every row. What helps is seeing **why** each major release mattered, because older code and older tutorials still show you how Java looked at the time. Notice the rhythm. For a long time, releases waited until a headline feature was ready. From 2018, a release leaves every six months whether or not a headline feature is on board.
 
 | Year | Release | What it brought (new since the previous release in this table) |
 |---|---|---|
@@ -149,6 +159,8 @@ That's Rahul's mystery from Layer 1, solved: his tutorial was written for a newe
 </Layer>
 
 <Layer n={6} title="Preview features: real, complete, and allowed to disappear">
+
+The next paragraph is the official definition, quoted from the language rulebook. Read three phrases in it slowly: fully specified, fully implemented, and yet impermanent. Impermanent means Java is allowed to change the feature, or take it away, before it becomes a permanent part of the language. That is the whole idea of a preview. The quote is the precise version of what the meeting was worried about.
 
 <Spec source={{ label: "JLS (Java SE 21) §1.5 Preview Features", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-1.html#jls-1.5" }}>
 

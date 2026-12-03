@@ -1,0 +1,374 @@
+<Layer n={1} title="Four small instructions, and a machine that does not speak Java">
+
+<Scenario title="Priya's checkout total">
+
+Priya is pricing a cart on the Bookshelf floor. Twelve copies of a book, forty rupees each. Her method is one line, `return copies * price`, and the receipt says **480**. That number is right. She already knows, from the bytecode chapter, that `javac` turned the line into four instructions: `iload_0`, `iload_1`, `imul`, `ireturn`.
+
+A teammate shrugs and says, "The JVM just runs it." Priya stops on the word *runs*. Her laptop's processor has never heard of `imul`. Something between the class file and the processor has to carry out those four steps, remember which step it is on, and hand 480 back to `main`.
+
+</Scenario>
+
+You already know what those four instructions *mean*. `iload` copies a local onto the operand stack. `imul` multiplies the top two ints. `ireturn` hands the top value back to the caller. What you have not yet watched is the program that *performs* them, one after another, while the method is actually running.
+
+That program has a name, and this lesson earns it from the work it does. Until then, keep Priya's question in front of you: the class file holds a list of steps, and the CPU does not read class files.
+
+<ThinkFirst answer={<>
+The JVM keeps a finger on the current instruction. The specification calls that finger the thread's <strong>pc register</strong>: while a Java method is running, it holds the address of the instruction being executed. A program that follows that finger, does one instruction, then moves to the next, is an <strong>interpreter</strong>. HotSpot starts every method this way. Methods that run often may later be compiled to machine code; that is the next lesson.
+</>}>
+
+When `total` is running and the current step is `imul`, where does the JVM remember that `imul` is the step it is on?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A finger on a list of steps">
+
+<Analogy
+  title="A recipe card and a finger"
+  breaks={<>A kitchen finger points at a line of text. The JVM's pc register points at a bytecode address, and each instruction has a fixed size in bytes. Also, a cook may skip ahead when she can see the answer; the interpreter still performs every instruction the program counter lands on.</>}
+>
+
+Picture the four instructions as four lines on a card.
+
+A clerk puts a finger on line 1, does only that line, then moves the finger to line 2. The finger is the whole of his memory about *where he is*. The drawers and the stack of plates, from the operand-stack lesson, are his memory about *the values*.
+
+</Analogy>
+
+The finger is the thread's **pc register**. You met it in the runtime-data-areas chapter. While the method on the top of the stack is an ordinary Java method, that register holds the address of the instruction currently being executed. (JVMS §2.5: if the method is `native`, the pc register's value is undefined, because a native method has no bytecode to point at.)
+
+The clerk who reads the line under the finger, carries it out on the slots and the operand stack, then advances the finger, is the **<Term id="interpreter">interpreter</Term>**.
+
+Two launch modes matter here, and the Java 21 launcher spells them out:
+
+- **`-Xint`** runs the application in interpreted-only mode. Compilation to native code is disabled, and all bytecode is executed by the interpreter.
+- **`-Xmixed`** executes bytecode with the interpreter, except for hot methods, which are compiled to native code. This mode is on by default.
+
+<Fidelity level="impl" label="HotSpot, Java 21 launcher" /> Those two sentences are the launcher's own description of `-Xint` and `-Xmixed`. The specification never mentions either flag. A JVM is allowed to interpret every instruction, or to translate a method into machine code, as long as the results match the instruction set.
+
+<Recap>
+
+- The class file is a list of steps. The CPU does not read that list.
+- The pc register is the finger: the instruction currently being executed.
+- The interpreter performs one instruction, then moves the finger.
+- `-Xint` stays with the interpreter. The default, `-Xmixed`, may compile methods that run often.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Walk the checkout, then the same four steps many times">
+
+Here is Priya's method, compiled and run on JDK 21. The program prints 480. The bytecode of `total` is the walk we are about to do by hand.
+
+<CodeExample src="jvm/the-execution-engine/interpreter/ShelfPrice.java" output />
+
+<Bytecode src="jvm/the-execution-engine/interpreter/ShelfPrice.java" method="static int total" />
+
+`total` is a static method, so slot 0 is `copies` and slot 1 is `price`. There is no `this`. Call it as `total(12, 40)`.
+
+**Step 1. `iload_0` at offset 0.**
+
+- **What.** Copy the int in slot 0 onto the operand stack.
+- **Why.** `imul` does not name slots. It only sees the top of the stack, so the copy has to happen first.
+- **What changed.** The stack is `[12]`. Slot 0 still holds 12. The finger moves to offset 1.
+- **Notice.** A load copies. It does not empty the slot.
+
+**Step 2. `iload_1` at offset 1.**
+
+- **What.** Copy slot 1 onto the stack.
+- **Why.** Multiplication needs both numbers on the stack.
+- **What changed.** The stack is `[12, 40]`, with 40 on top. The finger moves to offset 2.
+- **Notice.** The slots are still `[12, 40]`. The stack holds a second pair of copies.
+
+**Step 3. `imul` at offset 2.**
+
+- **What.** Take the top two ints off the stack, multiply them, and push the product.
+- **Why.** This is the `*` Priya wrote. The instruction set gives `imul` its own opcode because the operand types live in the instruction, which is why there is an `imul` and an `iadd` and not one "multiply anything" opcode.
+- **What changed.** The stack is `[480]`. The finger moves to offset 3.
+- **Notice.** The specification's own picture of this shape of instruction is `iadd`: the two ints must already be on top, both are popped, and the result is pushed. `imul` is the multiply with that same shape. The product here is 12 × 40 = 480, which fits in an `int`.
+
+**Step 4. `ireturn` at offset 3.**
+
+- **What.** Pop the top int and complete the call, handing that int to the caller.
+- **Why.** `main` is waiting for the price. The frame of `total` has finished its work.
+- **What changed.** `total`'s frame is gone. The caller's operand stack receives 480. In `main`, the next instruction is `invokevirtual`, which prints that int. The receipt line is `480`.
+- **Notice.** Four instructions, each one byte, so the whole method is 4 bytes long. That length comes back in the next section's log.
+
+The same four instructions are the whole of the work inside a longer run. `HotLoopMixed` calls `total(i & 7, 40)` on every trip through a loop of 200,000. The low three bits of `i` cycle through 0, 1, 2, 3, 4, 5, 6, 7, and 200,000 divides evenly by 8, so each of those eight values appears 25,000 times. The added products are
+
+`(0 + 1 + 2 + 3 + 4 + 5 + 6 + 7) × 40 × 25,000 = 28 × 40 × 25,000 = 28,000,000`.
+
+The interpreter does not do that shortcut. It performs `iload_0`, `iload_1`, `imul`, `ireturn` on every call, and `main` adds the returned int into `s`. The printed total is the number the arithmetic predicts.
+
+<Bytecode src="jvm/the-execution-engine/interpreter/HotLoopMixed.java" method="public static void main" />
+
+Offset 4 in that `main` is `iload_2`, the start of the loop test. The `goto 4` at offset 25 jumps back there. Hold onto offset 4: the compilation log in the next section names it.
+
+<WhatIf q="the product does not fit in an int?">
+
+The interpreter still executes `imul`. It does not switch to a bigger type on its own. The operand-stack lesson already ran this case: `area(50000, 50000)` returns −1794967295, and `imul` does not throw. Priya's 480 is the small case of the same instruction.
+
+</WhatIf>
+
+<Recap>
+
+- `total(12, 40)` is four instructions and prints 480.
+- Each instruction copies, computes, or returns. The slots keep their values across a load.
+- A loop of 200,000 calls is the same four instructions, repeated. The sum is 28,000,000.
+- The loop in `main` begins at bytecode offset 4.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Ask the JVM to stay on the finger">
+
+You can now ask HotSpot which mode it used.
+
+The first run forces the interpreter with `-Xint`, and asks for a compilation message with `-XX:+PrintCompilation`. The Java 21 launcher says that option prints a message to the console every time a method is compiled. The filter keeps the numeric result, and any line that names this class.
+
+<CodeExample src="jvm/the-execution-engine/interpreter/HotLoopInterpreted.java" output />
+
+The output is the number `28000000` and nothing else. No line names `HotLoopInterpreted`. In interpreted-only mode the class's own methods are not compiled, so the launcher has no compilation message to print for them. The arithmetic still happens, instruction by instruction, and the result matches the sum from the previous section.
+
+The second run is the default mode. The filter keeps lines that name `HotLoopMixed`, and the final number. Timestamps and compile ids change from run to run. Read the method names and the number. Treat the other integers as "this run's bookkeeping."
+
+<CodeExample src="jvm/the-execution-engine/interpreter/HotLoopMixed.java" output />
+
+On this run, lines name `HotLoopMixed::total` and `HotLoopMixed::main`, and the last line is again `28000000`. Both modes printed the same total. The difference is the extra lines: in the default mode HotSpot compiled these methods as well as interpreting them.
+
+A few stable marks on those lines, checked against the `javap` listing:
+
+- `(4 bytes)` on `total` is the method's bytecode size. Offsets 0 through 3 are four bytes.
+- `(36 bytes)` on `main` is that method's bytecode size. Its last instruction, `return`, is at offset 35.
+- `@ 4` sits on a line for `main`, and a `%` sits on that same line. Offset 4 in the `javap` listing is `iload_2`, the instruction the `goto` jumps back to, so the log is naming a real place in the method. The next lesson reads the `%` and the small integers once the compilation levels have names.
+- `made not entrant` is printed on the earlier `total` line once a later line for `total` exists. The next lesson reads that phrase with the compilation levels. This lesson only needs the method's name.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> The wording of these log lines is HotSpot's. Another JVM, or a later JDK, can phrase them differently. The result `28000000` is the part the instruction set fixes.
+
+<Recap>
+
+- `-Xint` plus a compilation log prints the answer and no line for this class.
+- The default mode prints the same answer and also names `total` and `main` as compiled.
+- `(4 bytes)`, `(36 bytes)` and `@ 4` match the bytecode you already read.
+- The integers on the left of the log move between runs.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="The rulebook requires the results">
+
+The specification has to be strict about *what* `imul` does, and quiet about *who* does it. If the rulebook had said "you must use an interpreter," no JVM could compile a hot method. If it had said "you must compile," a tiny teaching JVM could not walk one instruction at a time. Priya's receipt only needs 480.
+
+JVMS Chapter 1 says it directly. To implement the JVM correctly, you need only read the class file format and correctly perform the operations specified there. The memory layout of run-time data areas, the garbage-collection algorithm, and any internal optimization of the instructions, "for example, translating them into machine code," are left to the implementor.
+
+So the interpreter is a legal way to perform the operations. Translating a method into machine code is also a legal way. Both have to leave the slots, the operand stack, and the returned value in the state the instruction definitions describe.
+
+The pc register is one of the things the rulebook does require. Each JVM thread has its own. When the current method is not native, the pc register contains the address of the JVM instruction currently being executed. That is the finger, specified as a fact about every thread, with the mechanism that moves it left open.
+
+<Recap>
+
+- The specification fixes the result of each instruction.
+- An interpreter and a compiler are both allowed, including inside one process.
+- Each thread has a pc register pointing at the current bytecode instruction, while the method has bytecode.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="HotSpot's interpreter is a table of tiny machine-code pieces">
+
+A beginner picture of an interpreter is a Java `switch`: read the opcode, and `case` your way to `imul`. HotSpot's usual interpreter is a step past that picture.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> At startup HotSpot generates a short fragment of machine code for each bytecode and stores the fragment's address in a dispatch table. There is one entry for every byte value, including byte values that are not defined as bytecodes. Executing `imul` means jumping to `imul`'s fragment. That fragment does the multiply on the interpreted frame, then jumps through the table again for whatever opcode the finger has moved to.
+
+This is why the interpreter can start a program immediately, with no wait for a compiler, and why a loop of 200,000 calls still shows up in the compilation log. Each bytecode pays for a jump through the table. A compiled method pays that cost once, up front, and then the CPU runs the multiply without looking the opcode up again. The next lesson is about that trade.
+
+The launcher already told you the policy: `-Xmixed` is the default, so the interpreter runs the method first, and hot methods are compiled. `-Xint` keeps every method on the table.
+
+<Recap>
+
+- HotSpot's usual interpreter is a generated machine-code fragment per bytecode, addressed by a table.
+- One instruction costs one trip through that table.
+- The default policy interprets first and compiles methods that run often.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Where the finger, the values, and the interpreter live">
+
+Three different memories are involved, and they were already in earlier chapters. This is how they meet during `total`.
+
+**The pc register** is per thread. Priya's `main` thread has one. While `total` is the current method, it addresses the current bytecode of `total`. When `ireturn` finishes, the caller's frame is restored and the caller's pc moves past the `invokestatic`, which is the rule you saw for a normal return: the invoker's pc is incremented past the invoke instruction, and the returned value is pushed on the invoker's operand stack.
+
+**The slots and the operand stack** live in `total`'s frame, on that thread's JVM stack. `iload_0` reads a slot. `imul` pops and pushes the operand stack. Nothing in those four instructions allocates an object, so the heap is quiet for this particular call.
+
+**The interpreter's own machine code** is not Java bytecode, and it is not the heap. The Java 21 launcher, describing the non-method part of the code cache, lists "compiler buffers and the bytecode interpreter" as code that stays in the code cache. The fragments from the previous section are that interpreter. Your method's bytecode stays in the class's metadata. The interpreter is the machinery that reads it.
+
+<Fidelity level="model" /> "Finger, drawers, plates" is a teaching picture of the pc, the slots, and the operand stack. The specification requires the pc and the frame's behavior. HotSpot's dispatch table and the code-cache placement are implementation.
+
+<Recap>
+
+- One thread, one pc, one current method.
+- `total`'s values live in its frame. This call does not touch the heap.
+- The interpreter's machine code lives in the code cache. The bytecode it reads lives with the class.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The table, in HotSpot's own words">
+
+The header `src/hotspot/share/interpreter/templateInterpreter.hpp`, from the OpenJDK tag `jdk-21.0.11-ga`, is the platform-independent part of what HotSpot calls the template interpreter and the template interpreter generator.
+
+Its dispatch table says the design in one comment:
+
+```text
+enum { length = 1 << BitsPerByte }; // an entry point for each byte value (also for undefined bytecodes)
+address _table[number_of_states][length]; // dispatch tables, indexed by tosca and bytecode
+```
+
+`1 << BitsPerByte` is 256. Every possible opcode byte has a slot. The comment names the second index as the bytecode. The first index is a top-of-stack state (`tosca` in the file's own wording), so the entry HotSpot jumps to can depend on what sort of value is currently on top. That is a HotSpot speed choice. The specification's `imul` does not mention it.
+
+The same header is wrapped in `#ifndef ZERO`, so this table is compiled only when ZERO is not defined. The runs in this lesson were on the ordinary Homebrew HotSpot build, which includes the template interpreter.
+
+<Recap>
+
+- HotSpot's template interpreter has a 256-wide dispatch table, one entry per byte value.
+- The entry can also depend on the current top-of-stack state.
+- The whole template-interpreter header is compiled only when `ZERO` is not defined. The JDK used for the runs above includes it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Why the checkout line does not stay in the interpreter">
+
+Both runs printed 28,000,000. Correctness does not pick the mode. Cost does.
+
+The interpreter is ready the moment the class is initialized. The first call to `total` can run at once, which is what you want when Bookshelf's server starts and most methods run once. The cost is paid on every instruction: a trip through the dispatch table, then the work.
+
+A compiled method pays a cost before it runs, the compilation itself, and then the CPU executes the product without consulting the opcode table. That pays off when the method is hot. `total` in the loop was hot enough, on this JDK, for the default mode to compile it. The log is the evidence. The next lesson names the compilers and the levels hiding in those small integers.
+
+`-Xint` is the tool for the question Priya asked: "show me the finger, and only the finger." The launcher says the performance benefits of the JIT compiler are absent in that mode. It is the wrong mode for the production checkout. It is the right mode when you want the instruction-by-instruction account, or when you are checking that a surprising result still appears with compilation turned off.
+
+<WhatIf q="the loop ran only twice?">
+
+The sum would be `total(0, 40) + total(1, 40) = 40`. The interpreter would still perform every instruction of both calls. A method that short and that cold gives the compiler nothing to win, so a compilation line for it may never appear. Absence of a line means "not compiled in this run," which is a different fact from "cannot be compiled."
+
+</WhatIf>
+
+<Recap>
+
+- The interpreter starts immediately and pays a cost on every instruction.
+- Compilation pays up front and wins on methods that run often.
+- Same result in both modes. The mode is a cost decision.
+- `-Xint` is for understanding and for isolating the interpreter, not for the live server.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="What you do with this on a real service">
+
+On a Bookshelf server you leave the default, `-Xmixed`, alone. Requests spend their time in a few hot methods, and those are the ones HotSpot compiles. The long tail of once-per-request code stays interpreted, which is a good use of the interpreter: no compilation pause, correct results.
+
+When a result looks impossible, the interpreter is a clean experiment. Run the same program with `-Xint`. If the surprising number remains, you are looking at the bytecode's own behavior, as with `imul` wrapping. If the surprising number disappears, the compiled code is involved, and the next lessons (what the JIT optimizes, and why a tiny benchmark lies) are where that investigation goes.
+
+In a crash log or a debugger, an interpreted frame points at a bytecode offset. Offset 2 of `total` is `imul`. That is the same numbering `javap` showed you, and the same numbering `@ 4` used for the loop.
+
+### Check your understanding
+
+<Quiz
+  id="interp-xint"
+  options={[
+    { text: "Run every bytecode in the interpreter, and do not compile methods to native code.", correct: true, why: "That is the Java 21 launcher's description of -Xint. The HotLoopInterpreted run printed 28000000 and no compilation line for that class." },
+    { text: "Compile every method before it runs.", why: "Compilation is what -Xint turns off. The default mode is -Xmixed, which interprets and also compiles hot methods." },
+    { text: "Skip the bytecode and run the .java file directly.", why: "The interpreter runs the class file's bytecode. javac has already happened." }
+  ]}
+>
+
+What does `java -Xint` do?
+
+</Quiz>
+
+<Quiz
+  id="interp-stack"
+  options={[
+    { text: "The stack is empty and the slots hold 12 and 40.", why: "imul pops the two copies and pushes their product. The stack holds that product until ireturn." },
+    { text: "The stack holds 480.", correct: true, why: "iload_0 and iload_1 push 12 and 40. imul pops both and pushes 12 × 40." },
+    { text: "The stack holds 12, 40 and 480.", why: "imul removes its inputs. They do not stay on the stack beside the product." }
+  ]}
+>
+
+`total(12, 40)` has just finished `imul`. What is on the operand stack?
+
+</Quiz>
+
+<Quiz
+  id="interp-spec"
+  options={[
+    { text: "Every JVM must interpret bytecode and must not compile it.", why: "JVMS Chapter 1 leaves translating instructions into machine code to the implementor. HotSpot's default mode does both." },
+    { text: "The instruction results are required. Interpreting them, or translating them into machine code, is the implementation's choice.", correct: true, why: "The specification's example of an implementor's choice is exactly that translation into machine code." },
+    { text: "The specification requires the template interpreter's 256-entry table.", why: "The dispatch table is in HotSpot's templateInterpreter.hpp. It is not in the specification." }
+  ]}
+>
+
+Which statement matches the JVM specification?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How does the JVM execute bytecode?" level="Mid" followUp="What changes if you pass -Xint?">
+
+A JVM has to produce the result the specification defines for each instruction: loads and stores move values between local-variable slots and the operand stack, arithmetic pops its inputs and pushes its result, a return hands the value to the caller and discards the frame. The current instruction is addressed by that thread's pc register.
+
+HotSpot starts in its template interpreter, which jumps to a generated machine-code fragment per opcode. In the default `-Xmixed` mode, methods that run often are also compiled to native code. `-Xint` disables that compilation, so every bytecode stays with the interpreter. The numeric result of a method does not change between the two modes; a loop that summed to 28,000,000 did so in both. What changes is whether `-XX:+PrintCompilation` has any line to print for that method.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why have an interpreter if a compiler produces faster code?" level="Senior" followUp="Where does the interpreter's machine code live?">
+
+The interpreter can run a method on its first call, which keeps startup and rarely used paths cheap. The compiler pays before the method is fast, and that payment is worth it only when the method runs enough times to earn it back. HotSpot's default is to interpret first and compile the hot methods. A dispatch table, one entry per opcode byte, is the interpreter's per-instruction cost; a compiled method does not pay that lookup on every bytecode.
+
+The follow-up: the bytecode stays with the class. The interpreter's own fragments are native code in the code cache. The Java 21 launcher names the bytecode interpreter among the non-method code that stays in that cache.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Be the interpreter for total(3, 5)">
+
+Using the `javap` listing of `static int total`, execute `total(3, 5)` on paper. After each of the four instructions, write the slots and the operand stack. What does `ireturn` hand back?
+
+<Hint n={1}>Slot 0 is copies, slot 1 is price. A load copies onto the stack and leaves the slot as it was.</Hint>
+
+<Hint n={2}>imul pops two ints. The product of 3 and 5 fits in an int, so there is no wrap.</Hint>
+
+<Solution>
+
+Slots stay `[3, 5]` the whole time.
+
+- After `iload_0`: stack `[3]`.
+- After `iload_1`: stack `[3, 5]`.
+- After `imul`: stack `[15]`.
+- `ireturn` pops 15, drops the frame, and hands **15** to the caller.
+
+</Solution>
+
+</Exercise>
+
+<Summary>
+
+- The interpreter executes bytecode one instruction at a time. The thread's pc register is the current instruction.
+- `total(12, 40)` is `iload_0`, `iload_1`, `imul`, `ireturn`, and it prints 480. The same four instructions, called 200,000 times, sum to 28,000,000.
+- `-Xint` stays in the interpreter: the compilation log names none of that class's methods. The default `-Xmixed` mode prints the same number and also compiles `total` and `main`. The log's `(4 bytes)` and `@ 4` match the bytecode.
+- The specification requires the results. HotSpot's template interpreter uses a 256-entry dispatch table of generated fragments, and the default policy compiles hot methods. That policy is the next lesson.
+
+</Summary>
+
+</Layer>

@@ -14,5 +14,6 @@ public class OldGenFills {
     }
 }
 // @run-on: 21
-// @jvm-flags: -XX:+UseSerialGC -Xmx24m -Xmn4m -Xlog:gc:stdout:tags
+// @jvm-flags: -XX:+UseSerialGC -Xmx24m -Xmn4m -Xlog:gc=trace:stdout:tags
+// @stdout-filter: ^>>|not safe|Pause
 // @nondeterministic: pause times and the exact number of collections vary between runs

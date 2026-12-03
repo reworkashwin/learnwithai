@@ -12,6 +12,14 @@ Same name, same package, same bytes, even the same JAR version. *"How can a `Boo
 
 </Scenario>
 
+The hierarchy lesson kept one `String` for the whole JVM, by sending every request for it to the bootstrap loader. This lesson is what changes when code creates more loaders, so two classes named `Book` can be different classes.
+
+You need this before Tomcat, a plugin system or a hot reload will make sense. Those tools load the same class name more than once, on purpose. Ashwin's shared cache ignored that, and the cast failed.
+
+A class loader is the object that defines a class from bytes. A `ClassCastException` means the JVM refused a cast, because the object's class was not the type the cast asked for. The message here names `com.bookshelf.Book` on both sides. The parentheses name two loader objects.
+
+An unnamed module is where a class sits when it has no module name. Class-path classes live there, and so do Tomcat's web application classes. You saw the phrase for the application loader. It is not the reason the cast fails. The two different loader objects are the clue. Say what the JVM must be using, besides the class name, before you read the answer.
+
 <ThinkFirst answer={<>
 At run time, a class is identified by its <strong>name together with the class loader that defined it</strong>. Tomcat gives each web application its own class loader, so the shop's <code>Book</code> and the admin tool's <code>Book</code> are <strong>two different classes</strong> that happen to share a name. An object of one is not an instance of the other, so the cast fails. This isn't a bug in Tomcat: it's exactly what lets two applications in one JVM use different versions of the same library, and what makes hot reload possible.
 </>}>
@@ -23,6 +31,8 @@ Look at the end of each half of the message: the same loader class, `ParallelWeb
 </Layer>
 
 <Layer n={2} title="The idea: a class is its name plus its loader">
+
+A binary name is the class's dotted name, such as `com.bookshelf.Book`. The picture uses that phrase for the student's name.
 
 <Analogy
   title="Two schools, two students with the same name"
@@ -40,7 +50,7 @@ How the pieces map:
 
 </Analogy>
 
-Recall from lesson 2 that every class has a **<Term id="defining-loader">defining loader</Term>**: the class loader that created it (for user-defined loaders, by calling `defineClass`). The JVM identifies a class at run time by the pair **(binary name, defining loader)**. So:
+You met the **<Term id="defining-loader">defining loader</Term>** in the hierarchy lesson. It is the class loader that created the class. For a loader written in Java, creating the class means calling `defineClass`. At run time the JVM identifies a class by the pair **(binary name, defining loader)**, not by the name alone. Three consequences follow:
 
 - the same `.class` bytes defined by two different loaders give **two different classes**, with separate static fields and separate `Class` objects;
 - an object of one is **not an instance** of the other (`instanceof` is false, casts fail);
@@ -94,6 +104,10 @@ The same shape as Ashwin's message: the same loader class twice, with two differ
 </Layer>
 
 <Layer n={4} title="What the specification says">
+
+You have seen three classes with one name, and a cast that failed between two of them, while reflection could still call `title()`. This part quotes the identity rule, then the method a custom loader uses to create a class.
+
+A binary name is the dotted name, such as `com.bookshelf.Book`, and the defining loader is the loader that created the class. A run-time package is the package name together with that defining loader, so two loaders mean two packages even when the names match. `defineClass` turns a `byte[]` into a `Class`. After that, linking and initialization run as they do for a class-path class. Linking includes the verification check from the previous lessons.
 
 <Spec source={{ label: "JVMS (Java SE 21) §5.3 Creation and Loading", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3" }}>
 
@@ -235,6 +249,10 @@ The admin task ran with the shop's loader: it could load the shop's classes by m
 
 <Layer n={7} title="Class unloading">
 
+In the reload example, dropping the old loader sometimes let the old `Greeter` disappear. This part is when the JVM is allowed to unload a class, and why one leftover reference keeps a whole application.
+
+Unload means the class's metadata is freed and the class is gone. The specification allows that only when the defining loader can be reclaimed by garbage collection, and only together with every class of that loader. Classes of the bootstrap loader are not unloaded. Metaspace, named on the HotSpot side, is the native memory where HotSpot stores that metadata.
+
 <SpecVsImpl>
 <Spec>
 
@@ -278,6 +296,8 @@ A web application registers a JDBC driver, starts a thread, or puts an object in
 </Layer>
 
 <Layer n={8} title="Under the hood: how Tomcat breaks parent delegation on purpose">
+
+You can write a loader that asks its parent first, and you have seen two loaders produce two classes of one name. This part is Tomcat's different order, first as a picture and then in Tomcat's own source. Child-first means the web application loader searches `WEB-INF` before it asks its parent. Parent-first is the order you already know, and Tomcat does not use it for ordinary application classes.
 
 First, the shape of the tree. Tomcat's documentation draws it as Bootstrap → System → Common → one loader per web application. With Bookshelf's two applications and the JDK's own layers spelled out:
 

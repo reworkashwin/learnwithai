@@ -3,7 +3,7 @@
   "command": "java WeakCachePitfalls.java",
   "javaVersion": "21.0.11",
   "javaVendor": "Homebrew",
-  "verifiedAt": "2026-12-02T03:31:54.304Z",
+  "verifiedAt": "2026-12-02T10:34:50.228Z",
   "exitCode": 0,
   "stdout": "value refers to its key:     1000 entries left\nvalue doesn't refer to key:  0 entries left\nvalue wrapped in WeakRef:    0 entries left\nkeys still present: [string literal (interned), Integer from the -128..127 cache]\nhit before GC? true\nhit after GC?  false\n",
   "stderr": "",
