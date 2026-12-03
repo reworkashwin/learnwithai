@@ -3,7 +3,7 @@
 _Last updated: 2026-12-03_
 
 ## Current phase
-**Phase 4: Core curriculum. Milestone: M01 JVM Internals.** Since 2026-11-30 the human review gates are delegated (user decision): every lesson is reviewed by the independent `lesson-reviewer` agent, fixed, and re-reviewed until no blocker or major finding remains, then marked `complete`. Chapters 1–6 are complete. Chapter 7: L1 Interpreter is complete; L2 through L5 are in `review`. Chapter 8's three lessons are written and in `review`. None of Chapter 7's open lessons or Chapter 8 is marked complete until the independent review passes.
+**Phase 4: Core curriculum. Milestone: M01 JVM Internals.** Since 2026-11-30 the human review gates are delegated (user decision): every lesson is reviewed by the independent `lesson-reviewer` agent, fixed, and re-reviewed until no blocker or major finding remains, then marked `complete`. All 46 lessons are complete. The last one, startup and class-data sharing, passed after the class-load log stopped being treated as proof that `main` was interpreted. The next module in the roadmap is M02, Java Language Deep Dive.
 
 ## Phase checklist
 | Phase | Status | Notes |
@@ -11,7 +11,7 @@ _Last updated: 2026-12-03_
 | 1. Discovery & planning | ✅ Done | Planning docs in `docs/`; Onion method merged |
 | 2. Website foundation | ✅ Done (approved) | See Phase 2 status below |
 | 3. Visualization engine | ✅ Done (approved) | 7 P1 visualizations, 29 tests against real runs |
-| 4. Core curriculum (M00–M05) | 🔨 In progress | M01 JVM: C1–C6 complete, C7 L2 and L5 in review |
+| 4. Core curriculum (M00–M05) | 🔨 In progress | M01 JVM complete (46/46). Next: M02 Java Language Deep Dive |
 | 5. Advanced ecosystem (M06–M16, Capstone) | ⏳ Not started | |
 | 6. Quality & completeness | ⏳ Continuous | |
 
@@ -27,8 +27,8 @@ Workflow per chapter: research primary sources, write verified examples, write l
 | C4 Runtime data areas | Overview · The Java stack and stack frames · The heap · Stack vs heap with real code (✅) · PC register and native method stack · Method area and Metaspace · Code cache and direct memory | ✅ complete (2 review rounds. L1–L3 round 1: SOE trace not built by the constructor, exactly-half-region not humongous, statics contradiction; round 2: minors only. L5–L7 round 1: wrong source files, unverified exercise solutions, code-cache-full and OSR mechanics corrected; round 2: minors only) |
 | C5 Objects inside the JVM | What new really does · Object memory layout (HotSpot) · Arrays in memory · Fast allocation: TLABs and bump-the-pointer · References and reachability | ✅ complete (2–3 review rounds; e.g. finalizer slow-path claim false under default flags, viz tests mutation-hardened to catch 15 bug classes, TLAB log's last line is the DestroyJavaVM thread, scope-vs-reachability demo had to keep the call un-inlined so the oop-map explanation is true; L2/L3: JVMS §2.7 note omitted, JOL's guessed class-pointer shift corrected with HotSpot's own log, 2-D array footprint and retained-size quiz fixed with real runs) |
 | C6 Garbage collection | Why automatic memory management · GC roots and reachability analysis · Core algorithms · Generational hypothesis · Stop-the-world, safepoints · G1 · ZGC and low-latency collection · Reading GC logs · Memory leaks · Reference types | ✅ complete. L10's second review passed after the phase table was corrected: final references are not cleared in the first phase. |
-| C7 The execution engine | Interpreter · JIT and tiered compilation · What the JIT optimizes · Why microbenchmarks lie · AOT, CDS and startup | 🔁 L1 Interpreter ✅ complete. L2–L5 are `review`. L3 is JDK 21.0.11: `inline (hot)` at `invokestatic`, a non-escaping `Point` logs `eliminate_allocation` with a 0-byte counter, `eliminate_lock` with `NonEscObj`, and `unstable_if` then `made not entrant`. `UseBiasedLocking` is unrecognized. The loop log records range-check traps and does not show unrolling. |
-| C8 Putting it together | Trace a full program run · JVM tools · Module review | 🔁 All three written and in `review`. The checkout log on JDK 21.0.11 shows PriceList loaded, verified, and initialized, then compilation, three G1 young pauses, and 28000000. `-Xint` keeps the total and drops the compilation lines. Tools were launched from `java.home/bin`. A short JFR recording was printed. JMC is not in that bin. |
+| C7 The execution engine | Interpreter · JIT and tiered compilation · What the JIT optimizes · Why microbenchmarks lie · AOT, CDS and startup | ✅ complete. L5 passed once the CDS log was no longer treated as proof that `main` was interpreted. |
+| C8 Putting it together | Trace a full program run · JVM tools · Module review | ✅ complete. Second review was minor-only: frames after inlining, the `JFR.dump` hint depends on a missing duration, `<clinit>` is six instructions, and the recording has several humongous-allocation events plus one compaction pause. `(16M)` stays committed capacity. |
 
 Chapter 1 highlights, all from real runs: a JDK 21 class rejected by the installed JDK 17 (`UnsupportedClassVersionError`) and fixed with `--release 17`; a 40 MB `jlink` runtime vs the 331 MB JDK; about 430 classes loaded before `Hello` (measured from outside with `-Xlog:class+load`; asking the MXBean from inside reports 726, an observer effect the lesson now teaches); and String Templates running as a JDK 21 preview, then withdrawn in JDK 23 (JEP 465).
 
@@ -92,7 +92,7 @@ Status counts by lesson (`planned / outlined / draft / review / complete`). Page
 | Module | Chapters | Lessons | Planned | Outlined | Draft | Review | Complete |
 |---|---|---|---|---|---|---|---|
 | M00 Orientation & Toolchain | 3 | 16 | 16 | 0 | 0 | 0 | 0 |
-| M01 JVM Internals ★ | 8 | 46 | 9 | 0 | 0 | 3 | 34 |
+| M01 JVM Internals ★ | 8 | 46 | 0 | 0 | 0 | 0 | 46 |
 | M02 Java Language Deep Dive | 10 | 50 | 50 | 0 | 0 | 0 | 0 |
 | M03 Data Structures & Collections | 9 | 47 | 46 | 0 | 0 | 0 | 1 |
 | M04 Concurrency | 9 | 43 | 43 | 0 | 0 | 0 | 0 |
@@ -146,6 +146,11 @@ P1: **7/7** · P2: 4/22 (`bytecode-stepper`, `class-loading-pipeline`, `object-c
 | 2026-12-03 | **Beginner-curve pass on completed M01 chapters C1–C5.** Plain openings and bridges before spec/HotSpot jumps in all 28 lessons. `src=` props unchanged. Review fixes included: linking may resolve on first use; `Lower` is not the only `javac` rewrite class; a call site here is one `invokedynamic`; HeapWord is 8 bytes; GC is reachability; Metaspace stores method-area metadata; the class-loader hierarchy does not name the winning loader before the question; verification stays inside linking. C6 is still an open chapter and was not part of this pass | User asked to revisit completed chapters for narration, depth and a beginner learning curve |
 | 2026-12-03 | **C7 L1 Interpreter written, status `review`.** JDK 21 snapshots: `total(12, 40)` prints 480; `-Xint` loop prints 28000000 with no compilation line for that class; default `PrintCompilation` names `total` and `main` and prints the same total. Log columns that move between runs are not taught as stable facts. Not marked `complete` until the independent reviewer passes it | User asked to finish M01 in the beginner teaching voice |
 | 2026-12-03 | **C6 L10 and C7 L1 marked complete** after a second independent review. Final references stay uncleared in the first HotSpot phase. The interpreter lesson gained its line trace and lesson links | Reviewer returned PASS on both |
+| 2026-12-03 | **C7 L2–L5 first review fixed, still `review`.** Blocker: the optimization recap swapped which `Point` allocated 0 bytes. Majors: the JIT lesson now walks `BusyShelf::total` and adds the line trace; 5000 is not taught as the level-4 cutoff; the startup lesson no longer treats a filtered log as proof that `main` was interpreted, and the machine-code sentence is attributed to the Chapter 2 introduction. | Independent review of the four open execution-engine lessons |
+| 2026-12-03 | **C8 first review fixed, still `review`.** The tools lesson now quotes `JFR.start name=shelf filename=<recording>` for both start and stop. The module-review answer calls `(16M)` committed capacity, equal to the max only because both heap flags were 16m. The trace lesson's slip reachability follows `astore` then `putstatic`. | Independent review of the three closing lessons |
+| 2026-12-03 | **C8 marked complete** after the second review returned only minors. The recap no longer says every compiled call pushes a frame. `JFR.dump` is the hint when duration is omitted. `<clinit>` is six instructions. The recording has several `G1 Humongous Allocation` events and one `G1 Compaction Pause`. | Re-review of the three closing lessons |
+| 2026-12-03 | **C7 L2–L4 marked complete.** The second review's remaining notes were the order inside `make_not_entrant` (print, then unlink), the `LoopExit` log order, and the inner quotes on the JVMS §2.13 sentence. L5 stays in review until the "this run interpreted `main`" sentence is re-checked. | Re-review of the four execution-engine lessons |
+| 2026-12-03 | **C7 L5 and M01 marked complete.** The startup lesson passed. The CDS log is not evidence that `main` was interpreted. All 46 JVM lessons are `complete`. | Final review of aot-cds-and-startup |
 
 ## Open decisions (need user input)
 1. **Name:** "Beyond Java" (recommended) or another?

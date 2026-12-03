@@ -1506,7 +1506,7 @@ chapters:
       - code: L2
         slug: jit-compilation-and-tiered-compilation
         title: JIT compilation and tiered compilation
-        status: review
+        status: complete
         estMinutes: 40
         javaVersion: "21"
         versionSensitive: true
@@ -1535,7 +1535,7 @@ chapters:
       - code: L3
         slug: what-the-jit-optimizes
         title: What the JIT optimizes
-        status: review
+        status: complete
         depth: deep-dive
         estMinutes: 55
         javaVersion: "21"
@@ -1574,7 +1574,7 @@ chapters:
       - code: L4
         slug: why-microbenchmarks-lie-and-jmh
         title: Why microbenchmarks lie, and JMH
-        status: review
+        status: complete
         estMinutes: 40
         javaVersion: "21"
         versionSensitive: true
@@ -1605,7 +1605,7 @@ chapters:
       - code: L5
         slug: aot-cds-and-startup
         title: AOT, CDS and startup
-        status: review
+        status: complete
         estMinutes: 40
         javaVersion: "21"
         versionSensitive: true
@@ -1645,7 +1645,7 @@ chapters:
       - code: L1
         slug: trace-a-full-program-run
         title: Trace a full program run
-        status: review
+        status: complete
         estMinutes: 45
         javaVersion: "21"
         versionSensitive: true
@@ -1684,7 +1684,7 @@ chapters:
       - code: L2
         slug: jvm-tools-youll-use-forever
         title: JVM tools you'll use forever
-        status: review
+        status: complete
         estMinutes: 40
         javaVersion: "21"
         versionSensitive: true
@@ -1717,7 +1717,7 @@ chapters:
       - code: L3
         slug: module-review-interview-questions
         title: Module review & interview questions
-        status: review
+        status: complete
         estMinutes: 40
         javaVersion: "21"
         versionSensitive: true

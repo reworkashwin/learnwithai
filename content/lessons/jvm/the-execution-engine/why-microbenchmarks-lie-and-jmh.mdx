@@ -24,7 +24,7 @@ Both loops use the same line price. One of them never reads the price it compute
 
 <Layer n={2} title="The clock times the work that actually happened">
 
-Priya's subtraction is ordinary. Read a clock, do some Java, read the clock again, subtract. The name for a tiny program whose only job is to time a fragment like that is a **microbenchmark**. The word is worth learning now, because the fragment is small enough for the JVM to see all of it and rearrange it.
+Priya's subtraction is ordinary. Read a clock, do some Java, read the clock again, subtract. The name for a tiny program whose only job is to time a fragment like that is a **<Term id="microbenchmark">microbenchmark</Term>**. The word is worth learning now, because the fragment is small enough for the JVM to see all of it and rearrange it.
 
 The clock is honest about one thing: the time that passed between the two reads, on that run, on that machine. It is silent about the question Priya wanted to ask, which was "how long does this arithmetic take when the cart really needs the total?"
 
@@ -45,7 +45,7 @@ The **result** is the total a later line of the program reads. Printing it, retu
 
 The **duration** is only the difference of two clock reads. Nothing in the Java language says that difference must include the time of a value the program never reads.
 
-The formal name for a compiler deleting work whose result is never used is **dead-code elimination**. Hold the name next to the clerk: the work is "dead" when no later step reads it. On HotSpot this is an optimization the compiler may apply after it compiles a hot method. It is not a rule that `javac` must follow, and it is not a rule the interpreter is following when you force `-Xint`. The runs below are what make that distinction visible.
+The formal name for a compiler deleting work whose result is never used is **<Term id="dead-code-elimination">dead-code elimination</Term>**. Hold the name next to the clerk: the work is "dead" when no later step reads it. On HotSpot this is an optimization the compiler may apply after it compiles a hot method. It is not a rule that `javac` must follow, and it is not a rule the interpreter is following when you force `-Xint`. The runs below are what make that distinction visible.
 
 <Recap>
 
@@ -109,7 +109,7 @@ The class file and the compiled code are two copies of the work, and they are al
 
 <Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> The bytecode interpreter and the compiled methods are both native code in the code cache. You met that split in the interpreter lesson. `-Xint`, from the Java 21 launcher, runs the application in interpreted-only mode: compilation to native code is disabled, and all bytecode is executed by the interpreter. The default `-Xmixed` executes bytecode with the interpreter except for hot methods, which are compiled to native code. `ShelfLineTimer` was a default run. The 8,000 earlier calls are there so the timed section is not the method's first meeting with the JVM.
 
-HotSpot's default count for its last compilation stage is the flag `Tier4InvocationThreshold`, and the value on this tag is 5000, in [`compiler_globals.hpp` at `jdk-21.0.11-ga`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compiler_globals.hpp#L197-L199). The stages themselves get their names in the tiered-compilation lesson. What this lesson needs from the flag is the number: the warmup loop calls each method 8,000 times, past that default, so the timed calls are not the first calls. The threshold is HotSpot's policy. Another JVM, or a later JDK, can use a different number.
+HotSpot's flag `Tier4InvocationThreshold` defaults to 5000 on this tag, in [`compiler_globals.hpp` at `jdk-21.0.11-ga`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compiler_globals.hpp#L197-L199). The same file also sets `Tier4MinInvocationThreshold` to 600, `Tier4CompileThreshold` to 15000, and `Tier4BackEdgeThreshold` to 40000. The tiered-compilation lesson already showed that `compilationPolicy.hpp` scales those thresholds by the length of the compile queue. 5000 is one term in that scaled predicate. It is not the call count at which level 4 happens. A method such as `unused(4000)` can also compile from backedges inside a single call. The 8,000 earlier calls only mean the timed section is not the method's first calls.
 
 What the architecture has to contain, for the 41-nanosecond reading to be possible at all:
 
@@ -121,7 +121,7 @@ What the architecture has to contain, for the 41-nanosecond reading to be possib
 
 - `javap` shows the class-file copy. The clock shows what the running copy did.
 - The default mode may compile a hot method. `-Xint` keeps every bytecode on the interpreter.
-- 8,000 calls sit above HotSpot's default tier-4 invocation threshold of 5000, so the timed section is not the first calls.
+- 8,000 earlier calls mean the timed section is not the first calls. 5000 is the default of `Tier4InvocationThreshold`, one term in a scaled predicate, not the point at which level 4 happens.
 
 </Recap>
 
@@ -219,7 +219,7 @@ The JVM specification is quiet about the duration. It is firm about results.
 
 The opening of [JVMS Chapter 2, Java SE 21](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html), says the document specifies an abstract machine and does not describe any particular implementation. To implement the JVM correctly you need only be able to read the class file format and correctly perform the operations specified there. Implementation details that are not part of the specification "would unnecessarily constrain the creativity of implementors." The examples it gives are the memory layout of run-time data areas, the garbage-collection algorithm, and "any internal optimization of the Java Virtual Machine instructions (for example, translating them into machine code)."
 
-[Section 2.13](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.13) then draws the line. An implementation must be able to read class files and must exactly implement the semantics of the code in them. It is "perfectly feasible and desirable" for the implementor to optimize within those constraints. "What is under the hood is the implementor's business, as long as the correct external interface is carefully maintained."
+[Section 2.13](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.13) then draws the line. An implementation must be able to read class files and must exactly implement the semantics of the code in them. It is "perfectly feasible and desirable" for the implementor to optimize within those constraints. `What is "under the hood" is the implementor's business, as long as the correct external interface is carefully maintained.`
 
 <SpecVsImpl>
   <Spec>
@@ -263,6 +263,8 @@ On this interpreter run:
 | 10,000,000 | 135343458 | 142350250 | 1400000000 |
 | 20,000,000 | 384528500 | 312210750 | 2800000000 |
 
+The 20,000,000-trip pair has the unread call slower than the call that keeps the total. That pair is not a ranking. Both sums are the full totals.
+
 135,343,458 nanoseconds is 135.343458 milliseconds. 142,350,250 nanoseconds is 142.350250 milliseconds. At 10,000,000 trips the two interpreter readings sit near each other, and both are enormous beside the 41 nanoseconds of the default run. The unread loop was performed.
 
 At 20,000,000 trips the unread call printed 384528500 and the needed total printed 312210750. The unread one is the larger of those two. That does not mean the interpreter deleted work inside `used`. Both sums are the full totals, 1400000000 and 2800000000, the same numbers as the default run. Two large readings on one interpreter run wobble, and the wobble is a reason to refuse a ranking of "which loop is faster under `-Xint`." The fact this run supports is narrower, and it is enough: with compilation off, throwing the price away did not collapse the clock to a few dozen nanoseconds.
@@ -299,13 +301,13 @@ The grammar is HotSpot's. The approach in that comment is: put the trip counter 
 
 <Fidelity level="impl" label="HotSpot C2 (jdk-21.0.11-ga)" /> The store in `unused` has no reader. Once that store is gone, the counted loop is the kind of loop this routine describes. Another JVM does not have to contain this routine. The interpreter run is the demonstration that the class file by itself still means "do the trips."
 
-A hand-rolled clock has a second problem, even after you print the total. The first calls are a different program from the later calls, because compilation happens along the way. **Warmup** is the name for running the fragment before the measurement you intend to keep, so the measurement sees the compiled method rather than the cost of creating it.
+A hand-rolled clock has a second problem, even after you print the total. The first calls are a different program from the later calls, because compilation happens along the way. **<Term id="warmup">Warmup</Term>** is the name for running the fragment before the measurement you intend to keep, so that measurement is not the method's first calls.
 
 `ShelfWarmup` times a batch of 2,000 prices, then runs one loop of 100,000 prices, then times two more batches of 2,000. The compilation log is on, so HotSpot also prints a line whenever it compiles a method. The integers at the front of those lines, and the compilation level, move between runs. The interpreter lesson already told you to treat them as bookkeeping. What you can read off this run are the method names, the bytecode sizes in parentheses, and the seven numbers the program prints. One run, one machine, not a ranking.
 
 <CodeExample src="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfWarmup.java" output />
 
-On this run the log names `ShelfWarmup::price` and `ShelfWarmup::warmup`. It does not name `batch`. One `price` line is marked `3` and a later `price` line is marked `4`, and the earlier line then says `made not entrant`. A line for `warmup` carries a `%` and `@ 4`, and another line names `warmup` itself. `(12 bytes)` and `(24 bytes)` are HotSpot's report of those methods' bytecode sizes on this run. The full reading of the level digits and of the percent sign is the tiered-compilation lesson. This lesson only needs the names: those two methods were compiled in this process.
+On this run the log names `ShelfWarmup::price` and `ShelfWarmup::warmup`. It does not name `batch`. One `price` line is marked `3` and a later `price` line is marked `4`, and the earlier line then says `made not entrant`. `warmup` is marked level 3, including a `%` line at `@ 4`, and this snapshot has no level 4 line for `warmup`. `(12 bytes)` and `(24 bytes)` are HotSpot's report of those methods' bytecode sizes on this run. The full reading of the level digits and of the percent sign is the tiered-compilation lesson. This lesson only needs the names: those two methods were compiled in this process. The compilation lines are printed before `before=`, and background compilation is the default, so those lines are not a clock for the batches.
 
 The clocks, same run:
 
@@ -316,9 +318,9 @@ The clocks, same run:
 
 Check the sums the same way as before. 2,000 / 8 = 250 groups, and 250 × 1120 = 280,000. 100,000 / 8 = 12,500 groups, and 12,500 × 1120 = 14,000,000. The work happened, and the totals were kept. That is why these durations are allowed to be compared with each other at all.
 
-On this run the first batch was 46,375 nanoseconds and the batch after the one long loop was 21,584 nanoseconds. The batch after that was 22,500 nanoseconds, near the one before it. One warmup loop changed the later measurement. The two later measurements then sat near each other. A gap of 916 nanoseconds between 21584 and 22500 is not a finding about the price formula. It is the noise this kind of clock has, on top of the finding that the first batch was the long one.
+On this run the first batch was 46,375 nanoseconds and the two later batches were 21,584 and 22,500. The first batch was slower than the two later ones, in a process that compiled `price` and `warmup`. That does not isolate the 100,000-iteration loop as the thing that changed the clock: the compilation lines are already in the log before `before=` prints, 46 microseconds cannot contain the C2 compile of `price`, and `warmup` did not reach level 4 on this run. The two later measurements sat near each other. A gap of 916 nanoseconds between 21584 and 22500 is not a finding about the price formula. It is the noise this kind of clock has, on top of the finding that the first batch was the long one.
 
-The tool people reach for, once they have seen both traps, is **JMH**, the Java Microbenchmark Harness. The project's own description, in the [README at tag `1.37`](https://github.com/openjdk/jmh/blob/1.37/README.md), is: a Java harness for building, running, and analysing nano, micro, milli, and macro benchmarks written in Java and other languages targeting the JVM. The repository home is [openjdk/jmh](https://github.com/openjdk/jmh).
+The tool people reach for, once they have seen both traps, is **<Term id="jmh">JMH</Term>**, the Java Microbenchmark Harness. The project's own description, in the [README at tag `1.37`](https://github.com/openjdk/jmh/blob/1.37/README.md), is: a Java harness for building, running, and analysing nano/micro/milli/macro benchmarks written in Java and other languages targeting the JVM. The repository home is [openjdk/jmh](https://github.com/openjdk/jmh).
 
 This lesson did not run JMH. There is no JMH score anywhere in it. JMH is not a dependency of this project. The lines in the block below were not executed. They are the shape of a benchmark method, so you can see how the harness asks you to write the thing this lesson measured by hand.
 
@@ -339,18 +341,18 @@ public long kept() {
 
 Three jobs of the harness, from JMH's own files at tag `1.37`, each one matching a trap this lesson already hit.
 
-**Consuming the result.** [`JMHSample_08_DeadCode`](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java#L46-L55) says the downfall of many benchmarks is dead-code elimination: compilers deduce that some computations are redundant and eliminate them completely, and "if the eliminated part was our benchmarked code, we are in trouble." The sample's remedy is to return the result. JMH then deals with that result to limit dead-code elimination. Returned results are implicitly consumed by what JMH calls a blackhole. That is the same reason `used` returns `sum` and `main` prints it. The sample's wrong shape calls the computation and uses nothing. That shape is `unused`.
+**Consuming the result.** [`JMHSample_08_DeadCode`](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java#L46-L55) says the downfall of many benchmarks is dead-code elimination: compilers deduce that some computations are redundant and eliminate them completely, and "if the eliminated part was our benchmarked code, we are in trouble." The sample's remedy is to return the result. JMH then deals with that result to limit dead-code elimination. Returned results are implicitly consumed by what JMH calls a **<Term id="blackhole">blackhole</Term>**. That is the same reason `used` returns `sum` and `main` prints it. The sample's wrong shape calls the computation and uses nothing. That shape is `unused`.
 
 **Warmup iterations.** [`Defaults.java`](https://github.com/openjdk/jmh/blob/1.37/jmh-core/src/main/java/org/openjdk/jmh/runner/Defaults.java#L41-L78) in `jmh-core` sets `WARMUP_ITERATIONS` to 5 and `WARMUP_TIME` to 10 seconds, and `MEASUREMENT_ITERATIONS` to 5 with `MEASUREMENT_TIME` of 10 seconds. Those are the defaults used when nobody overrides them. They exist so the measurement iterations are not the first look the compiler has had at the method. `ShelfWarmup` was a single handmade version of that idea, and its first batch was the long one.
 
-**Forks.** [`JMHSample_12_Forking`](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java#L46-L53) says JVMs are good at profile-guided optimizations, which is awkward for benchmarks, because different tests can mix their profiles and then produce the same compromised code for every test. Forking, "running in a separate process," helps evade that. The same file says JMH forks tests by default. [`Defaults.java`](https://github.com/openjdk/jmh/blob/1.37/jmh-core/src/main/java/org/openjdk/jmh/runner/Defaults.java#L85-L93) sets `MEASUREMENT_FORKS` to 5 and `WARMUP_FORKS` to 0. A fork is a fresh JVM process, so one benchmark's compilation decisions do not leak into the next. Priya's three batches shared one process on purpose, so you could see the warmup change the later reading. A number you would publish wants separate processes, and more than one of them.
+**Forks.** [`JMHSample_12_Forking`](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java#L46-L53) says JVMs are good at profile-guided optimizations, which is awkward for benchmarks, because different tests can mix their profiles and then render the "uniformly bad" code for every test. Forking, "running in a separate process," helps evade that. The same file says JMH forks tests by default. [`Defaults.java`](https://github.com/openjdk/jmh/blob/1.37/jmh-core/src/main/java/org/openjdk/jmh/runner/Defaults.java#L85-L93) sets `MEASUREMENT_FORKS` to 5 and `WARMUP_FORKS` to 0. A fork is a fresh JVM process, so one benchmark's compilation decisions do not leak into the next. Priya's three batches shared one process on purpose, so the log and the three clocks are one run. A number you would publish wants separate processes, and more than one of them.
 
 The README adds a limit you should keep: peer-review the benchmark. The harness makes the pitfalls easier to avoid. Avoiding them completely stays the author's job. The same page says JMH is not meant to be used the way JUnit is. Adding the jar is not enough to run a benchmark. The project wants a build that generates the harness code, usually from the Maven archetype, preferably as a standalone project. Running from an IDE is described there as the less reliable setup. None of that was done here, which is why this lesson has clocks from `java` and no JMH score.
 
 <Recap>
 
 - C2's comment says it always attempts to remove empty loops, by parking the trip counter on its final value. The 41-nanosecond reading is the evidence the unread iterations did not run. There is no trace line in this lesson that names the routine on `unused`.
-- One warmup loop of 100,000 prices sat between a batch of 46,375 nanoseconds and a batch of 21,584, and a further batch printed 22,500. Same sum, 280000, each time.
+- On this run the first batch was 46,375 nanoseconds and the later batches were 21,584 and 22,500, in a process that compiled `price` and `warmup`. `warmup` stayed at level 3. Same sum, 280000, each time.
 - JMH exists to consume the result, to run warmup iterations before measuring, and to fork fresh processes. Those sentences are from JMH 1.37's sources. This lesson did not run them.
 
 </Recap>
@@ -361,7 +363,7 @@ The README adds a limit you should keep: peer-review the benchmark. The harness 
 
 Printing the total, and running the fragment once before you keep a number, closes the two holes this lesson measured. Several holes remain, and they are why a single `nanoTime` subtraction is a poor thing to paste into a release decision.
 
-**The first batch paid for something the later batches did not.** On the warmup run the first 2,000 calls printed 46375 nanoseconds and the later ones printed 21584 and 22500. If Priya had kept only the first number, she would have described a different machine than the one the checkout actually settles into. HotSpot's job is to make the settled machine. A benchmark that reports the unsettled one is answering "how long did startup and compilation take," which is a real question and a different question.
+**The first batch was the long one on this run.** The first 2,000 calls printed 46375 nanoseconds and the later ones printed 21584 and 22500. If Priya had kept only the first number, she would have published a different interval from the later ones. This run does not isolate which part of the process made the first interval longer. A benchmark that reports only the first interval is answering a different question from a benchmark that reports a later one.
 
 **Two nearby readings are not a winner.** 21584 and 22500 differ. 41 and 42 differ. The interpreter's 20,000,000-trip pair even changed which method looked slower. `nanoTime`'s resolution warning is the specification's way of saying a tiny gap may be the clock, not the code. Report the record of the run. Refuse a ranking built from one pair.
 
@@ -496,7 +498,7 @@ Two groups, and 2 × 1120 = **2240**.
 - A microbenchmark's clock reports one interval on one machine. Priya's unread loop and her printed total were different questions.
 - On HotSpot 21.0.11, after 8,000 earlier calls, the unread loop printed 41 nanoseconds for 10,000,000 trips and 42 for 20,000,000. The loop that returned the total printed 2540709 and 5011875 nanoseconds, with sums 1400000000 and 2800000000. The class file of the unread loop still contains the trips.
 - Under `-Xint` the unread loop printed 135343458 and 384528500 nanoseconds. The sums matched. Dead-code elimination here is HotSpot's compiled code, not a language rule. C2's comment describes removing an empty counted loop. This lesson did not capture a trace that names that routine on the method.
-- One warmup loop changed a later batch: 46375 nanoseconds, then a loop of 100,000, then 21584 and 22500, with the sum 280000 every time. The log named `price` and `warmup`.
+- On this run the first batch was slower than the two later ones: 46375 nanoseconds, then 21584 and 22500, with the sum 280000 every time. The log named `price` and `warmup`. The 100,000-iteration loop is not isolated as the cause.
 - JMH 1.37 exists to consume the returned result, to warm up before measuring, and to fork fresh processes. None of its scores appear in this lesson. The next time a number decides a checkout change, the number has to come from a harness that was actually run, or from the live server.
 
 </Summary>

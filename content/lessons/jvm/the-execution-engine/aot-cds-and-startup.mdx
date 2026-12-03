@@ -41,14 +41,14 @@ The second opening is faster for the questions the printed catalog already cover
 
 </Analogy>
 
-That printed catalog is what HotSpot calls **class data sharing**, shortened to **CDS**. The file is a **CDS archive**: class metadata, prepared ahead of time, that a process maps into its address space when it starts. Mapping means the operating system makes the file's bytes appear as memory, so the process reads them in place. Building that metadata again, class file by class file, is the work the map avoids for the classes inside the archive.
+That printed catalog is what HotSpot calls **<Term id="class-data-sharing">class data sharing</Term>**, shortened to **CDS**. The file is a **<Term id="cds-archive">CDS archive</Term>**: class metadata, prepared ahead of time, that a process maps into its address space when it starts. Mapping means the operating system makes the file's bytes appear as memory, so the process reads them in place. Building that metadata again, class file by class file, is the work the map avoids for the classes inside the archive.
 
 <Fidelity level="impl" label="HotSpot, JDK 12 and later" /> The JDK build produces this archive so a normal launch can use it. [JEP 341](https://openjdk.org/jeps/341) is the feature that put a default archive into the image, on 64-bit builds, and removed the extra dump step users used to run by hand. The Java 21 launcher starts with `-Xshare:auto`, which means: use shared class data if possible. `-Xshare:off` does not attempt to use it. This is HotSpot's choice. The specification never names an archive.
 
 You will meet two other ideas later in the lesson, and they are easy to fold into this one too early.
 
-- An **ahead-of-time cache**, the AOT cache from Project Leyden, is a later JDK feature. It stores classes after they have been loaded and linked, for one application. JDK 21.0.11 on this machine does not accept its flag.
-- A **native image** is a GraalVM executable built before the process starts. It is a different way to launch a program. The `native-image` tool is not installed here, so this lesson does not show an executable or a timing.
+- An **<Term id="ahead-of-time-cache">ahead-of-time cache</Term>**, the AOT cache from Project Leyden, is a later JDK feature. It stores classes after they have been loaded and linked, for one application. JDK 21.0.11 on this machine does not accept its flag.
+- A **<Term id="native-image">native image</Term>** is a GraalVM executable built before the process starts. It is a different way to launch a program. The `native-image` tool is not installed here, so this lesson does not show an executable or a timing.
 
 <Recap>
 
@@ -138,7 +138,7 @@ HotSpot splits the mapped archive into regions. The log's parentheses match the 
 
 What stayed outside the archive on this run, both visible in the same log:
 
-- Compiled code. Nothing in the log names a compilation. `main` still runs as bytecode. The <LessonLink to="jvm/the-execution-engine/interpreter">interpreter lesson</LessonLink> is why the first calls work that way, and <LessonLink to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">JIT compilation</LessonLink> is where a hot method leaves the interpreter.
+- Compiled code. This log was asked for class loading and CDS, not for compilations, so a missing compilation line is not evidence that `main` stayed interpreted. `main` is called once. The <LessonLink to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">JIT lesson</LessonLink> is why one call is unlikely to be compiled, and the <LessonLink to="jvm/the-execution-engine/interpreter">interpreter lesson</LessonLink> is where a first call runs as bytecode. CDS itself does not compile methods.
 - The rest of the JDK, and the application. `URLClassPath$FileLoader` came from `jrt:/java.base`. `ShelfReadyShared` came from `file:<classes>/`.
 
 The class metadata of the classes that did come from the archive is the method area, which HotSpot keeps in Metaspace (<LessonLink to="jvm/runtime-data-areas/method-area-and-metaspace">method area and Metaspace</LessonLink>). Mapping the archive is HotSpot filling that metadata from the file. The <LessonLink to="jvm/the-class-loader-subsystem/loading">loading lesson</LessonLink> already recorded the symptom: a class-load line whose source is `shared objects file`.
@@ -177,7 +177,7 @@ This is `ShelfReadyShared`, default sharing, `-Xmx128m`, on the run captured abo
 - **What.** The log says the archive was created with max heap size 128M, and that the current max heap is 128M. Then `CDS heap data relocation delta = 0 bytes`. Then `optimized module handling: enabled` and `full module graph: enabled`.
 - **Why.** Some archived Java objects are mapped with the heap. The module graph is the archived picture of the JDK's modules. In `metaspaceShared.hpp` the comment on optimized module handling asks whether some expensive module operations can be skipped. This run's log answers `enabled` for that line and for `full module graph`. `-Xmx128m` is why the two heap-size phrases match. The quiet `ShelfReady` run leaves the heap at the launcher default and leaves this log off, so those lines are absent there. That run still uses the default share mode.
 - **What changed.** Archived heap data is mapped. On this run the delta is 0 bytes. The module graph is enabled.
-- **Notice.** The delta is this run's. The fact to keep is that the log has a heap-data delta at all: archived heap objects are part of the map, separate from the class-metadata regions.
+- **Notice.** The delta is this run's. The earlier line `ArchiveRelocationMode == 1: always map archive(s) at an alternative address` and `CDS heap data relocation delta = 0 bytes` are different measurements, so a delta of 0 does not contradict mode 1. The fact to keep is that the log has a heap-data delta at all: archived heap objects are part of the map, separate from the class-metadata regions.
 
 **Step 4. Drop the bitmap.**
 
@@ -220,7 +220,7 @@ The captured unshared run is that case. There is no `Opened archive` line in its
 
 CDS sits under the language. The language rules in this run are the ones you already use.
 
-**Initialization still happens for the class that is starting.** `ShelfReady` has a static field whose initializer calls `openingCopies`. The [Java Language Specification](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.1) initializes a class immediately before its first active use. Invoking `main` is that use, so the initializer runs, and only then does `main`'s body run. The output order is the evidence: `opening-shelf`, then `shelf-ready 12`. Both the shared run and the unshared run show that order. The number 12 is the value `openingCopies` returned, stored in the static field, then concatenated into the line `main` prints.
+**Initialization still happens for the class that is starting.** `ShelfReady` has a static field whose initializer calls `openingCopies`. The [Java Language Specification](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.1) says a class is initialized immediately before the first occurrence of any one of a list of events, including "A `static` method declared by `T` is invoked." Invoking `main` is that moment, so the initializer runs, and only then does `main`'s body run. The output order is the evidence: `opening-shelf`, then `shelf-ready 12`. Both the shared run and the unshared run show that order. The number 12 is the value `openingCopies` returned, stored in the static field, then concatenated into the line `main` prints.
 
 **The application class is loaded from its own class file.** Its load line says `file:<classes>/`, and its initializer runs. These two runs show that initializer because the class sits outside the archive. [JEP 483](https://openjdk.org/jeps/483) describes today's CDS as ahead-of-time reading and parsing of class files into metadata. The work it lists as moving earlier, for the later AOT cache, is reading, parsing, loading, and linking. Executing static initializers appears in that JEP's account of what a startup does, and it is absent from the list of work the cache moves. That is the boundary this lesson keeps.
 
@@ -230,7 +230,7 @@ CDS sits under the language. The language rules in this run are the ones you alr
 
 <Mistake title="The word sharing means the methods were compiled ahead of time">
 
-The banner word is about class metadata. The shared log maps regions and then loads classes. It never names a compiled method. `main` runs, the line prints, and the process exits. Compilation of a hot method is a later event, after the method has run enough times. A single cold start does not give it that history.
+The banner word is about class metadata. The shared log maps regions and then loads classes. It was not asked to print compilations, so it cannot prove that `main` stayed interpreted. `main` runs once, the line prints, and the process exits. The JIT lesson is why one call is unlikely to be compiled. CDS does not compile methods.
 
 </Mistake>
 
@@ -250,12 +250,12 @@ The specification has to say what loading, linking, initialization, and each byt
 
 Chapter 1 of the Java SE 21 JVM specification says the virtual machine does not assume any particular implementation technology, host hardware, or host operating system. It is not inherently interpreted. It can be implemented by compiling its instruction set to that of a silicon CPU, and it may also be implemented in microcode or directly in silicon.
 
-The sentence about implementor freedom in this edition sits in §2.13, "Public Design, Private Implementation." The specification describes an abstract machine. To implement it correctly you need only be able to read the class file format and correctly perform the operations specified there. Details that are not part of the specification are left to the implementor, and the text's own examples are the memory layout of run-time data areas, the garbage-collection algorithm, and internal optimization of the instructions, "for example, translating them into machine code."
+The introduction of Chapter 2, before §2.1, describes an abstract machine and leaves details to the implementor. Its sentence is: "For example, the memory layout of run-time data areas, the garbage-collection algorithm used, and any internal optimization of the Java Virtual Machine instructions (for example, translating them into machine code) are left to the discretion of the implementor." §2.13, "Public Design, Private Implementation," is a different paragraph. It says it is "perfectly feasible and desirable for the implementor to modify or optimize the implementation within the constraints of this specification," and that "What is \"under the hood\" is the implementor's business."
 
 CDS is one of those details. It is a way of laying out and reusing class metadata. The operations the program observes still have to match the specification: the class becomes initialized before `main` runs, and `openingCopies` returns 12.
 
 <SpecVsImpl>
-<Spec source={{ label: "JVMS SE 21, Chapter 1 and §2.13", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.13" }}>
+<Spec source={{ label: "JVMS SE 21, Chapter 2 introduction and §2.13", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html" }}>
 
 The specification requires the class file to be readable and the operations it names to be performed. Memory layout and internal optimizations are the implementor's. CDS, an AOT cache, and a native executable are not specified. A JVM with no archive, doing the same initialization and returning 12, conforms.
 
@@ -269,7 +269,7 @@ This HotSpot maps `lib/server/classes.jsa` by default. The banner gains `sharing
 
 <Recap>
 
-- Chapter 1 leaves the implementation technology open. §2.13 leaves memory layout and internal optimizations to the implementor.
+- Chapter 1 leaves the implementation technology open. The Chapter 2 introduction leaves memory layout and internal optimizations, including translation to machine code, to the implementor. §2.13 says the implementor must perform the specified operations and may hide how.
 - CDS is HotSpot's archive of class metadata. The specification's demand is the program's result, including initialization before `main`.
 - On this JDK the default is to map the archive. Turning that off changes load sources and leaves `shelf-ready 12` in place.
 
@@ -342,9 +342,9 @@ The costs that remain on a Bookshelf deploy:
 
 **Native image is the other way to start.** It is not a HotSpot flag, and it is not CDS. The [GraalVM Native Image documentation](https://www.graalvm.org/latest/reference-manual/native-image/) describes a builder, `native-image`, that compiles the program ahead of time into a native executable for one operating system and one architecture. The executable contains the application classes, the standard-library classes it needs, the language runtime, and statically linked native code from the JDK. The documentation presents immediate startup, with no warmup of the HotSpot kind, as the point of that executable. This machine has no `native-image` tool on the path, so this lesson has no binary and no elapsed time to show. Those claims stay the documentation's claims.
 
-The limit has a name in that documentation: the **closed-world assumption**. The builder decides, at build time, which classes, methods, and fields are reachable, by a static analysis that does not run the application. Code that picks a class only while it is running can escape that analysis. The documentation names reflection, JNI, dynamic proxies, and classpath resources as cases that often need extra configuration, because the analysis cannot always see them. A Bookshelf feature that loads a plugin the builder never observed is outside the executable.
+The limit has a name in that documentation: the **<Term id="closed-world-assumption">closed-world assumption</Term>**. The builder decides, at build time, which classes, methods, and fields are reachable, by a static analysis that does not run the application. Code that picks a class only while it is running can escape that analysis. The documentation names reflection, JNI, dynamic proxies, and classpath resources as cases that often need extra configuration, because the analysis cannot always see them. A Bookshelf feature that loads a plugin the builder never observed is outside the executable.
 
-<Fidelity level="impl" label="GraalVM Native Image" /> This is a description of that builder, from its documentation. It is not a JVM-specification requirement, and it is not what `java` did in the runs above. HotSpot with CDS still starts a JVM, still loads the application class from its class file, and still interprets `main`.
+<Fidelity level="impl" label="GraalVM Native Image" /> This is a description of that builder, from its documentation. It is not a JVM-specification requirement, and it is not what `java` did in the runs above. HotSpot with CDS still starts a JVM and still loads the application class from its class file. CDS does not compile methods. This log was not asked for compilations, so it does not show whether that one call of `main` stayed in the interpreter.
 
 <Preview to="spring-boot/startup-internals/what-springapplicationrun-does">
 
@@ -375,7 +375,7 @@ After a restart, Priya has a short list that matches the runs above.
 
 She leaves the server on the default. `java -version` ending in `mixed mode, sharing` is the one-line check that the archive is in use. If a first search is slow, she splits the cause. JDK class metadata is the archive's job, and the `shared objects file` lines are how you see it. Application classes, their initializers, and methods that have not been compiled yet are the rest of the wait. A class-load log on a staging start shows her own classes with a `file:` source, which is what `ShelfReadyShared` printed, or with a `jar:` source when the class is inside a JAR. The loading lesson is where a JAR source comes from. This lesson's runs use a directory on the class path, so the captured application line is `file:`. That is the moment a custom CDS archive, documented by the Java 21 launcher, becomes worth trying. This lesson did not build one, so it does not claim a number for it.
 
-She does not copy a JDK 24 command onto this JDK 21 service. `AOTCache` fails the process before `main`. When the service moves to a JDK that has JEP 483, the training run has to load the classes production will load, and the cache has to be built with that same JDK. That is a later version's procedure.
+She does not copy a JDK 24 command onto this JDK 21 service. `AOTCache` fails the process before `main`. When the service moves to a JDK that has JEP 483, the training run has to load the classes production will load. The JEP requires the same JDK release, the same hardware architecture, and the same operating system, and it says class paths must contain only JAR files. A directory of class files is not supported. This lesson's runs use a directory, so they are not a training run for that cache. That is a later version's procedure.
 
 She treats a native executable as a different build, with the closed-world limit written down next to the decision. Frameworks that wire objects by reflection need the configuration the GraalVM docs describe. The day-to-day startup of Bookshelf on Spring Boot is the module linked above.
 
@@ -385,9 +385,9 @@ She treats a native executable as a different build, with the closed-world limit
 
 **What the language does.** The class is initialized before `main` runs. The static initializer calls `openingCopies`, prints `opening-shelf`, and stores 12. `main` reads that field, concatenates it, and prints `shelf-ready 12`. Those steps are required. Sharing on and sharing off both produce them.
 
-**What HotSpot does on the default, which this class uses.** The process maps `lib/server/classes.jsa`. The captured picture of that default is `ShelfReadyShared`, which adds a log and `-Xmx128m`. Object and String come from `shared objects file`. The application class comes from `file:<classes>/`, because it is not in the archive. Its initializer runs. `main` runs as bytecode. The archive did not compile it. A later call, if the method became hot, could be compiled. One call does not show that.
+**What HotSpot does on the default, which this class uses.** The process maps `lib/server/classes.jsa`. The captured picture of that default is `ShelfReadyShared`, which adds a log and `-Xmx128m`. Object and String come from `shared objects file`. The application class comes from `file:<classes>/`, because it is not in the archive. Its initializer runs. The archive did not compile `main`. This log was not asked to print compilations. One call is the reason a compilation is unlikely, carried over from the JIT lesson.
 
-**What the specification contributes.** Initialization before the active use, and the value 12. The archive, the region names, and the word `sharing` are HotSpot, on this JDK.
+**What the specification contributes.** Initialization immediately before `main` is invoked, and the value 12. The archive, the region names, and the word `sharing` are HotSpot, on this JDK.
 
 </TraceThisLine>
 
@@ -444,7 +444,7 @@ The follow-up: the default CDS archive, on JDK 21, maps prepared metadata for a 
 
 <InterviewQuestion q="How do CDS, a Leyden AOT cache, and GraalVM native image differ as answers to startup?" level="Senior" followUp="What breaks if a native image meets a class the build never saw?">
 
-CDS, in HotSpot, maps an archive of class metadata. JDK 12 and later ship a default archive of JDK classes, and JDK 21 can also archive application classes with a separate dump. The process is still a JVM. Methods still start interpreted.
+CDS, in HotSpot, maps an archive of class metadata. JDK 12 and later ship a default archive of JDK classes, and JDK 21 can also archive application classes with a separate dump. The process is still a JVM. The archive does not compile methods. CDS does not hand `main` to a compiler. Whether this one call stayed interpreted was not logged. The JIT lesson is why a single call often never produces a compilation line.
 
 JEP 483, in JDK 24, adds an AOT cache. A training run records the application, a second step writes the cache, and later runs map classes that are already loaded and linked. The JEP describes this as CDS plus loading and linking. On JDK 21.0.11 the flag `-XX:AOTCache` is unrecognized and the process does not start. The cache also, by that JEP, does not include classes loaded by user-defined class loaders.
 
@@ -482,7 +482,7 @@ Using the captured output of `ShelfReadyShared`, answer three questions.
 
 - A restarted server is slow on the first requests because class metadata is built as classes are first used, and because hot methods are compiled only after they run. The program's result is already fixed: `opening-shelf`, then `shelf-ready 12`.
 - JDK 21 maps a default CDS archive, `lib/server/classes.jsa`, under `-Xshare:auto`. The banner says `sharing`. Object and String load from `shared objects file`. The application class loads from its class file. `-Xshare:off` loads Object and String from `jrt:/java.base` and drops the word `sharing`.
-- HotSpot's archive regions are read-write, read-only, a relocation bitmap that is unmapped after the map, and a heap region. That layout is the tag `jdk-21.0.11-ga`, and it is an implementor choice. JVMS Chapter 1 and §2.13 require the operations, and leave this layout open.
+- HotSpot's archive regions are read-write, read-only, a relocation bitmap that is unmapped after the map, and a heap region. That layout is the tag `jdk-21.0.11-ga`, and it is an implementor choice. JVMS Chapter 1 and the Chapter 2 introduction require the operations and leave this layout open. §2.13 says the implementor must perform those operations.
 - JDK 24's AOT cache loads and links classes ahead of time. On 21.0.11, `-XX:AOTCache=app.aot` is an unrecognized option. GraalVM native image is a separate ahead-of-time executable with a closed-world limit. The tool is not installed here, so this lesson shows no binary and no timing. Server startup as an operational problem continues in the Spring Boot module.
 
 </Summary>

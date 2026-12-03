@@ -59,7 +59,7 @@ The snapshot is the number and nothing else. No line names `QuietTotal`. On this
 
 <Bytecode src="jvm/the-execution-engine/jit-compilation-and-tiered-compilation/BusyShelf.java" method="static int total" />
 
-Read one line of the log with the printer's own layout. `CompileTask::print_impl` in HotSpot writes, in order: the timestamp in milliseconds, the compile id, five attribute characters, then (because tiered compilation is on) the compilation level, then the method. The first attribute character is `%` when the compilation is an on-stack replacement, and a space otherwise. An on-stack replacement is a compilation of a loop at a bytecode index, so the method can switch to the compiled loop without waiting to be called again from the top. The source prints that index as `@` followed by the index, and then the bytecode size in parentheses.
+Read one line of the log with the printer's own layout. `CompileTask::print_impl` in HotSpot writes, in order: the timestamp in milliseconds, the compile id, five attribute characters, then the compilation level, then the method. The first attribute character is `%` when the compilation is an on-stack replacement, and a space otherwise. An on-stack replacement is a compilation of a loop at a bytecode index, so the method can switch to the compiled loop without waiting to be called again from the top. The source prints that index as `@` followed by the index, and then the bytecode size in parentheses.
 
 So this line from the snapshot:
 
@@ -69,7 +69,7 @@ So this line from the snapshot:
 
 says: at 15 ms, compile id 7, the `%` marks an on-stack replacement, the level is 3, the method is `main`, the loop bytecode index is 4, and `main` is 36 bytes long. Offset 4 in this `main` is the loop test, the same `iload_2` the interpreter lesson pointed at. The timestamp and the compile id will differ on the next run. The level, the `%`, the `@ 4`, and the size are the parts tied to the method.
 
-`total` itself appears twice before that, at level 3 and then at level 4. The level 3 line is printed again with the words `made not entrant`. Both runs, the quiet one and the busy one, agree on the arithmetic. The busy one also has compiled versions of the methods.
+`total` itself appears twice before that, at level 3 and then at level 4. The level 3 line is printed again with the words `made not entrant`. On this snapshot that third line is `15    5       3       BusyShelf::total (4 bytes)   made not entrant`, and it repeats compile id 5 from the first `total` line. It comes after compile id 6, the level 4 line. Repeating an id with `made not entrant` is not a third compilation. Both runs, the quiet one and the busy one, agree on the arithmetic. The busy one also has compiled versions of the methods.
 
 <Recap>
 
@@ -89,7 +89,27 @@ The level column is not decoration. Ask HotSpot to refuse every level above 1, w
 
 Every `BusyShelfC1` line in this snapshot has level 1. There is no level 4 line, and no `made not entrant`. The printed total is still 28,000,000. The flag did not change the arithmetic. It changed how far the compiler was allowed to climb.
 
-The Java 21 launcher says tiered compilation is enabled by default, and that `-XX:-TieredCompilation` disables it. `TieredStopAtLevel` is the finer knob: the policy source describes it as a testing switch that sticks the JVM to a given level, and gives level 1 as the example that compiles with C1 alone.
+The Java 21 launcher says `-XX:+TieredCompilation` is enabled by default, and that `-XX:-TieredCompilation` disables it. `TieredStopAtLevel` is the finer knob: the policy source describes it as a testing switch that sticks the JVM to a given level, and gives level 1 as the example that compiles with C1 alone.
+
+The same file, `compilationPolicy.hpp` at `jdk-21.0.11-ga`, names five execution levels. These lines are the file's own, with the list markers trimmed:
+
+- `level 0 - interpreter (Profiling is tracked by a MethodData object, or MDO in short)`
+- `level 1 - C1 with full optimization (no profiling)`
+- `level 2 - C1 with invocation and backedge counters`
+- `level 3 - C1 with full profiling (level 2 + All other MDO profiling information)`
+- `level 4 - C2 with full profile guided optimization`
+
+C1 and C2 are HotSpot's two JIT compilers. The Java 21 launcher calls C1 the C1 JIT compiler when it describes "Client VM emulation." C2 is the compiler the policy uses at level 4. The specification never mentions C1, C2, or these levels. JVMS Chapter 1 leaves "translating them into machine code" to the implementor. The levels are how this implementor organizes that freedom.
+
+| Level | Who runs it | What it records | Which line in these runs shows it |
+|---|---|---|---|
+| 0 | The interpreter | A profile in a MethodData object | No compilation line. `QuietTotal` stayed here |
+| 1 | C1, full optimization, no profiling | No profile for a later compiler | Every `BusyShelfC1` line |
+| 2 | C1 | Invocation and backedge counters | Not in these snapshots |
+| 3 | C1 | Those counters, plus the rest of the profile | `total`, then `main @ 4` |
+| 4 | C2 | Uses that profile | `total` at level 4, then `main @ 4` at level 4 |
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> Execution starts at level 0. The policy can next compile at level 3, or at level 2 when the C2 queue is long, because the same file says a level 3 method is slower than a level 2 method and should not sit there waiting. After profiling at level 3, the transition is to level 4. A method the policy judges trivial can be left at level 1 instead of being sent to C2, which is why "compiled" is not always "level 4."
 
 <WhatIf q="the loop ran twice instead of 200,000 times?">
 
@@ -100,34 +120,52 @@ You would be back near `QuietTotal`. Two calls are real work for the interpreter
 <Recap>
 
 - `TieredStopAtLevel=1` keeps this run's level column at 1.
-- The default run climbs to level 4 and then marks the level 3 version `made not entrant`.
-- The numeric result does not depend on the level.
+- The policy's five levels are 0 interpreter, 1 C1 with no profile, 2 C1 with counters, 3 C1 with a full profile, 4 C2 using that profile.
+- The default run climbs to level 4 and then marks the level 3 version `made not entrant`. The numeric result does not depend on the level.
 
 </Recap>
 
 </Layer>
 
-<Layer n={5} title="Five levels, two compilers">
+<Layer n={5} title="One method, from the interpreter to level 4">
 
-HotSpot's compilation policy, in `compilationPolicy.hpp` from the tag `jdk-21.0.11-ga`, names five execution levels. These words are the file's own:
+The level table is the map. This is one method walking it. `BusyShelf::total` is four bytes: `iload_0`, `iload_1`, `imul`, `ireturn`. The snapshot prints three lines for it, and the compile ids on this run are 5 and then 6. A later run can print different ids. The order of the levels is the fact.
 
-- Level 0 is the interpreter.
-- Level 1 is C1 with full optimization and no profiling.
-- Level 2 is C1 with invocation and backedge counters.
-- Level 3 is C1 with full profiling.
-- Level 4 is C2 with full profile-guided optimization.
+**The interpreter is counting.**
 
-C1 and C2 are HotSpot's two JIT compilers. C1 is the one the launcher calls the C1 JIT compiler when it describes client-style emulation. C2 is the compiler the policy uses at level 4. The specification never mentions C1, C2, or these levels. JVMS Chapter 1 leaves "translating them into machine code" to the implementor. The levels are how this implementor organizes that freedom.
+- **What.** `total` starts at level 0. No compilation line exists yet. Each call is an invocation. Each trip of `main`'s loop is also a backedge, the `goto 4` you already saw.
+- **Why.** The policy file says levels 0, 2, and 3 notify the runtime with invocation counters and backedge counters, and the policy compares those counts with thresholds that grow when the compile queue is long. This log does not print the counter values.
+- **What changed.** Nothing in the code cache for `total` yet. The bytecode is what runs.
+- **Notice.** There is no line in this snapshot that says "compiled after N calls." The next line is the evidence that a threshold was crossed, not a number you can copy onto another program.
 
-<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> Execution starts at level 0. The policy can next compile at level 3, or at level 2 when the C2 queue is long, because the same file says a level 3 method is slower than a level 2 method and should not sit there waiting. After profiling at level 3, the transition is to level 4. A method the policy judges trivial can be left at level 1 instead of being sent to C2, which is why "compiled" is not always "level 4."
+**C1 installs a level 3 version.**
 
-This ladder is **<Term id="tiered-compilation">tiered compilation</Term>**. The default run of `BusyShelf` showed the common climb for `total`: level 3, then level 4. The stopped run showed the level 1 rung only, because the flag forbade the rest.
+- **What.** The first `total` line is `14    5       3       BusyShelf::total (4 bytes)`.
+- **Why.** Level 3 is C1 with a full profile. The policy's common next step after the interpreter is this rung, so a later compiler has notes to read.
+- **What changed.** Compile id 5 is a compiled version of `total` in the code cache. The method is 4 bytes, the same four instructions.
+- **Notice.** The attribute characters are spaces, not `%`. This compilation is of the method, not of a loop index inside it.
+
+**C2 installs a level 4 version.**
+
+- **What.** The next line is `15    6       4       BusyShelf::total (4 bytes)`.
+- **Why.** Level 4 is C2 using the profile. The level 3 version has been running and recording. C2 builds a second compiled version from those notes.
+- **What changed.** Compile id 6 is a second compiled version of the same method. Compile id 5 is still in the log, and still named.
+- **Notice.** Two compiled versions of one 4-byte method. The bytecode did not grow.
+
+**The level 3 version is set aside.**
+
+- **What.** The third line is `15    5       3       BusyShelf::total (4 bytes)   made not entrant`.
+- **Why.** `nmethod::make_not_entrant` patches that compiled entry so it jumps to a runtime stub. `log_state_change` then prints `made not entrant` when `PrintCompilation` is on. The compiled version is unlinked from the method after that print.
+- **What changed.** Compile id 5 is no longer the version the method enters. Compile id 6, the level 4 version, is the replacement. The bytecode is still there.
+- **Notice.** The compile id is 5 again. This line is the same compilation as the first `total` line, now invalidated. It is not a new compilation and not a third compiler.
+
+The `%` line is the same climb, one step shorter to read, on `main` instead of on `total`. `15    7 %     3       BusyShelf::main @ 4 (36 bytes)` is C1 compiling the loop at bytecode index 4, which is `iload_2`. A later line, `16    9 %     4       BusyShelf::main @ 4 (36 bytes)`, is C2 compiling that same loop index. The `%` is `CompileTask::print_impl` seeing an on-stack replacement. The method can switch to the compiled loop without waiting to be called again from the top.
 
 <Recap>
 
-- 0 interpreter, 1 C1 without a profile, 2 C1 with counters, 3 C1 with a full profile, 4 C2 using that profile.
-- The recorded run climbed 3 then 4. A trivial method may stop at 1 even when the flag allows 4.
-- The five levels are HotSpot's policy, not a clause of the JVM specification.
+- On this snapshot, `total` goes interpreter, then compile id 5 at level 3, then compile id 6 at level 4, then compile id 5 again with `made not entrant`.
+- The repeated id is the level 3 version being invalidated, not a third compilation.
+- `main @ 4` does the same climb for the loop: level 3 with `%`, then level 4 with `%`.
 
 </Recap>
 
@@ -135,7 +173,9 @@ This ladder is **<Term id="tiered-compilation">tiered compilation</Term>**. The 
 
 <Layer n={6} title="Why bother with the middle rungs">
 
-Level 4 wants information level 0 does not have yet. Which branches are taken? Which types arrive at a call? C1 at level 3 collects that profile while the method runs, and C2 reads it when it builds the level 4 code. Compiling straight to C2 on the first call would either guess, or block the packing desk while a heavy compiler worked. The middle rung lets the method run, and takes notes.
+Level 4 wants information level 0 does not have yet. Which branches are taken? Which types arrive at a call? A fast compiler takes notes while the method runs, and a slow compiler uses those notes. The packing loop is the example: `total` ran at level 3, then at level 4. That ladder is **<Term id="tiered-compilation">tiered compilation</Term>**.
+
+C1 at level 3 collects that profile while the method runs, and C2 reads it when it builds the level 4 code. Compiling straight to C2 on the first call would either guess, or block the packing desk while a heavy compiler worked. The middle rung lets the method run, and takes notes.
 
 The policy counts two things. An invocation is a call of the method. A backedge is a jump back to an earlier bytecode, which is what a loop does at the `goto`. The file writes the interpreter-to-level-3 test as a comparison of those counts against thresholds, and then multiplies the thresholds by a scale that grows with the compile queue. A busy compiler is a reason to wait longer. That is why a tutorial's "methods compile after 10,000 calls" is not a fact you can carry to a server.
 
@@ -153,9 +193,9 @@ Warm-up is the stretch of the run before the level 4 version exists. During warm
 
 <Layer n={7} title="The old compiled version steps aside">
 
-The level 3 machine code and the level 4 machine code are two residents of the code cache. The method can be linked to one of them. In the `BusyShelf` log, the level 3 line for `total` is printed again with `made not entrant` after the level 4 line.
+The level 3 machine code and the level 4 machine code are two residents of the code cache. The method can be linked to one of them. In the `BusyShelf` log, the level 3 line for `total` is printed again with `made not entrant` after the level 4 line. On this snapshot the repeated compile id is 5, the id of the first `total` line. The level 4 line is a different id. The repeated id is not a new compilation.
 
-That phrase is printed by `nmethod::log_state_change` when `PrintCompilation` is on. The method that logs it is `nmethod::make_not_entrant`. For an ordinary compiled method, that function patches the compiled entry so it jumps to a runtime stub, then unlinks that compiled version from the method. The bytecode is still there. The interpreter can still run it. A newer compiled version can be linked in its place. The level 3 code has not been edited into level 4 code. It has been set aside.
+That phrase is printed by `nmethod::log_state_change` when `PrintCompilation` is on. The method that logs it is `nmethod::make_not_entrant`. For an ordinary compiled method, that function patches the compiled entry so it jumps to a runtime stub, prints the phrase, and then unlinks that compiled version from the method. The bytecode is still there. The interpreter can still run it. A newer compiled version can be linked in its place. The level 3 code has not been edited into level 4 code. It has been set aside.
 
 <Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> The snapshot shows the order for `total`: a level 3 compilation, a level 4 compilation, then `made not entrant` on the level 3 compilation. The source shows what the phrase means. The snapshot shows when it happened on this run.
 
@@ -173,11 +213,11 @@ The frame and the pc register do not go away. A thread that was inside the level
 
 <Layer n={8} title="The policy, in its own comment">
 
-The comment at the top of `compilationPolicy.hpp` is the map. The five levels above are quoted from it, including "level 0 - interpreter" and "level 4 - C2 with full profile guided optimization." The same comment says execution starts at level 0, and that `TieredStopAtLevel` exists mostly for testing. Setting it to 1, the file says, compiles with pure C1. `BusyShelfC1` is that experiment: every level column is 1.
+The comment at the top of `compilationPolicy.hpp` is the map. The five level lines were quoted in the level table, including the parentheses: `level 0 - interpreter (Profiling is tracked by a MethodData object, or MDO in short)` and `level 4 - C2 with full profile guided optimization`. The same comment says execution starts at level 0, and that `TieredStopAtLevel` exists mostly for testing. Setting it to 1, the file says, compiles with pure C1. `BusyShelfC1` is that experiment: every level column is 1.
 
 The `%` is not a convention someone guessed from a blog. `CompileTask::print_impl` sets the first attribute character with `is_osr_method ? '%' : ' '`, and when that flag is set it prints ` @ ` and the on-stack-replacement bytecode index. The `(36 bytes)` and `(4 bytes)` are `method->code_size()`.
 
-`make_not_entrant` is the invalidation. After the entry is patched and the compiled version is unlinked, `log_state_change` prints `made not entrant` if `PrintCompilation` is true. You have now read the three pieces that produce the log: the policy that chooses a level, the printer that formats the line, and the invalidation that adds the trailing phrase.
+`make_not_entrant` is the invalidation. After the entry is patched, `log_state_change` prints `made not entrant` if `PrintCompilation` is true. The compiled version is then unlinked from the method. You have now read the three pieces that produce the log: the policy that chooses a level, the printer that formats the line, and the invalidation that adds the trailing phrase.
 
 <Recap>
 
@@ -217,7 +257,9 @@ Warm-up is the practical consequence. If Priya times the stock-take from the fir
 
 On the Bookshelf server the first requests of a process are the warm-up. Class loading, the interpreter, and C1 all happen then. The steady hour is a handful of methods sitting at level 4, with the long tail of once-per-request code still interpreted. That split is the point of the policy. You do not compile the long tail. You do not interpret the packing loop forever.
 
-When a production graph shows a slow first minute and a fast rest, this log is the picture you go looking for. `-XX:+PrintCompilation` on a test run, or the compilation events in a later flight recording, should show the hot methods arriving at level 4. If a method you expected to be hot never appears, it is not hot in that run. If it appears and stays at level 3, the C2 queue or a trivial-method decision is the next place to look. The optimizations inside the level 4 code are the next lesson.
+When a production graph shows a slow first minute and a fast rest, this log is the picture you go looking for. `-XX:+PrintCompilation` on a test run, or the compilation events in a later flight recording, should show the hot methods arriving at level 4. If a method you expected to be hot never appears, it is not hot in that run. If it appears and stays at level 3, the C2 queue or a trivial-method decision is the next place to look.
+
+The four instructions of `total` are the ones you already walked in <LessonLink to="jvm/the-execution-engine/interpreter">the interpreter</LessonLink>. The compiled copies live in the <LessonLink to="jvm/runtime-data-areas/code-cache-and-direct-memory">code cache</LessonLink>. What the level 4 copy is allowed to change inside the method is <LessonLink to="jvm/the-execution-engine/what-the-jit-optimizes">what the JIT optimizes</LessonLink>.
 
 ### Check your understanding
 
@@ -299,6 +341,15 @@ The timestamps and compile ids in your snapshot may differ. The levels, the `%`,
 </Solution>
 
 </Exercise>
+
+<TraceThisLine code={`s += total(i & 7, 40);`}>
+
+1. **Interpreter.** The call starts at level 0. `total` is still `iload_0`, `iload_1`, `imul`, `ireturn`.
+2. **Level 3.** On this `BusyShelf` snapshot, compile id 5 installs a C1 version of `total`. The line is level 3 and `(4 bytes)`.
+3. **Level 4.** Compile id 6 installs the C2 version. Same method, same 4 bytes of bytecode.
+4. **Set aside.** The next line repeats compile id 5 and says `made not entrant`. That is the level 3 version being unlinked, not a third compilation. The number printed after the loop is 28000000.
+
+</TraceThisLine>
 
 <Summary>
 

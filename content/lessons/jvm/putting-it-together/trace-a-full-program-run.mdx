@@ -58,7 +58,7 @@ Two selectors are doing different jobs in the run below. `-Xlog:class+load,class
 
 The program is a checkout total. `PriceList` holds today's price in a static field, `price`, set to 40. `Checkout.lineTotal` multiplies the number of copies by that field. `main` calls `lineTotal` 200,000 times. The copy count is `i & 7`, so it cycles through 0, 1, 2, 3, 4, 5, 6, 7.
 
-Each trip also allocates a 128-byte array, stores 1 in its first slot, and puts the array into the static field `lastSlip`. The next trip overwrites that field. The array that used to be there is then unreachable, apart from the local variable, and the local variable dies at the end of the trip. After the loop, `lastSlip` is set to null, so the last array is unreachable too. Those arrays are the short-lived slips.
+Each trip also allocates a 128-byte array, stores 1 in its first slot, and puts the array into the static field `lastSlip`. On the next trip, `astore` points `slip` at the new array while `lastSlip` still holds the old one. The following `putstatic` moves `lastSlip` to the new array, and the old array is then unreachable. `lastSlip` keeps the current array reachable after the local dies at the end of the trip. After the loop, `lastSlip` is set to null, so the last array is unreachable too. Those arrays are the short-lived slips. In `javap` of `main`, `astore_3` is at offset 25 and `putstatic` of `lastSlip` is at offset 31.
 
 The arithmetic does not use the slips. 200,000 divides by 8, so each of 0 through 7 appears 25,000 times.
 
@@ -157,7 +157,7 @@ The command in the output panel is the launch: JDK 21.0.11, heap 16 MB, compilat
 - **What.** The log says thread `main` is initializing `PriceList`, then `Initializing 'PriceList' (… ) by thread "main"`, then that the same thread is recursively initializing `PriceList`.
 - **Why.** `lineTotal` reads `PriceList.price` with `getstatic`, the instruction at offset 1, after `iload_0`. The initialization lesson's rule is that using a static field initializes its class. `price` is not a compile-time constant: javap shows a `<clinit>`.
 - **What changed.** After this, `<clinit>` has stored 40 into `price`. The javap of that method is `bipush 40`, then `putstatic`. The initialization lesson's log says `(no method)` when a class has no `<clinit>`. This line does not say `(no method)`.
-- **Notice.** The number in front of `Initializing`, and the hex address, are this run's. The class name and the thread name are the part to keep. "Recursively" is HotSpot's word for the same thread and the same class appearing again. The specification's rule, JVMS §5.5, is that a thread already initializing a class does not start that initialization over when it asks again.
+- **Notice.** The number in front of `Initializing`, and the hex address, are this run's. The class name and the thread name are the part to keep. "Recursively" is HotSpot's word for the same thread and the same class appearing again. The ask, in this class, is `<clinit>`'s `putstatic` of `price`, which looks up `PriceList` while `PriceList` is still being initialized. JVMS §5.5 completes that request normally because this thread is already initializing the class. `<clinit>` does not run twice.
 
 <Bytecode src="jvm/putting-it-together/trace-a-full-program-run/Checkout.java" cls="PriceList" method="static {}" />
 
@@ -200,8 +200,8 @@ Take `lineTotal(3)`, the shape of every call. Copies 3, price 40.
 
 - **What.** This snapshot has three such lines, `GC(0)`, `GC(1)`, and `GC(2)`. Each one in this run reads `9M->1M(16M)`, with a different millisecond field: `0.278ms`, then `0.145ms`, then `0.144ms`.
 - **Why.** The loop allocated a 128-byte array per trip and dropped the previous one. The heap is 16 MB, so G1 collected. The cause in parentheses is `G1 Evacuation Pause`. The G1 lesson uses that cause for a young collection started by allocation. It uses `Pause Full (System.gc())` for a collection requested by `System.gc`. This program never calls `System.gc`.
-- **What changed.** The used heap in the line falls, in this run from 9M to 1M, inside a 16M heap. The unreachable slips are the objects this loop made available. The line does not itemise them.
-- **Notice.** The milliseconds and the before/after sizes are this run's. `(16M)` matches the heap we asked for. A later run can print different sizes and different times. The count of three is this snapshot's count.
+- **What changed.** The used heap in the line falls, in this run from 9M to 1M. The parenthesis is committed capacity, 16M in this snapshot. It matches the heap because both `-Xms` and `-Xmx` were 16m. It is not a separate max field. The GC-logs lesson reads that parenthesis as `heap->capacity()`. The unreachable slips are the objects this loop made available. The line does not itemise them.
+- **Notice.** The milliseconds and the before/after sizes are this run's. `(16M)` is committed capacity, equal to the max only because the initial size and the max were both 16m. A later run can print different sizes and different times. The count of three is this snapshot's count.
 
 **Step 8. `28000000`, then the process ends.**
 
@@ -233,7 +233,7 @@ Three language mechanisms are doing the work. You have met each one. This is whe
 
 **The static field.** `price` belongs to the class `PriceList`, not to an object. There is no `new PriceList()` anywhere. `lineTotal` reads the field with `getstatic`. JLS initialization runs the class's static initializer before that read can observe the field, which is why `<clinit>`'s `putstatic` of 40 happens as part of initialization. The sum 28,000,000 is the evidence the reads saw 40: every product in the closed form used 40, and the program agreed.
 
-**The call.** `main` calls a static method. Each call gets its own frame: slot 0 is `copies`, and the operand stack starts empty. `ireturn` drops that frame and hands the int back. Two hundred thousand calls are two hundred thousand frames, one after another, on the same thread. They do not pile up. The frame is gone before the next call.
+**The call.** `main` calls a static method. In the JVMS model each call gets its own frame: slot 0 is `copies`, and the operand stack starts empty. `ireturn` drops that frame and hands the int back, before the next call. The bytecode calls `lineTotal` 200,000 times. Once the compilation lines for `main` exist, HotSpot may inline `lineTotal` and not push a frame per call. The `-Xint` run is the one that keeps every call on the interpreter. Either way the sum is 28,000,000.
 
 **The short-lived array.** `newarray` of 128 bytes allocates an object on the heap. Storing it in `lastSlip` makes the static field a GC root for that one array. The next store moves the root to a new array, so the previous array is unreachable. The GC-roots lesson is that an unreachable object is what a collection may reclaim. The young-pause lines are the collections that ran while those arrays were being dropped.
 
@@ -248,7 +248,7 @@ A second example of the same three mechanisms is the `-Xint` run. Same field, sa
 <Recap>
 
 - `price` is a class field. `<clinit>` stores 40. `getstatic` reads it.
-- Each call of `lineTotal` has its own frame, and `ireturn` drops it.
+- In the JVMS model each call of `lineTotal` has its own frame and `ireturn` drops it. After `main` is compiled, HotSpot may inline `lineTotal` and not push that frame. The `-Xint` run keeps every call on the interpreter.
 - `lastSlip` keeps one array reachable. The previous array becomes unreachable when the field is overwritten.
 - `System.gc` is a hint. These pauses are evacuation pauses.
 
@@ -266,7 +266,7 @@ Four memories are involved in one call of `lineTotal(3)`, after `PriceList` has 
 
 **The slip** lives on the heap. It is an array object. When `lastSlip` no longer points at it and the local is dead, a collection may reclaim it. The young-pause line is HotSpot reporting that a collection ran. The 9M-to-1M figure is this run's report of used heap before and after, not a receipt that itemises the arrays.
 
-**The compiled code**, once the compilation lines have appeared, is native code. The interpreter lesson placed HotSpot's interpreter, and compiled methods, in the code cache. The bytecode javap shows stays with the class. The `-Xint` run has no compilation line for the class, so that run does not give us a compiled method to locate. The frame and the heap story are the same in both runs, because the instruction results are the same.
+**The compiled code**, once the compilation lines have appeared, is native code. The interpreter lesson placed HotSpot's interpreter, and compiled methods, in the code cache. The bytecode javap shows stays with the class. The `-Xint` run has no compilation line for the class, so that run does not give us a compiled method to locate. The instruction results are the same in both runs. The frame is the interpreter story; the compiling run may inline `lineTotal`.
 
 <SpecVsImpl>
 <Spec>
@@ -297,7 +297,7 @@ This process printed `Using G1`, verification lines, `Initializing 'PriceList'`,
 
 The lines are real, and they are also narrow. A few limits are worth keeping next to the snapshot, because they are how you avoid reading a sentence the log did not write.
 
-**The selectors.** `-Xlog:class+load` is the load line, at its ordinary level. `class+init=debug` is what this command added so the initialization lines would be in the log. The verification lines are in that same output. `gc` is the collector line and the pause lines. The decorator `none` strips the time, level, and tag prefix, which is why a kept line starts with `Using`, `PriceList`, `Start`, `Thread`, a number, `GC`, or the total. The loading lesson used that same `none` so a filter can see the class name at the start of the line.
+**The selectors.** `-Xlog:class+load` is the load line, the `source:` line, at its ordinary level. The verification lines come from `class+init=debug` on this JDK, not from `class+load`. `class+init=debug` is also why the initialization lines are in the log. `gc` is the collector line and the pause lines. The decorator `none` strips the time, level, and tag prefix, which is why a kept line starts with `Using`, `PriceList`, `Start`, `Thread`, a number, `GC`, or the total. The loading lesson used that same `none` so a filter can see the class name at the start of the line.
 
 **The compilation message is not `-Xlog`.** `-XX:+PrintCompilation` has its own shape: integers, a method name, a size in bytes, sometimes `@` and an offset, sometimes `%`, sometimes `made not entrant`. Matching `(6 bytes)` and `@ 4` to javap is as far as this lesson goes. The compilation lesson names the levels those integers stand for.
 
@@ -374,6 +374,19 @@ In the first snapshot, what is the order of the kept notes about `PriceList`?
 >
 
 What changed between the two runs, and what did not?
+
+</Quiz>
+
+<Quiz
+  id="trace-capacity"
+  options={[
+    { text: "Committed capacity. It is 16M here because both -Xms and -Xmx were 16m. It is not a separate max field.", correct: true, why: "The GC-logs lesson reads the parenthesis as heap capacity. With the initial size and the max both set to 16m, capacity and the max are the same number." },
+    { text: "The value of -Xmx, which the log prints in its own field.", why: "The line has no separate max field. 16M is the capacity parenthesis. It matches -Xmx on this run because -Xms was 16m too." },
+    { text: "The size of one 128-byte slip.", why: "A slip is 128 bytes. 16M is the heap capacity reported on the pause line." }
+  ]}
+>
+
+In `9M->1M(16M)`, what is the `16M`?
 
 </Quiz>
 

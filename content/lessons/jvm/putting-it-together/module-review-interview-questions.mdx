@@ -67,6 +67,8 @@ This class is the class named on the command line. JLS §12.1 initializes that c
 
 <Bytecode src="jvm/putting-it-together/module-review-interview-questions/FirstRequest.java" method="static {}" />
 
+`<clinit>` is six instructions, then `main` starts. `iconst_1` pushes 1. `putstatic` stores that 1 in `prepared`. `getstatic` of `System.out`, `ldc` of `catalog ready`, and `invokevirtual` print the line. `return` ends the initializer. That is why the first line is `catalog ready` and `prepared` is already 1 when `main` reads it.
+
 <Bytecode src="jvm/putting-it-together/module-review-interview-questions/FirstRequest.java" method="static int price" />
 
 `price` is four instructions: `iload_0`, `bipush 40`, `imul`, `ireturn`. The same shape as the interpreter lesson's `total`, with the price written into the bytecode instead of passed as a second argument. There is no compilation log for this program. Eight calls plus one are not the 200,000-call loop from the trace lesson, and this lesson will not pretend they produced a compilation line.
@@ -253,7 +255,7 @@ What you refuse:
 
 - A pause time for Priya's request. Nobody in this module timed it.
 - A compile-after-N-calls number. The runs show lines appearing for a hot loop, and not appearing under `-Xint`.
-- A cause string from a different program. Evacuation pause, humongous allocation, and compaction pause are three causes from three different moments. Read the one on the event you have.
+- A cause string from a different program. The evacuation pauses are the trace lesson's checkout. That one recording has several events whose cause is `G1 Humongous Allocation`, and one event whose cause is `G1 Compaction Pause`. They are not one pause. Read the cause on the event you have.
 - A `System.gc` story. The checkout program never called it, and the contract is a hint.
 
 <Preview to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">
@@ -282,7 +284,7 @@ Four explanations show up in the incident channel. Each one sounds like this mod
 
 **"It gets fast after 10,000 calls, so the first 10,000 are interpreted."** The second half is the kind of thing HotSpot does: interpret first, compile hot methods. The number 10,000 is not in any snapshot in this module. The interpreter lesson and the trace lesson show the two modes. They do not show a threshold. Quoting one is how a review fails.
 
-**"Call System.gc() at the end of the request so the pause happens on our terms."** `System.gc` suggests a best effort. The G1 lesson's line for that request is a full collection, `Pause Full (System.gc())`, which is a different and usually larger pause than the young evacuation pauses in the trace lesson. Suggesting a collection at the end of every search would add pauses. It would not remove the first-request initialization.
+**"Call System.gc() at the end of the request so the pause happens on our terms."** `System.gc` suggests a best effort. The G1 lesson's line for that request is `Pause Full (System.gc())`, a full collection, not the young evacuation pauses in the trace snapshot. This module does not compare their durations. Suggesting a collection at the end of every search would add pauses. It would not remove the first-request initialization.
 
 <WhatIf q="the steady state is fast and then, a day later, one request is slow again?">
 
@@ -340,6 +342,19 @@ A teammate says the steady state is fast because the JIT compiles a method after
 
 </Quiz>
 
+<Quiz
+  id="review-capacity"
+  options={[
+    { text: "Committed capacity. It is 16M because -Xms and -Xmx were both 16m. The milliseconds belong to that run.", correct: true, why: "The GC-logs lesson reads the parenthesis as heap capacity, from heap->capacity(). There is no separate max field on the line." },
+    { text: "The heap max, printed in its own field, so every later run will also say 16M.", why: "16M matches the flags on that run because the initial size and the max were both 16m. The parenthesis is capacity, and the millisecond fields move between runs." },
+    { text: "The time the user's request spent paused.", why: "The millisecond field is that collection's duration in the snapshot. It is not a measurement of Priya's request." }
+  ]}
+>
+
+In the trace lesson's `9M->1M(16M)`, what is the `16M`, and what do you refuse to copy from the millisecond field?
+
+</Quiz>
+
 ### Interview questions
 
 <InterviewQuestion q="Explain a slow first request, then a pause, then a fast steady state." level="Mid" followUp="Which of those sentences would you retract if you had no log?">
@@ -356,7 +371,7 @@ The follow-up: without a log you can still describe the mechanisms. You retract 
 
 <InterviewQuestion q="What is the difference between the main class initializing and another class initializing on first use?" level="Mid" followUp="How would you see each one?">
 
-The main class is initialized before `main` is invoked. In `FirstRequest` that is why `catalog ready` prints before `first 480`, and why `prepared` is already 1. Another class is initialized by its first active use. In the trace lesson, `PriceList` is not the class on the command line. The log shows its load, its verification, and `Initializing 'PriceList'` by thread `main`, and `<clinit>` stores 40 into the static field that `lineTotal` reads with `getstatic`.
+The main class is initialized before `main` is invoked. In `FirstRequest` that is why `catalog ready` prints before `first 480`, and why `prepared` is already 1. Another class is initialized immediately before the first time one of the events in JLS §12.4.1 happens. For `PriceList`, that event is a use of the static field `price`, which is not a constant variable. The log shows its load, its verification, and `Initializing 'PriceList'` by thread `main`, and `<clinit>` stores 40 into the field that `lineTotal` reads with `getstatic`.
 
 The follow-up: the main-class case shows up as work before the first line of `main`, in the printout or in a class-init log if you kept that line. The other-class case shows up as a load and an `Initializing` line at the moment of first use, which the trace snapshot kept for `PriceList`. Both run `<clinit>` once.
 
@@ -364,7 +379,7 @@ The follow-up: the main-class case shows up as work before the first line of `ma
 
 <InterviewQuestion q="The GC log shows Pause Young (Normal) (G1 Evacuation Pause). What do you know?" level="Senior" followUp="What do you refuse to conclude about the user's complaint?">
 
-You know this HotSpot, in the run that printed it, did a young G1 collection whose cause text is an evacuation pause. In the trace lesson's snapshot there were three such lines, the heap max in the line matched the 16 MB we set, and the millisecond fields differed per line and are that run's. You know the program that produced them was allocating 128-byte arrays and dropping them, and that it never called `System.gc`. The G1 lesson is the chapter that reads that cause. A recording in the tools lesson used different cause strings, `G1 Humongous Allocation` and `G1 Compaction Pause`, under a different allocation.
+You know this HotSpot, in the run that printed it, did a young G1 collection whose cause text is an evacuation pause. In the trace lesson's snapshot there were three such lines. The parenthesis is committed capacity, 16M in that snapshot, which matches the heap because both `-Xms` and `-Xmx` were 16m. It is not a separate max field, and the millisecond values are that run's. You know the program that produced them was allocating 128-byte arrays and dropping them, and that it never called `System.gc`. The G1 lesson is the chapter that reads that cause. A recording in the tools lesson used different cause strings, `G1 Humongous Allocation` and `G1 Compaction Pause`, under a different allocation.
 
 The follow-up: you refuse to conclude that the user's slow request lasted as long as one of those millisecond fields, or that every pause in production is a young evacuation. You ask for the line from that process.
 

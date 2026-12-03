@@ -10,6 +10,8 @@ Rahul's question is narrower than "which tool exists." It is: which binary, from
 
 The trace lesson started a process with the logs it wanted. A live process does not give you that luxury. The JDK ships programs that attach to a JVM that is already running and ask it questions. This lesson runs those programs from the JDK that is actually serving the checkout, and it teaches only the commands whose output we captured.
 
+The pasted command is `jcmd 0 VM.version`. The [Java 21 jcmd page](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html) says: "If the pid is 0, commands will be sent to all Java processes." A pid of 0 does not pick the checkout, even when the binary comes from the right `bin`.
+
 <ThinkFirst answer={<>
 Use the <code>java.home</code> of the process you care about, and the <code>bin</code> directory under it. <code>System.getProperty("java.home")</code> is that process's own JDK. <code>ProcessHandle.current().pid()</code> is that process's id. A <code>jcmd</code> taken from some other directory on <code>PATH</code> can be a different JDK than the one answering.
 </>}>
@@ -27,13 +29,23 @@ The shell's `java` is JDK 17. The checkout process is JDK 21. Which `jcmd` do yo
   breaks={<>A cloth tape measures cloth. These tools do not run your method. They attach to the JVM and ask it for a report. A tape from another shop can be the wrong length. A JDK 17 <code>jcmd</code> aimed at a JDK 21 process is that risk, and this lesson does not capture the error that mismatch would print. What we captured is the matching pair: the tools from the JDK 21 process, aimed at itself.</>}
 >
 
-Every JDK install has a `bin` directory next to its `java` program. `jcmd`, `jps`, `jstat`, `jinfo`, and `jfr` live there. On the JDK 21.0.11 this lesson ran, that directory contains those five names. It does not contain `jmc`.
+Every JDK install has a `bin` directory next to its `java` program. The programs this lesson runs live there. On the JDK 21.0.11 this lesson ran, that directory does not contain `jmc`.
 
 The process already knows its own install. `System.getProperty("java.home")` is the path of the JDK that is running it. Appending `bin` and the tool name is how the program below finds the tool, without asking `PATH`.
 
 </Analogy>
 
-`jcmd` is the one door with many commands. You give it a process id and a command name. `jps` lists JVM processes. `jstat` prints GC counters. `jinfo` prints VM flags. `jfr` reads a recording file after `jcmd` has written one. JDK Mission Control, the desktop application people call JMC, is a separate program that opens those files. It is not in this JDK's `bin`, and this lesson has no screenshot of it. The production module's monitoring lesson is where that depth goes.
+You need one program that can ask the running JVM several different questions. You give it a process id and a command name. That program is **<Term id="jcmd">jcmd</Term>**.
+
+You need the process id of the checkout, printed with its class name. The program that prints that list is **<Term id="jps">jps</Term>**.
+
+You need the collector's counters, one sample, without a restart. The program that prints them is **<Term id="jstat">jstat</Term>**.
+
+You need the flags the process is actually using. The program that prints those flags is **<Term id="jinfo">jinfo</Term>**.
+
+You need to read a recording file after `jcmd` has written one. The program that prints the file as text is `jfr`. A recording is the JVM writing events for a stretch of time. The name for that recording is a **<Term id="flight-recorder">flight recorder</Term>** recording. The commands call it JFR.
+
+The desktop application that opens those files is **<Term id="jdk-mission-control">JDK Mission Control</Term>**. It is not in this JDK's `bin`, and this lesson has no screenshot of it. The production module's monitoring lesson is where that depth goes.
 
 <Recap>
 
@@ -134,13 +146,13 @@ Impact is the tool's own grading of the command, in this JDK's help text. Versio
 **Step 3. `GC.heap_info`.**
 
 - **What.** The first line says `garbage-first heap`, `total 65536K`, a `used` figure, and an address range. Then `region size 1024K`, a young-region count, `Metaspace`, and `class space`.
-- **Why.** Heap info is the collector describing its own heap. `garbage-first` is G1's name in this command. `65536K` is 64 × 1024, the max we asked for. `region size 1024K` is this run's region size.
+- **Why.** Heap info is the collector describing its own heap. `garbage-first` is G1's name in this command. `total 65536K` is 64 × 1024. On this run that equals `-Xmx64m` because `InitialHeapSize` is also 67108864. `total` is the heap `GC.heap_info` is describing now, not the definition of the word max. `region size 1024K` is this run's region size.
 - **What changed.** Nothing in the program. The `used` number, the address, and the metaspace figures are this sample.
-- **Notice.** `3 young (3072K)` is a region count and a size, the way the GC-logs lesson read this command. It is not a promise that eden's used space is 3072 KB. `jstat`'s `EU` column is a different counter, and in this sample it also reads `3072.0`. Same digits, this run. Do not collapse the two counters into one definition.
+- **Notice.** `3 young (3072K)` is a region count and a size: 3 × 1024K = 3072K of young-region capacity. It is not a promise that eden's used space is 3072 KB. `jstat`'s `EU` column is a different counter, and in this sample it also reads `3072.0`. Same digits, this run, beside each other. Do not collapse the two counters into one definition. `YGC` in that same `jstat` row is 0.
 
 **Step 4. `jps -l`.**
 
-- **What.** Two lines. The first is `<pid> SameJdkTools`. The second names `jdk.jcmd/sun.tools.jps.Jps` and has its own pid, a different number, which is not rewritten to `<pid>`.
+- **What.** Two lines. This snapshot shows `<pid> SameJdkTools` and then the `Jps` line. The `Jps` line names `jdk.jcmd/sun.tools.jps.Jps` and has its own pid, a different number, which is not rewritten to `<pid>`. Which line is first can change.
 - **Why.** `jps` lists JVMs. The program kept the line for itself and the line for `jps`, because `jps` is a JVM too, for the moment it runs. Other JVMs on the machine were filtered out of the snapshot.
 - **What changed.** Nothing.
 - **Notice.** On a bastion host the unfiltered list is every JVM the user can see. The class name is how you pick the checkout out of that list. The pid on the `jps` line changes every run.
@@ -154,10 +166,10 @@ Impact is the tool's own grading of the command, in this JDK's help text. Versio
 
 **Step 6. `JFR.start`, `JFR.check`, `JFR.stop`, then `jfr print`.**
 
-- **What.** `JFR.start name=shelf` answers: `Started recording 1. No limit specified, using maxsize=250MB as default.` It also tells you to use `JFR.dump` to copy data to a file. `JFR.check` answers: `Recording 1: name=shelf maxsize=250.0MB (running)`. `JFR.stop name=shelf filename=<recording>` answers that it stopped `"shelf"` and wrote a size, `385.1 kB` in this run, to `<recording>`. `jfr print --events jdk.JVMInformation,jdk.GarbageCollection` then prints those events.
+- **What.** The start line in the snapshot is `JFR.start name=shelf filename=<recording>`. Both start and stop pass `filename=<recording>`. The start reply is `Started recording 1. No limit specified, using maxsize=250MB as default.` It also tells you to use `JFR.dump` to copy data to a file. The 250 MB sentence is printed because the recording is to disk and duration, maxage, and maxsize were all omitted. The reply names `JFR.dump` rather than `JFR.stop` because duration was omitted. Passing `filename` does not remove either sentence in that case. `JFR.check` answers: `Recording 1: name=shelf maxsize=250.0MB (running)`. `JFR.stop name=shelf filename=<recording>` is the reply that reports the written size, `385.1 kB` in this run. `jfr print --events jdk.JVMInformation,jdk.GarbageCollection` then prints those events.
 - **Why.** A recording is the JVM writing structured events while the program runs. The print is how we read a couple of them without a desktop application.
 - **What changed.** A recording ran, a file was written, the file was printed, and the program deleted the file.
-- **Notice.** The start reply in this run talks about `maxsize=250MB` and `JFR.dump`. The stop reply is the line that names the file we passed to stop. We did not run `JFR.dump`. The 250 MB figure and the 385.1 kB figure are this run's sentences.
+- **Notice.** The start reply in this run talks about `maxsize=250MB` and `JFR.dump` even though start was given a filename. The stop reply is the line that reports the written size. We did not run `JFR.dump`. The 250 MB figure and the 385.1 kB figure are this run's sentences.
 
 The first printed event is `jdk.JVMInformation`. The fields to keep from this snapshot:
 
@@ -221,7 +233,7 @@ A second example of the same launcher is the trace lesson's checkout, which did 
 
 The recording is looking at events the JVM emitted during the few moments it was running. `jdk.JVMInformation` is one event about the process. `jdk.GarbageCollection` is one event per collection the recorder kept. A `G1New` event and a `G1Full` event are different collections. The trace lesson's log line `Pause Young (Normal) (G1 Evacuation Pause)` is a young evacuation pause in text. This recording's young events say `G1 Humongous Allocation` instead, because the allocations were 1 MB arrays. Same collector family, different cause string, different program. Read the cause that is on the event you have.
 
-JMC, when you do run it, reads a file of those events. It does not attach by magic to a pid unless you ask it to. This lesson only shows the file path through `jfr print`, then deletes the file.
+JMC opens a `.jfr` file. Starting a recording from the desktop application is a separate action. This lesson only prints the file with `jfr print`, then deletes it.
 
 <SpecVsImpl>
 <Spec>
@@ -252,7 +264,7 @@ The help text we have is short, and it is enough to see how `jcmd` wants to be t
 
 You pass a pid, then a command. `help` with no extra argument lists commands. `help VM.version` prints that command's page: a one-line description, an impact, and a syntax line with no options. `help GC.heap_info` has the same shape, with impact Medium. `VM.version` and `GC.heap_info`, when run, take no further arguments in this snapshot. `VM.flags` was run with no arguments and printed the current flags. The help page for `VM.flags` itself is not in the snapshot. The name is. The output is.
 
-For JFR, the captured evidence is the run, not the long help page. We passed `name=shelf` to start, check, and stop. We passed `filename` to stop. The start reply announced a default `maxsize=250MB` because we did not pass a limit. The check reply said the recording was running and repeated that max size. The stop reply reported bytes written. `jfr print --events jdk.JVMInformation,jdk.GarbageCollection` selected two event types by name. Other event types were in the file. We did not print them. `JFR.view` is in the help-name list. We did not run it, so we do not show a view.
+For JFR, the captured evidence is the run, not the long help page. We passed `name=shelf` to start, check, and stop. We passed `filename=<recording>` to start and to stop. The start reply announced a default `maxsize=250MB` because the recording is to disk and duration, maxage, and maxsize were all omitted. It names `JFR.dump` rather than `JFR.stop` because duration was omitted. Passing `filename` does not remove either sentence. The check reply said the recording was running and repeated that max size. The stop reply reported bytes written. `jfr print --events jdk.JVMInformation,jdk.GarbageCollection` selected two event types by name. Other event types were in the file. We did not print them. `JFR.view` is in the help-name list. We did not run it, so we do not show a view.
 
 `jstat -gc` with a pid and no interval printed one sample and returned. That is the command we ran. A repeating sample, the `500 4` form in the GC-logs lesson, is a different command line and a different snapshot.
 
@@ -267,7 +279,7 @@ Flight recording in production, and the desktop application that opens the file,
 <Recap>
 
 - `help` lists commands. `help VM.version` prints one page. We ran the commands whose output is in the snapshot.
-- `name=shelf` and `filename` on stop are the JFR arguments we passed. The 250 MB max size is the start reply's default for this run.
+- `name=shelf` went to start, check, and stop. `filename=<recording>` went to start and to stop. The 250 MB max size is the start reply's default for this run, and the stop reply is the line that reports the written size.
 - `JFR.view` is a name in the help list. It has no output here.
 
 </Recap>
@@ -302,7 +314,7 @@ When a Bookshelf JVM is already up, Rahul's first commands are the ones this les
 2. `jcmd <pid> VM.version`, and check it is the JDK you think you deployed.
 3. `jcmd <pid> VM.flags` or `jinfo -flags <pid>`, and find the heap and the collector you actually set.
 4. `jcmd <pid> GC.heap_info` and `jstat -gc <pid>`, and read them as one sample.
-5. If you need the story over a few seconds, `jcmd <pid> JFR.start name=…`, then later `JFR.stop` with a filename, and open the file. `jfr print` is the text view. JMC is the desktop view, in the production module.
+5. If you need the story over a few seconds, `jcmd <pid> JFR.start name=… filename=…`, then later `JFR.stop` with the same name and filename, and open the file. `jfr print` is the text view. JMC is the desktop view, in the production module. The snapshot's start line already includes `filename=<recording>`.
 
 You do not set a new heap size from any of these outputs. You do not recite a pause from a single `duration` field. You take the output back to the log lessons and the trace lesson, and you compare cause strings.
 
@@ -331,6 +343,19 @@ Which `jcmd` do you run against the JDK 21 checkout?
 >
 
 What did the recording run actually show?
+
+</Quiz>
+
+<Quiz
+  id="tools-filename"
+  options={[
+    { text: "Both start and stop. The start line is JFR.start name=shelf filename=<recording>. The stop reply is the one that reports the written size.", correct: true, why: "ShortRecording passes filename on both commands. The 250 MB sentence is printed because duration, maxage, and maxsize were all omitted. The reply names JFR.dump rather than JFR.stop because duration was omitted. Passing filename does not remove either sentence." },
+    { text: "Only stop. Start was name=shelf and nothing else.", why: "The captured command is JFR.start name=shelf filename=<recording>. Filename was not reserved for stop." },
+    { text: "Only start. Stop writes the file because start already named it.", why: "Stop also receives filename=<recording>, and that reply is the line with the written size, 385.1 kB in this snapshot." }
+  ]}
+>
+
+Which of `JFR.start` and `JFR.stop` received `filename=<recording>`?
 
 </Quiz>
 
