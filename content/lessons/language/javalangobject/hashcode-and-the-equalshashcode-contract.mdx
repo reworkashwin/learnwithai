@@ -1,0 +1,365 @@
+<Layer n={1} title="The equal book the shelf cannot find">
+
+<Scenario title="Priya files a card and cannot pull it back">
+
+Priya's `equals` now treats two books with isbn `"978"` as the same book. She files one card on a small shelf. The shelf does not scan every card. It asks the card for an int, and it stores the card under that int. To find a book she asks the *lookup* card for an int and looks only under that int.
+
+When the int comes from the isbn, the lookup finds the card. When the int is the identity hash of each object, the two equal books produce two ints. On the run in this lesson, the lookup misses.
+
+</Scenario>
+
+She did not change `equals` between those two shelves. She changed only the int.
+
+<ThinkFirst answer={<>
+The int is the <strong>hash code</strong>. Equal objects have to return the same one, because a shelf that trusts the int will never look in a second place. <code>Object</code>'s hash code is the identity hash, so two equal books that forget to override <code>hashCode</code> are allowed to disagree, and a lookup that requires the same int then fails.
+</>}>
+
+Why does a shelf that already has `equals` also need an int from the book, and what goes wrong if equal books can return different ints?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A drawer number computed from the isbn">
+
+<Analogy
+  title="A drawer number written from the member number"
+  breaks={<>A club with four drawers will put different member numbers in the same drawer sometimes. That is a collision of drawer numbers, and the clerk then checks the cards inside the drawer. The failure in this lesson is harsher: the two cards are the same member, and they were sent to different places, so the clerk never opens the drawer that holds the card. A later lesson builds the drawers. This one only shows why the number has to agree.</>}
+>
+
+The clerk writes a drawer number from the member number and files the card there. To find the member later, she computes the number again and opens that drawer only.
+
+</Analogy>
+
+Computing a stable int from the value, and filing by that int, is how a shelf avoids reading every card. The int is a **<Term id="hash-code">hash code</Term>**. The method that returns it is `hashCode`.
+
+If two cards count as equal, they must compute the same int. Otherwise the shelf files one and looks for the other somewhere else.
+
+<Recap>
+
+- Equal objects must share the int. The hash may use fewer fields than `equals`. It must not use a field `equals` ignores.
+- The int is a filing key, not a unique id. Different books may still share one.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="One shelf that finds the book, and one that misses">
+
+Both programs use the same `equals`: same runtime class, same isbn. The first `hashCode` returns `isbn.hashCode()`. The shelf has four slots and stores the card at `floorMod(hashCode(), 4)`.
+
+<CodeExample src="language/javalangobject/hashcode-and-the-equalshashcode-contract/GoodShelf.java" output />
+
+`hash=56538` is `isbn.hashCode()` for `"978"`. `sameHash=true` and `equals=true`: the second card compares equal and returns the same int. `found=true`: the lookup computed the same slot, found the first card there, and `equals` confirmed it.
+
+56538 is not a random print. `String.hashCode` is defined from the characters, so this isbn produces this int on every run of this JDK's `String`. The arithmetic is in the source section below. The snapshot is what the program printed.
+
+The second program overrides `hashCode` with `System.identityHashCode(this)`. `equals` is unchanged. The shelf stores one card under the int it actually returned, and a lookup succeeds only when the lookup card returns that same int and `equals` says yes. The output varies across runs because identity hash codes do. This is one run.
+
+<CodeExample src="language/javalangobject/hashcode-and-the-equalshashcode-contract/HashShelf.java" output />
+
+`equals=true`: the books still agree. `hashIsIdentity=true` because this `hashCode` returns `System.identityHashCode(this)`. That API returns the int `Object.hashCode` would have returned, which is why calling it is the inherited hash on purpose. `sameHash=false`: on this run the two ints differed. `found=false`: the shelf compared ints first, they differed, and it did not call the matching `equals` a success.
+
+A future run may print `sameHash=true`. Distinct objects are allowed to share an identity hash code. If they do, `found` becomes true for that pair. The contract is already broken whenever equal objects are not *required* to share a hash code. One lucky collision does not repair it.
+
+<WhatIf q="What if the two identity hashes had matched on this run?">
+
+`found` would be true, and `sameHash` would be true. You would not see the miss. The programs would still be wrong to ship, because nothing in the language makes the next pair match. The isbn version does not have that luck. `"978"` hashes to 56538 every time.
+
+</WhatIf>
+
+<Recap>
+
+- Isbn hash: equal, same int 56538, found.
+- Identity hash, this run: equal, different ints, not found.
+- A matching identity hash on another run would hide the miss. It would not meet the contract.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="The partner contract">
+
+`hashCode` has its own contract, next to `equals`.
+
+<Spec source={{ label: "Java SE 21 Object.hashCode", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#hashCode()", kind: "spec" }}>
+
+Whenever it is invoked on the same object more than once during an execution, `hashCode` must consistently return the same integer, provided no information used in `equals` comparisons on the object is modified. That integer need not stay the same from one execution of an application to another. If two objects are equal according to `equals`, then calling `hashCode` on each must produce the same integer result. It is not required that unequal objects produce distinct integers.
+
+</Spec>
+
+The last sentence is why 56538 may also be some other string's hash. A shared int is a collision. The shelf then has more than one card to check with `equals`. This lesson's shelf holds one card, so a collision with a *different* isbn is not in the output. The required direction is the other one: equal objects, one int.
+
+The `equals` javadoc says it is generally necessary to override `hashCode` whenever `equals` is overridden, so that equal objects have equal hash codes. `GoodShelf` does. `HashShelf` overrides `hashCode` too, but with the identity hash, which is a different fact from the isbn. Overriding it with the wrong fact fails the contract in the same way as leaving `Object.hashCode` in place. `hashIsIdentity=true` is that wrong fact, made visible.
+
+<Preview to="collections/data-structures-primer/hash-tables-from-scratch">
+
+A hash table is an array of buckets indexed by this int, with a plan for collisions. Bookshelf's real maps use one. This lesson's shelf is a single saved int and a single card, so you can see the miss without learning buckets yet.
+
+</Preview>
+
+<Recap>
+
+- Same object, unchanged equals-state: same int during one run.
+- Equal objects: same int. Unequal objects: no promise they differ.
+- Overriding `equals` without a matching `hashCode` breaks the second rule.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="File the card, then look with its twin">
+
+`GoodShelf` stores `a` at `floorMod(56538, 4)` and looks up `b`.
+
+**Step 1. `a.hashCode()`.**
+
+- **What.** `Card.hashCode` returns `isbn.hashCode()`.
+- **Why.** The isbn is the field `equals` uses, so the int has to come from it.
+- **What changed.** The returned int is 56538. The card is unchanged.
+- **Notice.** `b.hashCode()` takes the same path and returns 56538. The run printed `sameHash=true`.
+
+**Step 2. `slots[slot(a)] = a`.**
+
+- **What.** One array of four references. The slot index is `Math.floorMod(56538, 4)`, which is 2. The reference to `a` is stored there. The other three slots stay null.
+- **Why.** The shelf is a teaching stand-in for "look in the place the int names", small enough to read.
+- **What changed.** Slot 2 points at `a`. `b` is not in the array.
+- **Notice.** `floorMod` can send two different ints to the same slot. That is a collision between unequals, and this program never stores a second card, so it does not show one. The program uses `floorMod` rather than `%` so a negative hash still lands in 0, 1, 2, or 3. For 56538 the remainder is 2 either way. The program does not print the slot. The 2 is that division.
+
+**Step 3. `found` for `b`.**
+
+- **What.** Compute `b`'s slot, read it, and ask `equals`.
+- **Why.** The slot is how the shelf avoids scanning. `equals` is how it confirms the card.
+- **What changed.** The slot holds `a`, and `a.equals(b)` is true. The method returns true. The run printed `found=true`.
+- **Notice.** `b` itself was never stored. The card that was stored compared equal to it.
+
+Now `HashShelf`, the run that missed.
+
+**Step 4. `c.hashCode()` and `d.hashCode()`.**
+
+- **What.** Each returns `System.identityHashCode(this)`.
+- **Why.** That is the inherited idea of a hash: an int for this object, not for this isbn.
+- **What changed.** On this run the ints differed. The program printed `sameHash=false` and did not print the ints, because they are not stable across runs.
+- **Notice.** `c.equals(d)` is still true. The two methods disagree with each other.
+
+**Step 5. `shelf.put(c)` then `shelf.found(d)`.**
+
+- **What.** `put` saves `c.hashCode()` and the reference `c`. `found` returns true only when the saved int equals `d.hashCode()` and `c.equals(d)`.
+- **Why.** A filing key is useless if the lookup uses a different key. The `equals` check is necessary and not sufficient when the ints differ: this shelf never reaches a successful `equals` if the ints differ.
+- **What changed.** The saved int is `c`'s. `d`'s int is different, so `found` returns false. The run printed `found=false`.
+- **Notice.** Both cards are still reachable. The shelf did not lose the object. It looked under `d`'s int, and `c` was filed under a different int. The `&&` does not call `equals` when the ints differ. In this run's bytecode of `found`, `if_icmpne` at offset 15 jumps to `iconst_0` and skips `invokevirtual equals`.
+
+<Recap>
+
+- Matching ints: same slot, `equals` confirms, found.
+- Different ints: the shelf returns false while `equals` is true.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Which facts are allowed inside hashCode">
+
+`hashCode` may use a field only when `equals` uses that field, or when the field is derived from those. `GoodShelf` uses the isbn and nothing else. Adding `copies` to the hash while `equals` ignores `copies` would split two equal books into two ints. The contract forbids that split.
+
+Leaving a field out of the hash, while `equals` still reads it, is legal. Equal books still share an int. Unequal books collide more often, so the shelf calls `equals` more often. Correct, and slower. This lesson does not measure that cost.
+
+`String.hashCode` is the hash `GoodShelf` delegated to. The API formula is a function of the characters, which is why both cards printed 56538. OpenJDK also remembers the result on the string.
+
+<Fidelity level="impl" label="OpenJDK String, 21.0.11" /> A non-zero hash is stored in the `hash` field. A zero hash sets `hashIsZero` and does not write `hash`, which stays 0. The strings chapter opens that. This lesson only needs the formula.
+
+`System.identityHashCode` ignores fields. It is the right hash when `equals` is still identity. It is the wrong hash when `equals` is the isbn. The previous lesson's `IsbnShelf` has this bug latent: `equals` is overridden, `hashCode` is not. This lesson made the miss visible by filing under the int.
+
+<Recap>
+
+- Equal objects must share the int. The hash may read fewer of those fields.
+- Extra facts in the hash split equal objects. Fewer facts only add collisions.
+- Identity hash matches an identity `equals`, and mismatches an isbn `equals`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What is stored, and what the bytecode calls">
+
+The shelf array holds references. Storing `a` in a slot does not copy the book. `found` follows the reference and calls `equals`.
+
+The identity hash is the int from the object-layout lesson: HotSpot computes it once and stores it in the mark word. `HashShelf` does not print it. The boolean `hashIsIdentity=true` is the check that `hashCode` returned that int.
+
+<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout">Object memory layout</LessonLink> records how the mark word holds it. The contract in this lesson does not depend on the mark word. It depends on equal objects returning the same int, on every JVM.
+
+`GoodShelf`'s `hashCode` bytecode calls `String.hashCode`. `HashShelf`'s calls `System.identityHashCode`. `equals` in both is the class test plus `String.equals` on the isbn, the same shape as the previous lesson.
+
+<Bytecode src="language/javalangobject/hashcode-and-the-equalshashcode-contract/GoodShelf.java" cls="GoodShelf$Card" method="public int hashCode" />
+
+<Bytecode src="language/javalangobject/hashcode-and-the-equalshashcode-contract/HashShelf.java" cls="HashShelf$Card" method="public int hashCode" />
+
+The first returns the isbn's hash. The second returns the identity hash. `equals` does not look at either instruction. That is the whole bug: the two methods are compiled separately, and nothing in the bytecode forces them to use the same fields. The contract is a rule for the programmer, checked by callers such as this shelf, not a check the JVM inserts at the call.
+
+<Recap>
+
+- The shelf stores a reference, not a copy.
+- `javac` will compile a `hashCode` that ignores `equals`. The miss shows up when something files by the int.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="How 56538 is computed, and what Object.hashCode is">
+
+`String.hashCode` is specified as this sum, using `int` arithmetic: for a string `s` of length `n`, `s[0] * 31^(n-1) + s[1] * 31^(n-2) + ... + s[n-1]`.
+
+`"978"` is three characters. Their UTF-16 code units are 57, 55, and 56.
+
+- `57 * 31 * 31` is `57 * 961`, which is 54777.
+- `55 * 31` is 1705.
+- The last character adds 56.
+- `54777 + 1705 + 56` is 56538.
+
+That is the `hash=56538` line. The formula is the API contract of `String.hashCode`. The addition is ordinary `int` arithmetic, so a long string can overflow and wrap. Three digits do not overflow.
+
+<Fidelity level="spec" label="Java SE 21 String.hashCode" />
+
+`Object.hashCode` is `public native int hashCode()` in `Object.java` at tag `jdk-21.0.11-ga`. There is no Java body. `System.identityHashCode` is specified to return the same int that default `hashCode` would return, whether or not the object's class overrides `hashCode`. That is why a class that does not override `hashCode` prints `hashCode() == identityHashCode`, and why `HashShelf` can call `identityHashCode` directly and get the inherited behavior on purpose.
+
+<Fidelity level="impl" label="OpenJDK Object.java, jdk-21.0.11-ga" />
+
+<Recap>
+
+- 56538 is the documented `String` hash of `"978"`, and the program printed it.
+- `Object.hashCode` is native. `identityHashCode` is the API for that default int even after an override.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Collisions, stability, and the mistake to avoid">
+
+A collision — two unequal objects, one int — is allowed. The shelf must still `equals` the candidates. A design that assumes hash codes are unique ids will merge two different isbns the moment the ints coincide. 56538 is only "the hash of this isbn", not "an id nobody else has".
+
+The other direction is the bug. `HashShelf` printed equal books, different ints, and a missed lookup. Fix the hash, not the shelf. `hashCode` should return `isbn.hashCode()`, as `GoodShelf` does. Returning a constant, such as 0, would make `found` true and would put every book in one slot. Legal, and the later hash-table lesson is where that cost becomes the point.
+
+Do not call `hashCode` on a book and save the int in a database as a permanent key. The `Object` contract says the int need not stay the same from one execution to another, and an identity hash certainly will not. The isbn string is the stable key. The hash is a filing aid inside one run.
+
+If `isbn` were mutable and you changed it after `put`, the saved int would still be the old one. `equals` would use the new isbn. Lookups would miss, and the consistency sentence in the contract would no longer apply, because information used by `equals` was modified. These cards keep `isbn` final.
+
+<Recap>
+
+- Collisions between unequal objects are legal. Equal objects with different ints are not.
+- A constant hash is legal and bunches every card together.
+- The hash is not a key you store outside the run. The isbn is.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="File under the isbn, or do not use the shelf">
+
+Priya can file a book by its isbn hash and find the twin. She cannot file by identity hash once `equals` means isbn. The catalog's later maps are this rule with buckets, resizing, and collision chains. The rule itself is already binding on this four-slot array and on the one-card shelf.
+
+### Check your understanding
+
+<Quiz
+  id="hash-equal"
+  options={[
+    { text: "They must return the same int.", correct: true, why: "That is Object.hashCode's contract. GoodShelf printed sameHash=true and found=true." },
+    { text: "They must return different ints, or the shelf cannot tell them apart.", why: "The shelf uses equals to tell cards apart after the int matches. Different ints for equal cards made HashShelf print found=false." },
+    { text: "They may return anything. equals is the only method that matters.", why: "equals was true in HashShelf and the lookup still failed, because the ints differed." }
+  ]}
+>
+
+Two objects return true from `equals`. What must their `hashCode` results do?
+
+</Quiz>
+
+<Quiz
+  id="hash-miss"
+  options={[
+    { text: "equals was false, so the shelf was right to miss.", why: "The run printed equals=true on that pair." },
+    { text: "On this run the identity hashes differed, so the shelf's int check failed before a successful match.", correct: true, why: "sameHash=false and found=false. Another run could share an identity hash. The contract still requires the ints to match, not merely to match by luck." },
+    { text: "The shelf deleted the card.", why: "put saved the card. found looked under the other card's int." }
+  ]}
+>
+
+`HashShelf` printed `equals=true` and `found=false`. What happened?
+
+</Quiz>
+
+<Quiz
+  id="hash-56538"
+  options={[
+    { text: "It is the identity hash of the card, so the next run will differ.", why: "GoodShelf hashes the isbn. Identity hashes are the other program, and that program did not print the int." },
+    { text: "It is String.hashCode of \"978\", which the API defines from the characters. The run printed 56538.", correct: true, why: "57 * 31 * 31 + 55 * 31 + 56 = 56538, in int arithmetic." },
+    { text: "It is the slot index.", why: "The slot is floorMod(56538, 4). The printed hash is 56538." }
+  ]}
+>
+
+What is `hash=56538` in `GoodShelf`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Why do you override hashCode when you override equals?" level="Junior" followUp="What did the identity-hash shelf print?">
+
+`hashCode`'s contract says equal objects must return the same int. Structures that file by that int will look in one place. If equal books return different ints, the lookup does not find the book that `equals` would have accepted.
+
+`GoodShelf` hashed the isbn, printed `hash=56538`, `sameHash=true`, `equals=true`, and `found=true`. `HashShelf` hashed identity. One JDK 21 run printed `equals=true`, `sameHash=false`, and `found=false`. That output can change if two identity hashes collide. The requirement does not.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Are hash codes unique? Can you store one as a permanent id?" level="Mid" followUp="What does the contract say about the next run of the application?">
+
+Unequal objects may share a hash code. The receiver of a collision has to check `equals`. A hash code is not an identity.
+
+The same object must return the same int during one execution, as long as the state `equals` uses is unchanged. The int need not stay the same from one execution to another. An identity hash will not. A string's hash is defined from its characters, so `"978"` is 56538 whenever `String.hashCode` uses that formula, which is the API. Even then the hash is a filing aid. The isbn is the key you can write down.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Which of these hashCode methods match the isbn equals?">
+
+`equals` returns true when the other object is the same class and the isbns match. `copies` is not part of `equals`. Which methods are legal partners, and which one causes a miss of the kind `HashShelf` printed?
+
+1. `return isbn.hashCode();`
+2. `return System.identityHashCode(this);`
+3. `return 0;`
+
+<Hint n={1}>Equal objects must share an int. Unequal objects may share one.</Hint>
+
+<Hint n={2}>The identity hash ignores the isbn. A constant ignores everything.</Hint>
+
+<Solution>
+
+1 is the partner `GoodShelf` ran: same isbn, same int, lookup finds the card.
+
+2 is `HashShelf`. Equal books are not required to share an int. On the recorded run they did not, and `found` was false.
+
+3 is legal. Every book shares an int, including unequal ones. A one-slot shelf still finds the card because the ints match and `equals` confirms. It does not scale, and it does not break the contract.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`slots[slot(a)] = a;  found = slots[slot(b)] != null && slots[slot(b)].equals(b);`}>
+
+`a` and `b` are `GoodShelf.Card` objects with isbn `"978"`.
+
+1. **Hash.** Both `hashCode` calls return `isbn.hashCode()`, which is 56538.
+2. **Slot.** `floorMod(56538, 4)` is the same index for both. The array stores the reference `a` at that index.
+3. **Lookup.** The lookup reads that reference and calls `equals`. The classes match and the isbns match, so `found` is true.
+4. **The other card.** If `hashCode` had been `identityHashCode`, this run's two ints differed. A shelf that requires the same int returns false while `equals` is still true.
+
+</TraceThisLine>
+
+<Summary>
+
+- A hash code is an int used as a filing key. Equal objects must return the same int. Unequal objects may collide.
+- `GoodShelf` hashed the isbn, printed 56538 for `"978"`, and found the twin. That int is `String.hashCode` of those three characters.
+- `HashShelf` hashed identity. One run printed `equals=true`, `sameHash=false`, `found=false`. A collision of identity hashes could hide the miss; it would not satisfy the contract.
+- The JVM does not check that your two methods agree. The shelf does, by missing the card.
+
+</Summary>
+
+</Layer>

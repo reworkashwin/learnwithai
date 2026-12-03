@@ -1,0 +1,438 @@
+<Layer n={1} title="A book class that already knows how to answer">
+
+<Scenario title="Priya's blank Book">
+
+Priya is adding a book to the Bookshelf catalog. She writes a class with two fields, the isbn and the number of copies, and a constructor that stores them. She does not write a method that compares two books, and she does not write a method that prints a book.
+
+She then builds two books, both isbn `"978"`, both 12 copies. She asks the second one, "are you the first one?" The answer comes back no. She also types `book.getClass()` in a scratch file, and the method is there, even though she never declared it.
+
+</Scenario>
+
+That is the puzzle. A class can have methods she did not type. Something is sitting underneath `Book`, and `Book` is using its methods.
+
+<ThinkFirst answer={<>
+Every class except one sits on top of <strong>java.lang.Object</strong>. Priya did not write <code>extends</code>, so <code>Book</code>'s direct superclass is <code>Object</code>. The comparison she called is <code>Object</code>'s <code>equals</code>, and that method answers "are these the same object?", not "do the fields match?"
+</>}>
+
+Priya never wrote `extends` and never wrote `equals`. Where did `book.equals(...)` and `book.getClass()` come from, and why did two books with the same fields not count as the same?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="One blank card under every other card">
+
+<Analogy
+  title="A membership card with the club rules already printed"
+  breaks={<>A printed card cannot change the club's rules. A Java class can replace some of the methods it inherits, which the next lessons do for comparison and for the printed label. It cannot replace <code>getClass</code>, because that method is <code>final</code>. And the root card, <code>Object</code>, has no card underneath it.</>}
+>
+
+Picture every new kind of card in the shop — a book card, a member card, a slip — being printed on a blank that already has a few lines on the back. Those lines are the questions every card can answer: which kind of card is this, is this the same physical card, what short label should we show.
+
+</Analogy>
+
+The blank underneath is a real class, `java.lang.Object`. It is the class with no superclass. Every other class has it as a superclass, either directly or further up the chain. The official name for that class, used as the root, is the **<Term id="object-class">Object class</Term>**.
+
+You do not have to write `extends Object`. For an ordinary class with no `extends` clause, the language already sets the direct superclass to `Object`. The constructor you write also starts by calling `Object`'s constructor, even when you never type `super()`.
+
+<Recap>
+
+- `Book` has methods Priya did not write because it inherits them.
+- The class those methods come from is `java.lang.Object`.
+- `Object` itself has no superclass. Every other ordinary class has `Object` as its direct superclass when it does not name one.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Two books, and the methods Object actually publishes">
+
+Here is Priya's class with nothing overridden. Both books carry isbn `"978"` and 12 copies. The last line asks `Object`'s Class object for the methods declared on `Object` itself, keeps the public names, and sorts them. `TreeSet` is only the sorter. Read the booleans before you read the explanation under them.
+
+<CodeExample src="language/javalangobject/the-object-class-and-its-methods/BlankBook.java" output />
+
+`class=BlankBook$Book` is the class that was constructed. The `$` is how the compiler names a class nested inside `BlankBook`. `super=java.lang.Object` is that class's direct superclass.
+
+`same=true` because `a == a` compares one reference with itself. `twins===false` because `a` and `b` are two `new` expressions, so they are two objects. The fields being equal does not make the references equal.
+
+`equalsSelf=true` and `equalsTwin=false` and `equalsNull=false` are all the inherited `equals`. On a class that does not override it, `equals` agrees with `==`, and it refuses null.
+
+`hashIsIdentity=true` because `System.identityHashCode` is specified to return the same int that `Object.hashCode` returns when the class has not overridden `hashCode`. You already met that int as the <Term id="identity-hash-code">identity hash code</Term>. This lesson does not print the int. It changes from run to run, and the boolean is the stable fact.
+
+`toStringShape=true` means the inherited label starts with the class name and an `@`. The part after `@` is the hexadecimal hash code. `twinsToString=false` means that on this run the two labels differed, so these two hashes differed. The contract does not promise that two objects get different hash codes. That is why the lesson prints the shape, not the hex digits.
+
+The second example is the last line. `publicMethods=equals,getClass,hashCode,notify,notifyAll,toString,wait` is the set of public method names declared on `Object` itself, sorted. `wait` is listed once even though `Object` declares three `wait` methods, because this program collected names, not overloads.
+
+<WhatIf q="What if Priya had written book.equals(null) on purpose?">
+
+The run already did. `equalsNull=false`. The inherited method treats null as "not this object". It does not throw.
+
+</WhatIf>
+
+<Recap>
+
+- Same fields, two `new`s: `==` is false and the inherited `equals` is false.
+- The same reference on both sides: both are true.
+- The public names on `Object` are `equals`, `getClass`, `hashCode`, `notify`, `notifyAll`, `toString`, and `wait`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="What sits on Object, and what the public list left out">
+
+`Object` is a concrete class with one constructor and a fixed set of methods. Priya's `Book` does not copy those methods into its source. It inherits them, and a call on a `Book` reference can reach them.
+
+The public names from the run, and what each one is for:
+
+| Method | What Priya can ask | What this lesson does with it |
+|---|---|---|
+| `getClass` | Which class was actually constructed? | Used. It is `final`, so a subclass cannot replace it. |
+| `equals` | Does this other reference count as the same? | Used. The inherited answer is identity. The next lesson replaces it. |
+| `hashCode` | What int goes with that answer? | Checked against `identityHashCode`. The lesson after `equals` replaces it. |
+| `toString` | What short text names this object? | Checked the shape only. A later lesson replaces it. |
+| `notify`, `notifyAll`, `wait` | Coordination between threads. | Named here so the list is complete. Not used. |
+
+<Preview to="concurrency/locks-and-coordination/waitnotifynotifyall">
+
+`wait`, `notify`, and `notifyAll` are how one thread waits on an object until another thread wakes it. They belong with monitors, which is a later module. Calling them without owning the object's monitor throws `IllegalMonitorStateException`. You do not need them to understand `Book`.
+
+</Preview>
+
+Two methods are missing from that public list because they are `protected`, not `public`. The program asked `Object.class` for public methods only.
+
+- `clone` asks for a shallow copy. A later lesson in this chapter runs it.
+- `finalize` is still declared, and it is deprecated for removal. The declaration in JDK 21 is `@Deprecated(since="9", forRemoval=true)`, and the method body is empty. This chapter does not call it and does not teach it as a way to free resources.
+
+<Fidelity level="impl" label="OpenJDK Object.java, jdk-21.0.11-ga" /> The public-name line is from the run above. The `protected` status of `clone` and `finalize`, and the deprecation on `finalize`, are from that source file.
+
+<Recap>
+
+- Seven public names, three of them (`wait`, `notify`, `notifyAll`) are for threads and wait until the concurrency module.
+- `clone` and `finalize` exist and are protected. `finalize` is deprecated for removal since Java 9.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Construct one book, then ask equals">
+
+`new Book("978", 12)` compiles to a constructor. This is the constructor `javac` wrote for the nested class, on JDK 21.
+
+<Spec source={{ label: "JVMS (Java SE 21) §6.5 new", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.new", kind: "spec" }}>
+
+Memory for a new instance of that class is allocated from the garbage-collected heap, and the instance variables of the new object are initialized to their default initial values.
+
+</Spec>
+
+JLS §4.12.5 sets the default of a reference to null and the default of an `int` to zero. So when the constructor body starts, `isbn` is null and `copies` is 0. The constructor's job is to run the superclass constructor and then store the arguments. `Object`'s constructor, in `Object.java` at tag `jdk-21.0.11-ga`, is `public Object() {}`.
+
+<Bytecode src="language/javalangobject/the-object-class-and-its-methods/BlankBook.java" cls="BlankBook$Book" method="BlankBook$Book(java.lang.String, int)" />
+
+Call it as `new Book("978", 12)`. The `new` in `main` runs before this constructor body.
+
+**Step 1. `aload_0` at offset 0.**
+
+- **What.** Push the new `Book` (the receiver, `this`) onto the operand stack.
+- **Why.** The next instruction calls `Object`'s constructor, and that call needs the object it is initializing.
+- **What changed.** The stack holds the new book. The fields are still at their defaults.
+- **Notice.** Priya did not write this instruction. The compiler inserted it.
+
+**Step 2. `invokespecial Object."<init>":()V` at offset 1.**
+
+- **What.** Call `Object`'s no-argument constructor on that book.
+- **Why.** The language starts a constructor with a superclass constructor call. `Object`'s constructor is empty, and it returns.
+- **What changed.** The superclass constructor has finished. The fields are still null and 0. The stack no longer holds the receiver for that call.
+- **Notice.** This is the `super()` Priya did not type.
+
+**Step 3. `aload_0`, `aload_1`, `putfield isbn` at offsets 4–6.**
+
+- **What.** Store the argument `"978"` into `isbn`.
+- **Why.** The field should hold the value the caller passed, not the default null.
+- **What changed.** `isbn` is `"978"`. `copies` is still 0.
+- **Notice.** `putfield` writes the object on the heap. The local argument is unchanged.
+
+**Step 4. `aload_0`, `iload_2`, `putfield copies` at offsets 9–11.**
+
+- **What.** Store 12 into `copies`.
+- **Why.** Same reason: the call was `new Book("978", 12)`.
+- **What changed.** The book is now isbn `"978"`, copies 12.
+- **Notice.** Only now does the object match what Priya thinks she constructed.
+
+**Step 5. `return` at offset 14.**
+
+- **What.** The constructor finishes. A constructor returns no value, so the instruction is `return`. The reference the caller keeps was produced by `new` before this body ran.
+- **Why.** Initialization is done.
+- **What changed.** The caller has a reference. A second `new Book("978", 12)` repeats every step and produces a different object.
+- **Notice.** Two identical field values are still two objects.
+
+Now the comparison `a.equals(b)` from `main`. The bytecode of `main` calls `invokevirtual Object.equals`. The method body in `Object` is:
+
+```java
+public boolean equals(Object obj) {
+    return (this == obj);
+}
+```
+
+<Fidelity level="impl" label="OpenJDK Object.java, jdk-21.0.11-ga" /> That is the whole method.
+
+**Step 6. `a.equals(b)`.**
+
+- **What.** `this` is the first book, `obj` is the second book. The method returns `this == obj`.
+- **Why.** `Object` has no fields of its own to compare. The only fact it can use is whether the two references are the same reference.
+- **What changed.** Nothing on the heap. The call returns false. The run printed `equalsTwin=false`.
+- **Notice.** `a.equals(a)` takes the same method and returns true, which the run printed as `equalsSelf=true`.
+
+<Recap>
+
+- The constructor calls `Object()` first, then stores `isbn`, then stores `copies`.
+- Inherited `equals` is `this == obj`. Same fields are not enough.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Inheritance, the implicit superclass, and two different questions">
+
+A class inherits a method when it does not declare a method with the same signature. `Book` declares no `equals`, so a call on a `Book` runs `Object.equals`. If Priya later declares `equals` in `Book`, that declaration overrides the inherited one, and the call runs hers. Overriding is the next lesson. This one only uses the inherited method.
+
+The language states the superclass rule directly.
+
+<Spec source={{ label: "JLS (Java SE 21) §8.1.4 Superclasses and Subclasses", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.4", kind: "spec" }}>
+
+The `extends` clause must not appear in the definition of the class `Object`, because it is the primordial class and has no direct superclass type. For a class other than `Object` with a normal class declaration and no `extends` clause, the direct superclass type is `Object`. The direct superclass matters because its implementation is used to derive the implementation of the class being declared.
+
+</Spec>
+
+The constructor rule is the same chapter of the language spec.
+
+<Spec source={{ label: "JLS (Java SE 21) §8.8.7 Constructor Body", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.8.7", kind: "spec" }}>
+
+If a constructor body does not begin with an explicit constructor invocation, and the constructor being declared is not part of the primordial class `Object`, the constructor body implicitly begins with `super()`, an invocation of the no-argument constructor of the direct superclass.
+
+</Spec>
+
+There is a sentence in the language spec that beginners bounce off, so let's slow down.
+
+<Spec source={{ label: "JLS (Java SE 21) §4.3.2 The Class Object", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.2", kind: "spec" }}>
+
+The class `Object` is a superclass of all other classes. All class and array types inherit the methods of class `Object`. The method `equals` defines a notion of object equality, which is based on value, not reference, comparison.
+
+</Spec>
+
+Read that beside the method body you just saw. The language is describing the *role* of `equals`: a class uses it for value equality. The method you inherit has not been told which fields make up the value. Its documented behavior, and the body in the JDK, return true only when the two references are the same object. A class that has a value, such as an isbn, overrides `equals` so the method matches that role. Priya has not done that yet, so the run compared references.
+
+`==` on two references asks whether they point at the same object. That question stays available after you override `equals`. They answer different questions, which is why both appeared in the output.
+
+`getClass` returns the <Term id="class-object">Class object</Term> for the runtime class. It is `final` and `native`. A subclass cannot override it, so `a.getClass().getName()` in the run was `BlankBook$Book`, the class of the object that was constructed, not the class of the variable's compile-time type. Here those two happen to be the same. A later lesson separates them with a subclass.
+
+<Recap>
+
+- No `extends` means the direct superclass is `Object`, and the constructor starts with `super()`.
+- The language wants `equals` to mean value. The inherited method means reference, until a class overrides it.
+- `==` remains the reference question either way.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Where the book lives, and which call the bytecode made">
+
+Each `new Book` allocates an object on the <Term id="heap">heap</Term>. The variables `a` and `b` hold <Term id="reference">references</Term>. Copying a reference does not copy the book. `a == b` compares the references.
+
+The Class object that `getClass` returns is the one the JVM created for `BlankBook$Book` when that class was loaded. `getSuperclass()` on it returned the Class object for `java.lang.Object`, which is why the run printed that name.
+
+`Object.hashCode` and `Object.getClass` are `native` methods in the JDK source. A native method has no bytecode in its class file. The identity hash code itself, and the fact that HotSpot stores it in the mark word the first time it is asked, is the object-layout lesson. This run only checked that `hashCode()` and `System.identityHashCode` agreed, which is what `identityHashCode` promises when `hashCode` has not been overridden.
+
+<LessonLink to="jvm/objects-inside-the-jvm/object-memory-layout">Object memory layout</LessonLink> is where that mark-word story is told. This lesson does not repeat it.
+
+The call in `main` is `invokevirtual`, not `invokespecial`. `invokespecial` was the constructor call, which names `Object."<init>"` exactly. `equals` is an overridable instance method, so the compiler emits `invokevirtual`. On this class nobody overrides it, so the method that runs is still `Object.equals`.
+
+<SpecVsImpl>
+
+<Spec source={{ label: "Java SE 21 Object.equals", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object)", kind: "spec" }}>
+
+For any non-null references `x` and `y`, `Object.equals` returns true if and only if `x` and `y` refer to the same object (`x == y` has the value true).
+
+</Spec>
+
+<Impl version="OpenJDK 21.0.11" source={{ label: "Object.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/Object.java", kind: "source" }}>
+
+The method body is `return (this == obj);`. `getClass` and `hashCode` are native. This lesson's `javac` emitted `invokespecial` for the implicit superclass constructor and `invokevirtual` for `equals`.
+
+</Impl>
+
+</SpecVsImpl>
+
+<Recap>
+
+- Two `new`s, two heap objects, two references. `==` and inherited `equals` both see that.
+- `invokevirtual` is how the overridable call is compiled. Nobody overrode it, so `Object.equals` ran.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The three methods, as the JDK writes them">
+
+These are the implementations in `java.lang.Object` at tag `jdk-21.0.11-ga`. They are the real methods, not a sketch.
+
+`equals` is the body already quoted: `return (this == obj);`.
+
+`hashCode` is declared `public native int hashCode()`. There is no Java body in `Object.java`. The javadoc points at `System.identityHashCode` for the hash code of the object as the default.
+
+`toString` is Java:
+
+```java
+public String toString() {
+    return getClass().getName() + "@" + Integer.toHexString(hashCode());
+}
+```
+
+That is why `toStringShape` was true: the string starts with `getClass().getName() + "@"`. The javadoc also says the string output is not necessarily stable over time or across JVM invocations. That is why this lesson printed a boolean about the shape and did not print the hex digits.
+
+`getClass` is `public final native Class<?> getClass()`. Final is why a subclass cannot supply its own version. The return value is the runtime class, which the run showed by printing `BlankBook$Book`.
+
+<Fidelity level="impl" label="OpenJDK Object.java, jdk-21.0.11-ga" />
+
+<Recap>
+
+- `equals` and `toString` are ordinary Java methods in `Object.java`.
+- `hashCode` and `getClass` are native. `getClass` is also final.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="When the inherited answers are the right ones">
+
+Leaving `equals` and `hashCode` alone is the right choice when two objects count as the same only if they are the same object. A catalog row that is "this exact book instance" wants that. Overriding `equals` to compare isbns, and forgetting `hashCode`, is a bug the third lesson demonstrates. Do not override one as a habit.
+
+The inherited `toString` is a poor log line when you need the isbn. It tells you the class and a hex hash, and the hash is not stable across runs. Override `toString` when a person will read it. That override is the last lesson of this chapter.
+
+`finalize` looks like a cleanup hook. It is deprecated for removal, the JDK's own method does nothing, and this course does not use it. Close resources with `try`-with-resources, which is a later chapter.
+
+A beginner trap: seeing the same field values and expecting `equals` to return true. The run is the counterexample. Another trap: thinking `getClass` returns the class written on the variable. It returns the class of the object. With a plain `Book` variable holding a `Book`, those match. They do not always match, and the last lesson shows a subclass.
+
+<Recap>
+
+- Inherited `equals` means identity. Use it when identity is the sameness you want.
+- Inherited `toString` is class name, `@`, and a hex hash. Override it when a person must read the fields.
+- Do not learn `finalize` as a cleanup tool.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="What Priya can rely on before she overrides anything">
+
+On the Bookshelf floor, a book object that does not override `Object` is a single catalog row. Two rows with the same isbn are still two rows until someone defines otherwise. Logging the object prints a label that will not match next week's run. That is useful for telling two objects apart inside one run, and useless as a stable id.
+
+The next lesson overrides `equals` so two rows with the same isbn can count as the same value, and shows a contract the override has to keep. The lesson after that pairs the override with `hashCode`.
+
+### Check your understanding
+
+<Quiz
+  id="obj-super"
+  options={[
+    { text: "Object. Priya wrote no extends clause, and an ordinary class then has Object as its direct superclass.", correct: true, why: "JLS §8.1.4. The run printed super=java.lang.Object." },
+    { text: "Nothing. A class with no extends clause has no superclass.", why: "Only Object itself has no superclass. Book's superclass was printed." },
+    { text: "Book. A class is its own superclass.", why: "getSuperclass returned java.lang.Object, not BlankBook$Book." }
+  ]}
+>
+
+Priya's `Book` does not say `extends`. What is its direct superclass?
+
+</Quiz>
+
+<Quiz
+  id="obj-equals-twin"
+  options={[
+    { text: "true, because the isbn and the copies match.", why: "Object.equals does not read fields. The run printed equalsTwin=false." },
+    { text: "false, because they are two objects. The inherited method returns this == obj.", correct: true, why: "That is the body of Object.equals, and the run's equalsTwin line." },
+    { text: "It throws NullPointerException.", why: "equals(null) printed false. Two live books do not throw." }
+  ]}
+>
+
+`a` and `b` are both `new Book("978", 12)`. What is `a.equals(b)`?
+
+</Quiz>
+
+<Quiz
+  id="obj-public"
+  options={[
+    { text: "They are not methods of Object.", why: "Both are declared on Object. They are protected, so a search of public methods did not list them." },
+    { text: "The program collected public names only. clone and finalize are protected.", correct: true, why: "The run's publicMethods line has neither name. finalize is also deprecated for removal." },
+    { text: "They were removed in Java 21.", why: "clone is still the copy method the last lesson calls. finalize is deprecated, not deleted, in this JDK." }
+  ]}
+>
+
+Why are `clone` and `finalize` absent from `publicMethods`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What does every class inherit from Object, and what does the inherited equals do?" level="Junior" followUp="What did a class with no extends clause use as its superclass?">
+
+A class inherits `Object`'s methods unless it overrides them. The ones you meet first are `equals`, `hashCode`, `toString`, and `getClass`. `wait`, `notify`, and `notifyAll` are also there, for threads. `clone` and `finalize` are protected. `finalize` is deprecated for removal since Java 9.
+
+Inherited `equals` returns `this == obj`. Two objects with the same field values are not equal until a class overrides the method. In a JDK 21 run, two `Book` instances with isbn `"978"` and 12 copies printed `equalsTwin=false`, and each book's class reported its superclass as `java.lang.Object`.
+
+The follow-up: an ordinary class with no `extends` clause has direct superclass `Object`. `Object` itself has none. The constructor implicitly starts with `super()`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="The JLS says equals is value equality. Object.equals compares references. How can both be right?" level="Mid" followUp="Which bytecode calls the inherited method?">
+
+JLS §4.3.2 describes the role of the method: classes use `equals` for equality by value. `Object` has no value fields. Its specification says it returns true only when the two references are the same object, and the JDK 21 source is `return (this == obj);`. A class that knows its value overrides `equals`. Until it does, callers get reference equality. `==` stays the reference test even after an override.
+
+The follow-up: `javac` emitted `invokevirtual Object.equals` for the call in `main`. The constructor's superclass call was `invokespecial Object."<init>"`.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict a class that declares nothing but a field">
+
+`Slip` has one `int copies` and no methods. You run `Slip s = new Slip(); Slip t = new Slip();` and then ask four questions. Answer each with true, false, or a class name, and say why.
+
+1. `s == t`
+2. `s.equals(t)`
+3. `s.getClass().getSuperclass().getName()`
+4. Does `s.toString()` include the number of copies?
+
+<Hint n={1}>`Slip` does not override `equals` or `toString`.</Hint>
+
+<Hint n={2}>Two `new` expressions allocate two objects. The inherited label is class name, `@`, and a hex hash.</Hint>
+
+<Solution>
+
+1. False. Two objects.
+2. False. Inherited `equals` is `this == obj`.
+3. `java.lang.Object`. No `extends` clause, so that is the direct superclass.
+4. No. Inherited `toString` does not read `copies`. It uses the class name and the hash code.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Book a = new Book("978", 12);`}>
+
+1. **Allocation.** `new` creates a `Book` on the heap. `isbn` is null and `copies` is 0 until the constructor stores the arguments.
+2. **Superclass constructor.** The first bytecode of `Book`'s constructor is `aload_0` then `invokespecial Object."<init>"`. `Object`'s constructor is empty.
+3. **Fields.** `putfield` stores `"978"` in `isbn` and 12 in `copies`. The reference in `a` points at that object.
+4. **What you can already call.** `a.getClass().getName()` is the class that was constructed. `a.equals(a)` is true. A second `new Book("978", 12)` is a different object, so `equals` on the pair is false until `Book` overrides it.
+
+</TraceThisLine>
+
+<Summary>
+
+- `java.lang.Object` is the class with no superclass. An ordinary class that does not name a superclass extends it, and its constructor starts with `super()`.
+- On a class that overrides nothing, `equals` is `this == obj`, `hashCode` agrees with `System.identityHashCode`, and `toString` is the class name, `@`, and the hex hash code. A JDK 21 run of two identical books printed `equalsTwin=false`, `hashIsIdentity=true`, and `toStringShape=true`.
+- The public methods are `equals`, `getClass`, `hashCode`, `notify`, `notifyAll`, `toString`, and `wait`. `clone` and `finalize` are protected. `finalize` is deprecated for removal.
+- The language describes `equals` as value equality. The inherited method is reference equality until a class overrides it. That override is the next lesson.
+
+</Summary>
+
+</Layer>

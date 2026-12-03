@@ -55,6 +55,26 @@
   definition: An int that an object computes from its contents by calling hashCode(). Equal objects must return the same hash code. Different objects may share one, which is called a collision.
   introducedIn: language/javalangobject/hashcode-and-the-equalshashcode-contract
 
+- id: object-class
+  term: Object class
+  definition: java.lang.Object, the class with no superclass. Every other class has Object as a superclass, directly or further up the chain, and inherits its methods unless it overrides them.
+  introducedIn: language/javalangobject/the-object-class-and-its-methods
+
+- id: equals
+  term: equals
+  definition: The method a class uses to decide whether another object counts as the same value. The method inherited from Object returns true only when both references point at the same object. An override must stay reflexive, symmetric, transitive, consistent, and false for null.
+  introducedIn: language/javalangobject/equals
+
+- id: to-string
+  term: toString
+  definition: The method that returns text a person can read for an object. Object's version is the class name, an @ sign, and the hexadecimal hash code, and that text need not stay the same across JVM runs. Classes override it to show their fields.
+  introducedIn: language/javalangobject/tostring-getclass-clone
+
+- id: clone
+  term: clone
+  definition: Object's protected native method that creates a new instance and copies each field as if by assignment, a shallow copy. The class must implement the marker interface Cloneable, or the call throws CloneNotSupportedException. A copy constructor is the usual way to duplicate an object and the objects its fields point at.
+  introducedIn: language/javalangobject/tostring-getclass-clone
+
 - id: autoboxing
   term: Autoboxing
   definition: The compiler's automatic conversion of a primitive (such as int 101) into its wrapper object (Integer); javac implements it by calling Integer.valueOf(101). Unboxing is the reverse (for example intValue()). For int values from -128 to 127, boxing always returns the same cached Integer object, so == can succeed for small values but not in general; compare wrapper objects with equals().

@@ -14,31 +14,113 @@ chapters:
       - code: L1
         slug: the-object-class-and-its-methods
         title: The Object class and its methods
-        status: planned
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain why a class that declares no superclass still has equals, hashCode, toString, and getClass.
+          - "Read a JDK 21 run of two books with the same fields: == and the inherited equals are false, and toString starts with the class name and @."
+          - Point at the constructor bytecode that calls Object's constructor before the fields are stored.
+          - Separate the language's description of equals as value equality from the reference comparison Object.equals actually implements.
         outline:
           - What every class inherits and why
+          - The public methods, and the protected ones the public list leaves out
+          - The constructor's implicit super() and the body of Object.equals
+        prerequisites:
+          - jvm/objects-inside-the-jvm/object-memory-layout
+          - jvm/the-class-loader-subsystem/loading
+        related:
+          - language/javalangobject/equals
+          - concurrency/locks-and-coordination/waitnotifynotifyall
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [object-class]
+        sources:
+          - { label: "JLS (Java SE 21) §4.3.2 The Class Object", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.2", kind: spec }
+          - { label: "JLS (Java SE 21) §8.1.4 Superclasses and Subclasses", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.4", kind: spec }
+          - { label: "JLS (Java SE 21) §8.8.7 Constructor Body", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.8.7", kind: spec }
+          - { label: "JLS (Java SE 21) §4.12.5 Initial Values of Variables", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.5", kind: spec }
+          - { label: "JVMS (Java SE 21) §6.5 new", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-6.html#jvms-6.5.new", kind: spec }
+          - { label: "Java SE 21 Object.equals", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object)", kind: spec }
+          - { label: "Object.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/Object.java", kind: source }
       - code: L2
         slug: equals
-        title: equals() — identity vs equality
-        status: planned
+        title: "equals() — identity vs equality"
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Distinguish == from an overridden equals on two books with the same isbn.
+          - State the five promises of the equals contract and match each to a printed result.
+          - Show a parent and child whose equals methods disagree, and the getClass test that makes both directions false.
         outline:
-          - == vs equals
-          - The equals contract (reflexive, symmetric, transitive, consistent, null)
+          - "== vs equals"
+          - "The equals contract: reflexive, symmetric, transitive, consistent, null"
+          - instanceof versus getClass
+        prerequisites:
+          - language/javalangobject/the-object-class-and-its-methods
+        related:
+          - language/javalangobject/hashcode-and-the-equalshashcode-contract
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [equals]
+        sources:
+          - { label: "Java SE 21 Object.equals", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object)", kind: spec }
+          - { label: "Object.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/Object.java", kind: source }
       - code: L3
         slug: hashcode-and-the-equalshashcode-contract
         title: hashCode() and the equals/hashCode contract
-        status: planned
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain why equal objects must return the same hash code, using a one-card shelf that files by that int.
+          - "Compute String.hashCode of the isbn 978 and match it to the printed 56538."
+          - Show one run where equal books with identity hash codes were not found, and say why a later run could hide that miss.
         outline:
-          - Why both
-          - What breaks if you override one
-          - Default identity hash (impl note)
+          - Why equals and hashCode are a pair
+          - What a shelf does when only equals is overridden
+          - "The default identity hash, and why it is the wrong int once equals means isbn"
+        prerequisites:
+          - language/javalangobject/equals
+          - jvm/objects-inside-the-jvm/object-memory-layout
+        related:
+          - collections/data-structures-primer/hash-tables-from-scratch
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [hash-code]
+        sources:
+          - { label: "Java SE 21 Object.hashCode", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#hashCode()", kind: spec }
+          - { label: "Java SE 21 String.hashCode", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#hashCode()", kind: spec }
+          - { label: "Java SE 21 System.identityHashCode", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#identityHashCode(java.lang.Object)", kind: spec }
+          - { label: "Object.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/Object.java", kind: source }
       - code: L4
         slug: tostring-getclass-clone
         title: toString, getClass, clone
-        status: planned
+        status: complete
+        estMinutes: 40
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Override toString so a printed book shows its isbn, and say what Object.toString contains instead.
+          - Use getClass and instanceof on a subclass and explain why the two answers differ.
+          - Show that clone shares a mutable array, that a copy method does not, and that a class without Cloneable throws CloneNotSupportedException.
         outline:
-          - Why clone is considered broken
+          - toString for people, getClass for the exact class
+          - Why clone is a shallow copy
           - Copy constructors
+        prerequisites:
+          - language/javalangobject/the-object-class-and-its-methods
+          - language/javalangobject/equals
+        related:
+          - language/javalangobject/hashcode-and-the-equalshashcode-contract
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [to-string, clone]
+        sources:
+          - { label: "Java SE 21 Object.toString", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#toString()", kind: spec }
+          - { label: "Java SE 21 Object.clone", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#clone()", kind: spec }
+          - { label: "Java SE 21 Object.getClass", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#getClass()", kind: spec }
+          - { label: "Object.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/Object.java", kind: source }
   - code: C2
     slug: strings
     title: Strings

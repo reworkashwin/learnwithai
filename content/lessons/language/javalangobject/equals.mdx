@@ -1,0 +1,393 @@
+<Layer n={1} title="Two catalog rows, one isbn">
+
+<Scenario title="Priya dedupes a delivery">
+
+A delivery arrives at Bookshelf with two lines for isbn `"978"`. They are two objects. Priya already knows, from the previous lesson, that `==` and the inherited `equals` both say they are different objects. The warehouse does not care that they are different objects. It cares that they are the same title.
+
+She wants a method that answers the warehouse question. She also wants that answer to stay trustworthy when a signed copy, a null, or a `String` shows up in the same comparison.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+She overrides <code>equals</code> and compares the isbn, after rejecting null and rejecting a different runtime class. Two <code>Book</code> objects with isbn <code>"978"</code> then compare equal, while <code>==</code> stays false. A signed subclass that uses <code>instanceof</code> in one direction and a stricter test in the other breaks the rule that the answer must agree both ways.
+</>}>
+
+The inherited method says "same object". Priya needs "same isbn". What has to be true of that new answer so callers can trust it in either order?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="Same value, still two objects">
+
+<Analogy
+  title="Two membership cards, one member number"
+  breaks={<>Two plastic cards are still two cards. A clerk who checks the member number can treat them as the same membership. The clerk is wrong if card A accepts card B, and card B refuses card A. A warehouse comparison has the same duty: the answer cannot depend on which object you ask first.</>}
+>
+
+Two plastic cards can carry the same member number. The clerk who reads the number treats them as one membership. The cards are still two pieces of plastic.
+
+</Analogy>
+
+You already have a way to ask "are these the same object?" That is `==`. Priya needs a second question: "do these count as the same book for the catalog?" The method a class uses for that second question is **<Term id="equals">equals</Term>**.
+
+The method she inherits answers the first question. She replaces it so `Book` answers the second. `==` does not change.
+
+<Recap>
+
+- `==` asks whether two references point at one object.
+- `equals` is the method a class uses for its own idea of sameness.
+- Overriding it does not make two objects into one object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="A Book that compares isbns, and a pair that disagrees">
+
+Priya's `Book` compares the isbn, and only when the other object is a `Book` of the same runtime class. `Signed` extends `Book`, adds a signer, and uses the same style of check for both fields.
+
+<CodeExample src="language/javalangobject/equals/IsbnShelf.java" output />
+
+Read it in pairs.
+
+`===false` and `equals=true`: `a` and `b` are two objects with isbn `"978"`. `==` is false. `equals` is true. `reverse=true` asks `b.equals(a)` and gets the same answer. `self=true` is `a.equals(a)`.
+
+`d` is a third `Book` with isbn `"978"`. `bEqualsD=true` is `b.equals(d)`. `aEqualsD=true` is `a.equals(d)`. `again=true` is a second call to `a.equals(b)`, after nothing in the books has changed.
+
+`otherIsbn=false` is isbn `"979"`. `null=false` is `a.equals(null)`. `string=false` is `a.equals("978")`: the characters match, the class does not.
+
+`bookVsSigned=false` and `signedVsBook=false`: a plain book and a signed book share an isbn and still compare unequal, in both directions. `Signed` is a different class, and both methods refuse a different class.
+
+The second example changes one decision. `Book.equals` asks `instanceof Book`, and only then casts to `Book`, so a `Signed` passes. `Signed.equals` asks `instanceof Signed`, so a plain `Book` fails. The compact form `instanceof Book book` is pattern matching. It is taught later in this module. This lesson writes the test and the cast as two statements.
+
+<CodeExample src="language/javalangobject/equals/BrokenShelf.java" output />
+
+`plainEqualsSigned=true` and `signedEqualsPlain=false`. Same two objects. The answer depends on which one you ask. That is the break.
+
+<WhatIf q="What if Priya compared with == after overriding equals?">
+
+`===false` is still false. Overriding `equals` does not change `==`. Callers who want the isbn question must call `equals`. Callers who want the object question keep `==`.
+
+</WhatIf>
+
+<Recap>
+
+- Same isbn, same class: `equals` true both ways, `==` false.
+- Null, a different isbn, a `String`, and a `Signed` book: `equals` false.
+- `instanceof` in the parent and a stricter test in the child: true one way, false the other.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="The five promises, and where each example lands">
+
+`Object`'s documentation calls `equals` an equivalence relation on non-null references, and lists five promises. They are the contract. Priya's override has to keep all five. The JDK states them as follows.
+
+<Spec source={{ label: "Java SE 21 Object.equals", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object)", kind: "spec" }}>
+
+It is reflexive: for any non-null reference value `x`, `x.equals(x)` should return true. It is symmetric: for any non-null reference values `x` and `y`, `x.equals(y)` should return true if and only if `y.equals(x)` returns true. It is transitive: for any non-null reference values `x`, `y`, and `z`, if `x.equals(y)` returns true and `y.equals(z)` returns true, then `x.equals(z)` should return true. It is consistent: for any non-null reference values `x` and `y`, multiple invocations of `x.equals(y)` consistently return true or consistently return false, provided no information used in `equals` comparisons on the objects is modified. For any non-null reference value `x`, `x.equals(null)` should return false.
+
+</Spec>
+
+The javadoc says **should**. A shelf that files by `equals` treats that should as the rule you have to keep. `hashCode` is the method whose contract says **must**.
+
+How the runs sit on that list:
+
+- Reflexive. `self=true` is `a.equals(a)`. That is the rule: `x.equals(x)` is true. The method also returns immediately when `this == other`. That fast path only skips the field reads. The isbn comparison would also make `a.equals(a)` true.
+- Symmetric. `equals=true` and `reverse=true` on the isbn pair. `bookVsSigned=false` and `signedVsBook=false` also agree. `BrokenShelf` does not: true one way, false the other.
+- Transitive. `equals=true`, `bEqualsD=true`, and `aEqualsD=true`: `a` equals `b`, `b` equals `d`, and `a` equals `d`. All three are `Book` with isbn `"978"`.
+- Consistent. `again=true` is the second call to `a.equals(b)`. `isbn` is `final`, and nothing in the program changes a field `equals` reads between the two calls.
+- Null. `null=false`. The method returns false before it casts.
+
+`instanceof` is not forbidden. It becomes a symmetry bug when the subclass answers a narrower question than the superclass. `Signed` asked for a signer. `Book` did not. Asking `Book` first said yes, because a `Signed` is a `Book` with that isbn. Asking `Signed` first said no, because a plain `Book` is not a `Signed`.
+
+The `getClass` test in `IsbnShelf` refuses that pair in both directions. A subclass that adds no fields, and uses the same `instanceof` test as its parent, can still be symmetric. The broken program is the one whose two methods disagree.
+
+<Recap>
+
+- Five promises: reflexive, symmetric, transitive, consistent, and false for null.
+- `IsbnShelf` keeps them on the inputs it prints. `BrokenShelf` breaks symmetry.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Walk equals on the matching books, then on the broken pair">
+
+This is `Book.equals` as `javac` compiled it for `IsbnShelf`.
+
+<Bytecode src="language/javalangobject/equals/IsbnShelf.java" cls="IsbnShelf$Book" method="public boolean equals" />
+
+Call it as `a.equals(b)`. Both are `Book`, both isbn `"978"`, and they are not the same object. The run's result is true.
+
+**Step 1. `aload_0`, `aload_1`, `if_acmpne` at offsets 0–2.**
+
+- **What.** Compare `this` and the argument as references.
+- **Why.** If they are the same object, the method can return true without reading fields. That is the reflexive case for one reference.
+- **What changed.** They differ, so execution continues at offset 7. The stack is clear.
+- **Notice.** This is `==`. It is a fast path, not the isbn test.
+
+**Step 2. `aload_1`, `ifnull` at offsets 7–8.**
+
+- **What.** If the argument is null, jump to the `iconst_0` / `ireturn` at offsets 22–23.
+- **Why.** The contract says `equals(null)` should return false, and this method does. `getClass` on null would throw, so this branch returns first.
+- **What changed.** `b` is not null, so execution continues at offset 11.
+- **Notice.** The cast later is not what rejects null. This branch is.
+
+**Step 3. Both `getClass` calls and `if_acmpeq` at offsets 11–19.**
+
+- **What.** Compare the runtime class of the argument with the runtime class of `this`.
+- **Why.** A `Signed` book is not the same class as a `Book`. Comparing its isbn alone would ignore the signer, or would disagree with `Signed.equals`.
+- **What changed.** Both classes are `IsbnShelf$Book`, so execution continues at offset 24.
+- **Notice.** `getClass` is final. The class it returns is the class that was constructed.
+
+**Step 4. `checkcast` to `Book`, then `String.equals` on `isbn`, then `ireturn`.**
+
+- **What.** Read both isbns and return whether those strings are equal.
+- **Why.** The catalog's idea of sameness is the isbn.
+- **What changed.** Nothing on the heap. The call returns true. The run printed `equals=true`.
+- **Notice.** `checkcast` is safe here because the class test already passed. It would throw `ClassCastException` if the class test were removed and a `String` got through. The run's `string=false` never reached the cast: the class test failed first.
+
+Now the broken pair. `Book.equals` in `BrokenShelf` is one `instanceof` test.
+
+<Bytecode src="language/javalangobject/equals/BrokenShelf.java" cls="BrokenShelf$Book" method="public boolean equals" />
+
+**Step 5. `plain.equals(signed)`.**
+
+- **What.** `instanceof Book` is true for a `Signed`, because `Signed` extends `Book`. The method then compares isbns and returns true.
+- **Why.** `instanceof` accepts the subclass. The method never looks at `signer`.
+- **What changed.** The call returns true. The run printed `plainEqualsSigned=true`.
+- **Notice.** The fields of `Signed` were not part of the question.
+
+**Step 6. `signed.equals(plain)`.**
+
+- **What.** `Signed.equals` asks `instanceof Signed`. A plain `Book` fails that test, so the method returns false.
+- **Why.** The signer comparison needs a `Signed`. A plain book has no signer.
+- **What changed.** The call returns false. The run printed `signedEqualsPlain=false`.
+- **Notice.** Steps 5 and 6 are the symmetry break. Same objects, opposite answers.
+
+<Recap>
+
+- The working method checks reference, then null, then runtime class, then isbn.
+- The broken parent accepts the child with `instanceof`. The child does not accept the parent.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What the language is doing when you override">
+
+Overriding means `Book` declares an instance method with the same signature as `Object.equals`: `public boolean equals(Object)`. The parameter type is `Object`, not `Book`. If Priya declares `equals(Book)`, that is an overload. Calls that pass an `Object` reference still run `Object.equals`. This lesson's methods take `Object`, and the bytecode is `invokevirtual` of `Book.equals`.
+
+`getClass() != getClass()` compares the two Class objects. One class loaded by one loader has one Class object. A `Signed` and a `Book` are two of them.
+
+`instanceof Book` is true for a `Book` and for any subclass. That is why `plain.equals(signed)` got past the test. It is also why `a instanceof Book` would be true for a signed book even when `equals` returns false. `instanceof` and `equals` are different questions. The last lesson of this chapter uses `instanceof` for "is this a book?" and `getClass` for "which class was constructed?"
+
+The cast `(Book) other` does not allocate a new book. It tells the compiler the reference may be used as a `Book`. A failed cast throws. A null cast does not throw; it yields null. That is another reason the null test comes first: not because the cast would throw, but because the field read after a null cast would.
+
+<LessonLink to="language/javalangobject/the-object-class-and-its-methods">The Object class and its methods</LessonLink> showed the inherited body, `return (this == obj);`. This lesson replaced that body. The partner method is <LessonLink to="language/javalangobject/hashcode-and-the-equalshashcode-contract">hashCode and the equals/hashCode contract</LessonLink>.
+
+<Recap>
+
+- The override must be `equals(Object)`. `equals(Book)` does not override.
+- `getClass` asks for the exact runtime class. `instanceof` also accepts subclasses.
+- A cast of null does not throw. The field read after it would.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="References, the heap, and the call">
+
+`a` and `b` are two heap objects. `a == b` is false because the references differ. `a.equals(b)` reads the `isbn` field of each object and compares those strings. The books stay two objects. Equality did not merge them.
+
+`isbn` is a reference to a `String`. `String.equals` compares the characters. Two `String` objects with the same characters compare equal even when they are not the same object. That is `String`'s override, which the strings chapter takes apart. This lesson only relies on the result: `"978".equals("978")` is the comparison `Book` uses.
+
+The Class objects compared in step 3 are the runtime classes. They are not copies of the books. `getClass` does not allocate a class per call.
+
+Nothing here changes reachability. Both books remain reachable from `main`'s locals until `main` returns. Overriding `equals` does not register the object with a collector or with a table. The table that *uses* `equals` is the next lesson's subject, and it needs `hashCode` as well.
+
+<Recap>
+
+- `equals` reads fields. It does not copy the object and it does not make two references into one.
+- The isbn comparison is `String.equals`. The class comparison is two Class objects.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The contract text, and the helper the JDK offers">
+
+The five promises above are the contract in the Java SE 21 `Object.equals` javadoc. The same page's Implementation Requirements say that `Object`'s own method returns true only for the same object. Priya's class leaves that implementation behind by overriding.
+
+`java.util.Objects.equals` is the library method that returns true when both arguments are null, false when exactly one is null, and otherwise calls `a.equals(b)`. This lesson writes the null test and the class test in the method so each branch is visible. Using `Objects.equals` on the isbn field is a reasonable way to write the field comparison once the class test has passed. This lesson does not run that helper, so it does not show a second output for it.
+
+A mutable isbn would make "consistent" a real obligation: if a field that `equals` reads changes, the contract allows the answer to change, and any structure that already stored the object under the old answer is stale. These classes keep `isbn` final so the printed answers have no later write to disagree with.
+
+<Fidelity level="spec" label="Java SE 21 Object.equals" />
+
+<Recap>
+
+- The contract is the javadoc's five promises, not a style preference.
+- `Objects.equals` is a null-safe field comparison. The class test is still yours to write.
+- Final fields keep the answer still because nothing the method reads can change.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What goes wrong when a promise breaks">
+
+Symmetry is the promise people break by accident, and `BrokenShelf` is the accident. A caller that checks both directions, or a set that happens to probe in the other order, will keep an object that a later check says is absent. The bug is not "subclassing is illegal". The bug is two methods that do not agree.
+
+`equals(Book)` instead of `equals(Object)` is the other common miss. The program compiles. Comparisons through an `Object` variable still use identity. If you need to see it, declare both and print which one a variable of type `Object` calls. This lesson's classes do not make that mistake, so there is no output line for it.
+
+Returning true for null breaks the last promise and surprises every caller that uses null as "no such object". The working method returns false.
+
+Comparing every field including a field the catalog does not care about, such as `copies` on a restock, makes two lines for the same isbn unequal. That is a product choice, not a contract break. Pick the fields that define the value, compare those, and keep the five promises for that choice.
+
+The next lesson adds the partner promise: if `equals` returns true, `hashCode` must return the same int. `IsbnShelf` does not override `hashCode` yet. Equal books are not required to return the same int from `Object.hashCode`. `Object.hashCode`'s Implementation Requirements say: as far as is reasonably practical, it returns distinct integers for distinct objects. That is not a promise that they differ. The next lesson files by that int and shows a run that misses.
+
+<Recap>
+
+- Symmetry fails when the subclass accepts a narrower set than the superclass.
+- `equals(Book)` does not override `equals(Object)`.
+- Choose the fields that define the value, then keep the five promises.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Deduping the delivery without lying">
+
+Priya can now collapse two lines with isbn `"978"` by calling `equals`, and she can still tell the two objects apart with `==`. A signed copy stays distinct because its class is different. A null line stays "not a book". The broken `instanceof` pair is the one she does not ship: the answer would depend on which line the code holds in its hand.
+
+The hash that has to agree with this `equals` is <LessonLink to="language/javalangobject/hashcode-and-the-equalshashcode-contract">hashCode and the equals/hashCode contract</LessonLink>. Collections that find a book by isbn, including the ones Bookshelf will use later, rely on both.
+
+### Check your understanding
+
+<Quiz
+  id="eq-identity"
+  options={[
+    { text: "false. equals was overridden, but == still compares references, and the run printed ===false.", correct: true, why: "Two new expressions, two objects. equals=true on that same pair." },
+    { text: "true, because equals returned true.", why: "equals and == answer different questions. The run printed both, and they differ." },
+    { text: "true only if the books are in the same method.", why: "The method that holds the variables does not decide ==. The references do." }
+  ]}
+>
+
+In `IsbnShelf`, `a` and `b` both have isbn `"978"`. What is `a == b`?
+
+</Quiz>
+
+<Quiz
+  id="eq-symmetry"
+  options={[
+    { text: "Both directions are true, because the isbn matches.", why: "Book.equals uses instanceof and returns true. Signed.equals requires a Signed and returns false." },
+    { text: "plain.equals(signed) is true and signed.equals(plain) is false.", correct: true, why: "That is the run: plainEqualsSigned=true, signedEqualsPlain=false. Symmetry says those must match." },
+    { text: "Both throw ClassCastException.", why: "instanceof fails softly. The run printed booleans, not an exception." }
+  ]}
+>
+
+What did `BrokenShelf` print about the plain book and the signed book?
+
+</Quiz>
+
+<Quiz
+  id="eq-null"
+  options={[
+    { text: "false. The contract says equals(null) is false, and the run printed null=false.", correct: true, why: "The method returns on the null test before the cast." },
+    { text: "NullPointerException, because it reads isbn on a null book.", why: "That would happen if the null test were missing and the method then read a field. This method returns first." },
+    { text: "true, because null has no isbn to disagree.", why: "A missing object is not an equal book. The contract and the run agree on false." }
+  ]}
+>
+
+What is `a.equals(null)` on Priya's `Book`?
+
+</Quiz>
+
+<Quiz
+  id="eq-transitive"
+  options={[
+    { text: "a.equals(d) can be false. Transitive only covers two objects.", why: "Transitive is the three-object rule. The run printed aEqualsD=true." },
+    { text: "a.equals(d) is true. a equals b, b equals d, and all three share the isbn.", correct: true, why: "The run printed equals=true, bEqualsD=true, and aEqualsD=true." },
+    { text: "The program did not construct a third book.", why: "d is new Book(\"978\"). bEqualsD and aEqualsD are that book." }
+  ]}
+>
+
+`a`, `b`, and `d` are all `Book` with isbn `"978"`. `a.equals(b)` and `b.equals(d)` are true. What is `a.equals(d)`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is the difference between == and equals?" level="Junior" followUp="What did two Book objects with the same isbn print for each?">
+
+`==` on references asks whether they point at the same object. `equals` is a method. The version inherited from `Object` agrees with `==`. A class overrides it to define value equality, and the override must be reflexive, symmetric, transitive, consistent, and false for null.
+
+On JDK 21, two `Book` objects with isbn `"978"` printed `===false` and `equals=true`. Each direction of `equals` was true. `equals(null)` was false. A `String` `"978"` was also false, because the runtime class differed.
+
+The follow-up is those two printed lines, plus `reverse=true`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why can instanceof in equals break symmetry?" level="Mid" followUp="What did getClass change for the signed book?">
+
+`instanceof Book` is true for a subclass. If the subclass overrides `equals` with a stricter test, the parent can return true and the child can return false for the same pair. `BrokenShelf` printed `plainEqualsSigned=true` and `signedEqualsPlain=false`.
+
+Comparing `getClass()` requires the same runtime class in both directions. In `IsbnShelf` a plain book and a signed book printed false both ways. `instanceof` is still a sound choice when every class in the hierarchy uses one rule and a subclass does not narrow it.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Which promise does this method break?">
+
+```java
+public boolean equals(Object other) {
+    if (!(other instanceof Book)) return false;
+    Book book = (Book) other;
+    return isbn.equals(book.isbn);
+}
+```
+
+`Signed extends Book` and its `equals` returns true only for another `Signed` with the same isbn and the same signer. The compact `instanceof Book book` form is pattern matching, taught later. This method uses the test and the cast. A plain book and a signed book have isbn `"978"`.
+
+Say what `plain.equals(signed)` and `signed.equals(plain)` return, which promise fails, and which single check inside `Book.equals` removes that pair from both directions.
+
+<Hint n={1}>A signed book is a book, so instanceof Book succeeds.</Hint>
+
+<Hint n={2}>The working sample compared runtime classes before the isbn.</Hint>
+
+<Solution>
+
+`plain.equals(signed)` is true. `signed.equals(plain)` is false. Symmetry fails.
+
+Replace the `instanceof` test with a same-runtime-class test: `other == null || other.getClass() != getClass()` returns false, and the isbn is compared only when that test passes. Both directions then return false for this pair. That is what `IsbnShelf` printed as `bookVsSigned=false` and `signedVsBook=false`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`a.equals(b)`}>
+
+`a` and `b` are distinct `IsbnShelf.Book` objects with isbn `"978"`.
+
+1. **Reference.** `if_acmpne` sees two references and does not return yet.
+2. **Null and class.** The argument is not null. Both `getClass` results are `IsbnShelf$Book`, so the method does not return false.
+3. **Value.** It casts to `Book` and returns `isbn.equals` of `"978"` and `"978"`, which is true.
+4. **What did not happen.** The objects were not merged. `a == b` stays false. A `Signed` argument fails the class test and returns false in both directions.
+
+</TraceThisLine>
+
+<Summary>
+
+- Override `equals(Object)` when sameness means something other than identity. `==` keeps meaning identity.
+- The contract says should: reflexive, symmetric, transitive, consistent, and false for null. A JDK 21 run printed `self=true`, `equals=true` with `reverse=true`, `bEqualsD=true` with `aEqualsD=true`, `again=true`, and `null=false`. A `String` and a signed book were false.
+- `instanceof` in a parent and a stricter child broke symmetry: true one way, false the other. Comparing `getClass` rejected that pair in both directions.
+- `hashCode` is not overridden yet. The next lesson shows why equal books must share a hash code.
+
+</Summary>
+
+</Layer>

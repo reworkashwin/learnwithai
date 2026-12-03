@@ -1,0 +1,379 @@
+<Layer n={1} title="A label, a class check, and a copy that was not a copy">
+
+<Scenario title="Priya prints a book, checks a signed edition, and duplicates a slip">
+
+Three small jobs land on Priya's desk.
+
+She prints a book in a log and gets something a person can read. She has an `Edition` in a `Book` variable and needs to know whether it is exactly a `Book` or merely some kind of book. She duplicates a shelf slip that holds a `copies` count and a one-element `tags` array. The duplicate should be a second slip. Changing the duplicate's tag must not change the original.
+
+The third job is the one that fails when she uses the copy method `Object` already provides.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+<code>toString</code> is the label. <code>getClass</code> is the exact runtime class, and <code>instanceof</code> also accepts a subclass. <code>clone</code> copies each field as if by assignment, so the two slips share one <code>tags</code> array. A method that runs <code>new Slip(...)</code> allocates a new array. A class that does not implement <code>Cloneable</code> makes <code>clone</code> throw <code>CloneNotSupportedException</code>.
+</>}>
+
+Which of those three jobs does the method inherited from `Object` already do well, and which copy is only a copy of the references?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A label for people, a class for the machine, a second slip">
+
+<Analogy
+  title="A luggage tag, a stamp, and a photocopy"
+  breaks={<>A photocopy of a folder copies the pages that are loose in the folder. A page that is itself a stapled booklet is not re-photocopied; both folders hold the same booklet. <code>clone</code> behaves like that folder. It is a bad analogy for <code>getClass</code>: a stamp is not a photocopy, and the class check does not duplicate anything.</>}
+>
+
+A luggage tag says what a person needs to read. A stamp says which form the paper actually is. A photocopy of a folder copies the loose pages and leaves a stapled booklet shared between the two folders.
+
+</Analogy>
+
+Printing an object should show the facts a person needs. Asking "what was actually constructed?" should name the class of that object, not the type written on the variable. Duplicating a slip should give you a second slip whose later edits stay on the second slip.
+
+The label method is **<Term id="to-string">toString</Term>**. The exact-class method is `getClass`, which you already used as a superclass check. The copy method on `Object` is **<Term id="clone">clone</Term>**. The trustworthy duplicate in this lesson is an ordinary `new`.
+
+<Recap>
+
+- `toString` is the text a person reads.
+- `getClass` names the runtime class. `instanceof` asks whether the object is of that type or a subtype.
+- `clone` copies fields by assignment. A `new` of your own can copy what those fields point at.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What the JDK 21 run printed">
+
+`Book.toString` returns `"Book "` plus the isbn. `Edition` extends `Book` and does not override `toString`. `Slip` holds `copies` and a `tags` array. `clone` calls `super.clone()`. `copy` does `new Slip(copies, tags[0])`, which allocates a new array. `Slip(Slip other)` is the copy constructor: it calls that same `new` path. `Plain` calls `super.clone()` and does not implement `Cloneable`.
+
+<CodeExample src="language/javalangobject/tostring-getclass-clone/LabelAndCopy.java" output />
+
+The first `Book 978` is `System.out.println(book)`. The second `Book 978` is `System.out.println(edition)`. `Edition` does not override `toString`, so the inherited `Book` method still runs, while `getClass` names `Edition`. Print streams call `toString` for an object argument. The method inherited from `Object` would have been the class name, `@`, and a hex hash.
+
+`editionClass=LabelAndCopy$Edition` is `getClass().getName()` on that edition. `editionIsBook=true` is `edition instanceof Book`. `editionClassIsBook=false` compares that class's name with `Book.class.getName()`. The object is a book in the `instanceof` sense and is not the class `Book`.
+
+The copy runs before the clone, while the tag is still 7.
+
+`copySharedTags=false`: `copy()` allocated a new array. `copied.tags[0] = 1` does not write the original array. `originalTagAfterCopy=7`. `ctorSharedTags=false` is `new Slip(original)`. That constructor calls `this(other.copies, other.tags[0])`, so the new slip gets a new array too. The original tag is still 7.
+
+Then the clone.
+
+`cloneDifferent=true`: the clone is not the same object as the original. `cloneClass=true`: `getClass` matches. `cloneCopies=12`: the int was copied. `sharedTags=true`: both fields hold the same array reference. `cloned.tags[0] = 99` writes that shared array. `originalTagAfterClone=99`.
+
+`plainClone=java.lang.CloneNotSupportedException`: `Plain` does not implement `Cloneable`, and `Object.clone` throws.
+
+<WhatIf q="What if Priya changed copies on the clone instead of the tag?">
+
+`copies` is an `int`. `clone` copied the int's value into the new object. Writing `cloned.copies` would not compile here because the field is `final`, and if it were not final, assigning it would change only the clone. The array is the field that is a reference. Copying a reference is why the tag leaked. This lesson did not assign `copies`, so there is no second printed int for it.
+
+</WhatIf>
+
+<Recap>
+
+- The log line is `Book 978`, from the override.
+- An `Edition` is a `Book` by `instanceof` and is not the class `Book` by `getClass`.
+- `copy` left the original tag at 7. `clone` shared the array, and the original tag became 99.
+- Without `Cloneable`, `clone` threw `CloneNotSupportedException`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Three mechanisms, and the marker interface">
+
+`toString` is a public instance method. `Object`'s version is `getClass().getName() + "@" + Integer.toHexString(hashCode())`. The javadoc recommends that subclasses override it, and it says the result is not necessarily stable over time or across JVM invocations. `Book`'s override returns a stable label because it reads `isbn`, which is final, and does not read the hash.
+
+`getClass` is public, final, and native. It returns the Class object for the runtime class. `instanceof` is not a method of `Object`. It is an operator. For a class type, it is true when the object is a non-null instance of that class or of a subclass. Null is false. That is why one object printed both `editionIsBook=true` and `editionClassIsBook=false`.
+
+`clone` is protected and native. The class `Object` does not implement `Cloneable`. `Cloneable` declares no methods. It is a marker the native method looks for. If the class of the object does not implement it, `Object.clone` throws `CloneNotSupportedException`. Arrays are specified to implement `Cloneable` even though you do not write that on an array type. This lesson does not clone an array; it clones a `Slip` and shows that the array *inside* the slip was not cloned.
+
+`Slip.copy` is not `clone`. It is a method that allocates a new `Slip`. A constructor of the form `Slip(Slip other)` that does the same `new` work is a copy constructor. The method that ran is `copy`. The idea is the allocation you control.
+
+<Recap>
+
+- Override `toString` when a person will read the object. The inherited text includes a hash that is not stable across runs.
+- `getClass` is exact and final. `instanceof` accepts subclasses and rejects null.
+- `Cloneable` has no methods. `Object.clone` throws if the class does not implement it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Print, test the class, then copy both ways">
+
+**Step 1. `System.out.println(book)`.**
+
+- **What.** `println` asks the object for text. For this book, that text is `Book.toString()`, which is `Book 978`. The same call on the edition prints `Book 978` again, because `Edition` does not override `toString`.
+- **Why.** The stream prints characters, and the object supplies the characters through `toString`.
+- **What changed.** Nothing on the book. The line `Book 978` is written. `isbn` is still `"978"`.
+- **Notice.** `println` got `Book 978` from `Book.toString`. If `Book` did not override `toString`, the line would be the class name, `@`, and hex digits. The first lesson checked that shape and did not print the digits, because they change between runs.
+
+**Step 2. `edition instanceof Book` and `edition.getClass()`.**
+
+- **What.** The object was created with `new Edition("978")`. `instanceof Book` is true. `getClass().getName()` is `LabelAndCopy$Edition`.
+- **Why.** `Edition extends Book`, so it is a `Book`. Its runtime class is `Edition`, and `getClass` is final, so `Edition` cannot pretend to be `Book`.
+- **What changed.** No fields change. The two booleans in the output are the two answers.
+- **Notice.** The `equals` lesson used this exact split. `instanceof` accepted a subclass and broke symmetry. `getClass` did not.
+
+**Step 3. `original.copy()`, then `copied.tags[0] = 1`.**
+
+- **What.** `copy` runs `new Slip(copies, tags[0])`. The `Slip` constructor does `this.tags = new int[] { tag }`.
+- **Why.** A new array is a different object from `original.tags`.
+- **What changed.** `copied.tags` and `original.tags` are different references. The run printed `copySharedTags=false`. Setting the copy's tag to 1 leaves the original at 7. The run printed `originalTagAfterCopy=7`.
+- **Notice.** `copies` was copied as an int. The tag was copied by reading `tags[0]` and storing that int in a new array. The old array was not reused.
+
+**Step 4. `original.clone()`.**
+
+- **What.** `Slip.clone` calls `super.clone()`. `Slip` implements `Cloneable`. `Object.clone` allocates a new `Slip` and copies each field as if by assignment.
+- **Why.** That is the operation the javadoc specifies, and `Slip` does nothing after the super call. It cannot assign `tags` anyway: `tags` is `final`.
+- **What changed.** The clone is a different object (`cloneDifferent=true`) of class `Slip` (`cloneClass=true`). `copies` in the clone is 12. `tags` in the clone is the same reference as `original.tags` (`sharedTags=true`).
+- **Notice.** "As if by assignment" copies the reference, not the array's elements.
+
+**Step 5. `cloned.tags[0] = 99`.**
+
+- **What.** Write 99 into the shared array.
+- **Why.** Both slips hold that reference, so both see the write.
+- **What changed.** `original.tags[0]` is 99. The run printed `originalTagAfterClone=99`. `copies` is still 12 on both.
+- **Notice.** This is the bug Priya hit. The slip was duplicated. The tag array was not.
+
+**Step 6. `new Plain().clone()`.**
+
+- **What.** `Plain.clone` calls `super.clone()`. `Plain` does not implement `Cloneable`.
+- **Why.** `Object.clone` checks that marker and throws `CloneNotSupportedException` when it is absent.
+- **What changed.** No clone is returned. The catch prints `plainClone=java.lang.CloneNotSupportedException`.
+- **Notice.** The method is declared to throw that checked exception. `Slip.clone` catches it and throws `AssertionError`, because a class that implements `Cloneable` and calls `super.clone()` is not supposed to hit that path. `Plain` is supposed to hit it, so `main` catches it.
+
+<Recap>
+
+- `println` called the override and wrote `Book 978`.
+- `instanceof` and `getClass` answered different questions about one `Edition`.
+- `copy` allocated a new array and left 7 in the original. `clone` shared the array and the original became 99.
+- `Plain` threw `CloneNotSupportedException`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What the language requires of each one">
+
+<Spec source={{ label: "Java SE 21 Object.toString", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#toString()", kind: "spec" }}>
+
+The `toString` method for class `Object` returns a string consisting of the name of the class of which the object is an instance, the at-sign character `@`, and the unsigned hexadecimal representation of the hash code of the object. That is `getClass().getName() + '@' + Integer.toHexString(hashCode())`. The result should be concise and informative. It is recommended that subclasses override this method. The string output is not necessarily stable over time or across JVM invocations.
+
+</Spec>
+
+<Spec source={{ label: "Java SE 21 Object.clone", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#clone()", kind: "spec" }}>
+
+The general intent is that `x.clone() != x` and that `x.clone().getClass() == x.getClass()`, but these are not absolute requirements. If the class of this object does not implement `Cloneable`, `CloneNotSupportedException` is thrown. Otherwise this method creates a new instance of the class of this object and initializes all its fields with exactly the contents of the corresponding fields of this object, as if by assignment; the contents of the fields are not themselves cloned. This method performs a "shallow copy" of this object, not a "deep copy" operation.
+
+</Spec>
+
+The run matches the usual case of that intent: `cloneDifferent=true` and `cloneClass=true`. The same paragraph is why those two lines are not something you may rely on for every class: the spec says they are not absolute requirements. The shallow-copy sentence is absolute for `Object.clone` itself. `Slip` did not modify the result, so the shared array is that sentence, observed: `sharedTags=true`.
+
+`getClass` returns the runtime class. JLS §15.20.2 says that for the type-comparison form of `instanceof`, a null value is false, and otherwise the result is true when the value could be cast to that type without a `ClassCastException`. An `Edition` can be cast to `Book`, so `instanceof Book` is true, while `getClass` still names `Edition`. Null is not what this run tested.
+
+`equals` from the previous lessons is a different method. `clone` does not promise `x.clone().equals(x)`. The javadoc mentions that expression as something that is typically true, not as a requirement. `Slip` does not override `equals`, so a clone and its original compare equal only if they are the same object, and `cloneDifferent=true` says they are not. This lesson does not print `cloned.equals(original)`. Do not assume it is true.
+
+<Recap>
+
+- Inherited `toString` is class, `@`, and hex hash, and it is not stable across runs.
+- `Object.clone` is a shallow copy, and it throws if the class does not implement `Cloneable`.
+- `x.clone() != x` is the usual intent, not an absolute requirement. This run did produce a different object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Which objects exist after the copy">
+
+`original` is one `Slip` on the heap. Its `tags` field is a reference to an `int[]`, which is a second heap object.
+
+`copy()` allocates a third object, the new `Slip`, and a fourth, the new array. After `copied.tags[0] = 1` there are two arrays: `{7}` and `{1}`. The original slip's array is still `{7}`.
+
+`clone()` allocates another `Slip` and copies the field references into it. It does not allocate an array for the tags. `cloned.tags` and `original.tags` are two references to one array. After `cloned.tags[0] = 99`, that one shared array holds 99, and both the original and the clone see it. The copy's array is a different object and still holds 1. The output does not print the copy's tag again. The write it shows is the original's tag becoming 99. `new Slip(original)` ran before the clone, while the original tag was still 7, and allocated a third array. Nothing writes that array, so it still holds 7. The clone then shares the original array, and that shared array becomes 99.
+
+`Class` objects for `Book` and `Edition` already exist from class loading. `getClass` returns one of them. `instanceof` does not allocate a class.
+
+`CloneNotSupportedException` is an ordinary exception object allocated for the throw. `main` prints its class name and does not keep it.
+
+Nothing here is collected mid-method. Every slip stays reachable from a local until `main` returns. Sharing the array means the original's tag is reachable through the clone, which is why the write showed up. It is an alias, not a second copy.
+
+<Recap>
+
+- `copy` made a new slip and a new array. Two arrays, two tags.
+- `clone` made a new slip and no new array. One array, and a write through either reference is visible to the other.
+- `getClass` returns an existing Class object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The native method and the Java methods around it">
+
+`Object.clone` at tag `jdk-21.0.11-ga` is:
+
+```java
+protected native Object clone() throws CloneNotSupportedException;
+```
+
+The shallow-copy rules are in the javadoc quoted above, not in a Java body. There is no loop in `Object.java` that copies fields. The JDK implements that copy in native code. This lesson does not open the native source. The observable contract, and the run, are the ground truth here: a new object, fields assigned, array not cloned, `CloneNotSupportedException` when the marker is missing.
+
+`Object.toString` is Java, and it is the expression quoted in the spec section. `Book.toString` replaces it. `println` never special-cases `Book`. It calls the method. OpenJDK's `PrintStream.println(Object)` reaches that text through `String.valueOf`. When `getClass()` is exactly `PrintStream`, which is true of `System.out`, it calls `String.valueOf` a second time because a `toString` that returns null would make the first call return null. The characters of this run are still `Book.toString()`.
+
+<Fidelity level="impl" label="OpenJDK PrintStream, 21.0.11" />
+
+`Slip.tags` is `final`, and `clone` is not a constructor. The compiler rejects `this.tags = new int[] { ... }` inside `clone`. That is why the shallow copy cannot be repaired there while the field stays final. `copy()` and `Slip(Slip other)` have no such problem: the `Slip(int, int)` constructor assigns `tags` exactly once, to a new array.
+
+<Fidelity level="impl" label="OpenJDK Object.java, jdk-21.0.11-ga" />
+
+<Bytecode src="language/javalangobject/tostring-getclass-clone/LabelAndCopy.java" cls="LabelAndCopy$Book" method="public java.lang.String toString" />
+
+That bytecode loads `isbn` and builds `"Book "` plus the isbn. It does not call `Object.toString` and it does not call `hashCode`.
+
+<Recap>
+
+- `clone` is native. The field-by-field rule is the javadoc, confirmed by `sharedTags=true`.
+- A final reference field cannot be pointed at a new array inside `clone` after `super.clone()`.
+- The `toString` override never calls the inherited method.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Why people stopped reaching for clone">
+
+`clone` is a poor default for a second slip, and the reasons are the ones this run and the javadoc already showed.
+
+The method on `Object` is protected. A public `clone` on `Slip` has to wrap it. Calling `super.clone()` must handle or declare the checked exception, even when this class implements `Cloneable`. `Slip` handles it inside `clone`, so callers of `Slip.clone()` do not. `Plain` declares it, so `main` catches the call. The compiler still will not check the marker for you. The failure is the exception `Plain` threw. The copy is shallow, and a `final` field blocks assigning a new array inside `clone`. The promises that the clone is a different object and of the same class are explicitly not absolute.
+
+A copy constructor, or the `copy` method this class ran, allocates with `new` and copies the parts you name. The original tag stayed 7. There is no marker and no checked exception.
+
+`toString` has a smaller trap. Putting it in a log is good when the text is the isbn. Building business logic on the exact characters of `toString` is fragile, because the inherited method is not stable across runs and a later edit to the override is a change to that logic. Compare isbns with `equals`. Print with `toString`.
+
+`getClass() == Book.class` in an `equals` method rejects subclasses. That was the symmetric choice in the `equals` lesson. `instanceof` is the right test when the question is "can I treat this as a book?", which is `editionIsBook=true`. Using `instanceof` inside `equals` reintroduces the symmetry bug if the subclass narrows the comparison. The operator is fine. The method you put it in decides whether it is the right question.
+
+<Recap>
+
+- Prefer `new` and a copy constructor when you need a second slip that owns its arrays.
+- `clone` is shallow, protected, easy to throw, and blocked by `final` fields when you want to repair the shallow copy.
+- `toString` is for people. `equals` is for sameness. `getClass` is for the exact class.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="What Priya ships">
+
+This lesson builds on <LessonLink to="language/javalangobject/the-object-class-and-its-methods">the Object class and its methods</LessonLink>, where the inherited label was class name, `@`, and a hex hash, and where `clone` was named as a protected method. It also builds on <LessonLink to="language/javalangobject/equals">equals</LessonLink>, where `instanceof` accepted a subclass and `getClass` did not. Next is <LessonLink to="language/strings/string-immutability-and-why">String immutability</LessonLink>. A `String`'s `toString` is the characters themselves, and OpenJDK caches `String.hashCode` on the string.
+
+The catalog log prints `Book 978` for a `Book` and again for an `Edition`. Code that must reject an `Edition` when it wanted exactly `Book` uses `getClass`. Code that should accept an edition as a book uses `instanceof`. A duplicate slip is `new Slip(original)`, the copy constructor, so the tag array belongs to the new slip.
+
+The `Slip` in the demo does implement `Cloneable`, which is why `clone` returned instead of throwing. The slip she ships does not. The run is the reason: the native copy shared the array, the original tag became 99, and a class that forgot the marker threw instead of copying.
+
+### Check your understanding
+
+<Quiz
+  id="ts-print"
+  options={[
+    { text: "Book 978, because println calls the overridden toString.", correct: true, why: "That is the first line of the run." },
+    { text: "LabelAndCopy$Book@ followed by a hex hash.", why: "That is Object.toString. Book overrides it. The first lesson printed only a boolean about that shape, for a class that did not override it." },
+    { text: "978, the isbn alone.", why: "The override returns the word Book, a space, and the isbn. The run's line is Book 978." }
+  ]}
+>
+
+What did `System.out.println(book)` write?
+
+</Quiz>
+
+<Quiz
+  id="ts-class"
+  options={[
+    { text: "instanceof is true and getClass's name equals Book, because Edition extends Book.", why: "instanceof was true. The class name was LabelAndCopy$Edition, so the name comparison was false." },
+    { text: "instanceof is true, and getClass names Edition, so the name is not Book.", correct: true, why: "editionIsBook=true, editionClass=LabelAndCopy$Edition, editionClassIsBook=false." },
+    { text: "Both are false. A subclass is a different type for both tests.", why: "instanceof Book is true for a subclass. The run printed true." }
+  ]}
+>
+
+An `Edition` extends `Book`. What do `instanceof Book` and `getClass` say?
+
+</Quiz>
+
+<Quiz
+  id="ts-clone"
+  options={[
+    { text: "7. clone copied the int into a new array.", why: "copies is the int, and it was copied. tags is a reference. sharedTags=true, and the original tag became 99." },
+    { text: "99. clone copied the array reference, and the write went into the one shared array.", correct: true, why: "originalTagAfterClone=99. The earlier copy() left the tag at 7 because it allocated a new array." },
+    { text: "The clone threw CloneNotSupportedException.", why: "Slip implements Cloneable. Plain threw. Slip's clone returned." }
+  ]}
+>
+
+After `cloned.tags[0] = 99`, what is `original.tags[0]`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What does Object.toString return, and when do you override it?" level="Junior" followUp="What did println print for Book?">
+
+`Object.toString` returns `getClass().getName() + "@" + Integer.toHexString(hashCode())`. The API says that text is not necessarily stable across JVM invocations, and it recommends that subclasses override the method. Override it when a person will read the object. Do not use the text as the equality test; that is `equals`.
+
+`Book` returned `"Book "` plus the isbn. `println` wrote `Book 978`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why is clone considered broken, and what do you do instead?" level="Mid" followUp="What did this run show about the tags array?">
+
+`Object.clone` is protected and native. `Cloneable` is a marker with no methods. Forgetting it throws `CloneNotSupportedException`, which this run printed for `Plain`. The copy is shallow: fields are assigned, and objects those fields point at are not cloned. The javadoc says a different object and the same class are the intent, not absolute requirements. A `final` field cannot be reseated after `super.clone()`, so a class cannot fix a shared array inside `clone` while keeping the field final.
+
+A copy constructor, or a method that executes `new` and copies the parts that must not be shared, allocates the new array itself. In this run `copy` left the original tag at 7. `clone` shared the array and the original tag became 99.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the tag after each duplicate">
+
+`Slip original = new Slip(12, 7)`. The constructor sets `tags` to a new array `{7}`.
+
+1. `Slip copied = original.copy(); copied.tags[0] = 1`. What is `original.tags[0]`?
+2. `Slip cloned = original.clone(); cloned.tags[0] = 99`. What is `original.tags[0]` now?
+3. `new Plain().clone()`, where `Plain` does not implement `Cloneable`. What is thrown?
+
+<Hint n={1}>`copy` executes `new Slip`, and that constructor executes `new int[]`.</Hint>
+
+<Hint n={2}>`Object.clone` assigns the `tags` reference. `tags` is final, so `Slip.clone` does not replace it.</Hint>
+
+<Solution>
+
+1. 7. The copy has its own array. The run printed `originalTagAfterCopy=7`.
+2. 99. The clone shares the array. The run printed `originalTagAfterClone=99`.
+3. `java.lang.CloneNotSupportedException`. The run printed that class name.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`Slip cloned = original.clone(); cloned.tags[0] = 99;`}>
+
+`original` is a `Slip` with `copies` 12 and `tags` pointing at `{7}`. `Slip` implements `Cloneable`. `tags` is final.
+
+1. **Native copy.** `super.clone()` sees `Cloneable`, allocates a new `Slip`, and assigns each field. `copies` becomes 12 on the clone. `tags` becomes the same reference.
+2. **No repair.** `Slip.clone` returns that object. It does not allocate an array. A final field could not be assigned a new array here anyway.
+3. **The write.** `cloned.tags[0] = 99` writes the one array. `original.tags[0]` is 99.
+4. **The other path.** `copy()` would have run `new Slip(12, 7)`, which allocates `{7}` for the new slip. A later write to that array would leave the original at 7, which is what the run printed before the clone.
+
+</TraceThisLine>
+
+<Summary>
+
+- Override `toString` for a label a person can read. `println` of this `Book` wrote `Book 978`. The inherited label is the class name, `@`, and a hex hash, and it is not stable across runs.
+- `getClass` returns the runtime class and is final. `instanceof` is true for subclasses. One `Edition` printed both `editionIsBook=true` and `editionClassIsBook=false`.
+- `Object.clone` shallow-copies fields and throws `CloneNotSupportedException` unless the class implements `Cloneable`. This run's clone shared `tags`, so the original tag became 99. `copy()` allocated a new array, and the original tag stayed 7.
+- A copy constructor is the duplicate to write. `clone` stays the example of a copy you do not control.
+
+</Summary>
+
+</Layer>
