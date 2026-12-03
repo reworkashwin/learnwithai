@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-execution-engine/aot-cds-and-startup/ShareBannerOff.java",
+  "command": "javac ShareBannerOff.java   (JDK 21.0.11)\n$ java -Xshare:off -version -cp <classes> ShareBannerOff   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:01:54.094Z",
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "openjdk version \"21.0.11\" 2026-04-21\nOpenJDK Runtime Environment Homebrew (build 21.0.11)\nOpenJDK 64-Bit Server VM Homebrew (build 21.0.11, mixed mode)\n",
+  "nondeterministic": false
+}

@@ -1,0 +1,426 @@
+<Layer n={1} title="Why was the first search after the deploy slow?">
+
+<Scenario title="Gowtham's three sentences">
+
+Bookshelf was deployed a few minutes ago. Priya hits search. The first response is slow. A little later a request sits through a pause, long enough that the load balancer notices. After that, the same search is quick, and it stays quick.
+
+Gowtham asks the on-call three questions, and he will not accept a tool name as the answer to the first one. Why was the first request slow? What, in the JVM, is a pause? Why can the same method be fast afterwards? He wants the mechanisms from this module, each one tied to a lesson a new teammate can open. He does not want a pause time nobody measured, and he does not want a "compiles after 10,000 calls" figure nobody ran.
+
+</Scenario>
+
+This lesson is that conversation. The program below is only the part we can show with a deterministic printout: a class initializes once, the first price is 480, and eight later prices sum to 1120. The slow start, the pause, and the fast steady state are told with the runs this module already has. Where this module never measured a number, the answer says so.
+
+<ThinkFirst answer={<>
+The first request pays for work the later requests find already done. Classes on that path are loaded and initialized on first use. The method runs in the interpreter before any compilation line exists. A pause that stops request threads is a stop-the-world safepoint, and a GC pause is one kind. The steady state is the same method after initialization, and, when the method is hot, after HotSpot has had a chance to compile it. None of that is a license to invent the request's milliseconds or the call count that triggers compilation.
+</>}>
+
+Before any flag: what kind of work can the first request be doing that the hundredth request on the same process is not?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="What should you picture before you name a cause?">
+
+<Analogy
+  title="The shop on opening morning"
+  breaks={<>A shop that has unlocked the door for the morning is slow because the staff are still setting the price board and finding the first books. A JVM is not a shop. The slowness has specific steps, loading and initialization and interpretation, and a pause has a specific cause in a log. The analogy gets you to "the first one pays a cost the later ones do not." It does not tell you which cost, and it does not tell you how many milliseconds.</>}
+>
+
+Picture the process as a shop on opening morning.
+
+The price board is blank until someone posts today's prices. That posting happens once. The first customer waits for it. The second customer sees the board already posted.
+
+The clerk at the till can follow a written card, one line at a time. If the same sale keeps happening, the shop may also prepare a faster way to do that sale. The first sale does not wait for the faster way. It uses the card.
+
+Now and then the whole floor stops so someone can clear slips that nobody is holding. Every customer who is mid-purchase waits for the floor to start again. That wait is a pause. It is not the same wait as the first customer's wait for the price board.
+
+</Analogy>
+
+The price board is initialization. The card is the interpreter. The faster way, when a compilation line exists, is a compiled method. The floor stop is a stop-the-world pause. Those four are the picture. The rest of the lesson fills each one from a lesson you can open, and from the printout below.
+
+<Recap>
+
+- The first request can pay for initialization and for interpretation.
+- A pause is the floor stopping. It is a different cost from the first-use cost.
+- A compiled method is a later state of a method that has run enough to be compiled. This module does not state how many calls that is.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What did the code do the first time, and the next times?">
+
+`FirstRequest` is the main class. Its static initializer sets `prepared` to 1 and prints `catalog ready`. `price` multiplies copies by 40. `main` prints `price(12)` and `prepared`, then adds `price(0)` through `price(7)`.
+
+<CodeExample src="jvm/putting-it-together/module-review-interview-questions/FirstRequest.java" output />
+
+The printout is deterministic.
+
+- `catalog ready` is the static initializer. It is the first line, so that initializer ran before `main` printed anything.
+- `first 480 prepared=1` is `price(12)` and the field. 12 × 40 = 480, and `prepared` is already 1.
+- `steady 1120` is `price(0) + … + price(7) = (0+1+2+3+4+5+6+7) × 40 = 28 × 40 = 1120`.
+
+`catalog ready` does not print again before `steady`. The initializer ran once.
+
+This class is the class named on the command line. JLS §12.1 initializes that class and then invokes `main`. The initializer is why `prepared` is 1 on the first line `main` prints. The initialization lesson is the longer procedure. This printout is the visible part: one line from `<clinit>`, then `main`.
+
+<Bytecode src="jvm/putting-it-together/module-review-interview-questions/FirstRequest.java" method="static {}" />
+
+<Bytecode src="jvm/putting-it-together/module-review-interview-questions/FirstRequest.java" method="static int price" />
+
+`price` is four instructions: `iload_0`, `bipush 40`, `imul`, `ireturn`. The same shape as the interpreter lesson's `total`, with the price written into the bytecode instead of passed as a second argument. There is no compilation log for this program. Eight calls plus one are not the 200,000-call loop from the trace lesson, and this lesson will not pretend they produced a compilation line.
+
+A second example of "initialize once, then call" is `PriceList` in the trace lesson. That class is not the main class. Its load line, its verification lines, and its `Initializing 'PriceList'` line appear when `lineTotal` first uses the field. `FirstRequest` shows the main-class case. `PriceList` shows the later-class case. Both are one initialization, then many reads.
+
+<Recap>
+
+- `catalog ready`, then `first 480 prepared=1`, then `steady 1120`.
+- The initializer ran once, before `main` printed, because this is the initial class.
+- `price` is `iload_0`, `bipush 40`, `imul`, `ireturn`. This run has no compilation log.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Which parts of the JVM were in the room?">
+
+Gowtham's incident has one process. These are the parts of that process the module has already given you, and the lesson that holds each one. Nothing in this list is a new subsystem.
+
+| What the request needed | The part | The lesson to open |
+|---|---|---|
+| Find `main` and start the process | JVM startup: load the initial class, initialize it, invoke `main` | The journey of Hello, and JLS §12.1 |
+| Bring in a class the request uses for the first time | Loading, from a source | Loading |
+| Check the bytecode | Verification, during linking | Linking, verification |
+| Post the static prices | Initialization, `<clinit>` once | Initialization |
+| Run `price` the first times | The interpreter, one instruction at a time, pc on the current one | Interpreter |
+| Remember `copies` and the product | A frame: slots and an operand stack, on the thread's stack | Stack frames, operand stack |
+| Hold a per-request object | The heap | The heap, and what `new` does |
+| Reclaim that object when the request drops it | Reachability, then a collection | GC roots, generational collection |
+| Stop every request thread for that collection | A safepoint, then a stop-the-world pause | Stop-the-world and safepoints |
+| Run the hot method faster later | A compilation line, in mixed mode; none in `-Xint` | Interpreter, and the trace lesson's log |
+| Look at a process that is already up | `jcmd`, `jps`, `jstat`, `jinfo`, a short recording | The tools lesson |
+
+The trace lesson is the place those rows were seen in one process: `Using G1`, a load, a verification, an initialization, compilation lines, young evacuation pauses, and a total. This review does not rerun that log. It uses it as the evidence for the shape.
+
+<Recap>
+
+- The incident uses startup, loading, verification, initialization, the interpreter, the frame, the heap, GC, safepoints, and, later, compilation.
+- Each of those has a lesson. The trace lesson is the single run that showed several of them together.
+- The tools lesson is how you ask a process that is already running.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Walk the first request from the call to the return">
+
+Take `price(12)` inside `FirstRequest`, which is the line that printed 480. The class has already been initialized, because `catalog ready` has already printed. This walk is the call itself.
+
+**Step 1. `invokestatic price`.**
+
+- **What.** `main` calls the static method.
+- **Why.** The search needs a number. The call creates a frame.
+- **What changed.** The new frame's slot 0 is 12. Its operand stack is empty. `main`'s frame is underneath, waiting.
+- **Notice.** No object was allocated for `price`. There is no `this`.
+
+**Step 2. `iload_0`.**
+
+- **What.** Copy slot 0 onto the operand stack.
+- **Why.** `imul` reads the stack.
+- **What changed.** The stack is `[12]`. The slot still holds 12.
+- **Notice.** A load copies. The interpreter lesson walked this same instruction.
+
+**Step 3. `bipush 40`.**
+
+- **What.** Push the byte 40, as an int.
+- **Why.** The price is a constant in the bytecode of this method, not a field of another class.
+- **What changed.** The stack is `[12, 40]`.
+- **Notice.** `FirstRequest` does not need a second class's `<clinit>` for the 40. `PriceList` in the trace lesson did, because its 40 lives in a static field. Two ways to hold a price. This printout is the constant. The trace log is the field.
+
+**Step 4. `imul`.**
+
+- **What.** Pop 12 and 40, push 480.
+- **Why.** That is the `*` in the source. 12 × 40 fits in an `int`.
+- **What changed.** The stack is `[480]`.
+- **Notice.** The interpreter performs this. A compilation line is not required for the product to be 480. This program did not ask for one.
+
+**Step 5. `ireturn`.**
+
+- **What.** Pop 480, drop the frame, hand 480 to `main`.
+- **Why.** `main` is building the line `first 480 prepared=1`.
+- **What changed.** `price`'s frame is gone. `main` reads `prepared`, which is 1, and prints the line.
+- **Notice.** The string concatenation in `main` is an `invokedynamic` in the javap of `main`. The invokedynamic lesson is that instruction. It is not required to understand 480.
+
+The loop then calls `price` eight more times, with 0 through 7, and adds the results to 1120. Each call is a new frame with the same four instructions. `catalog ready` does not print again, because initialization has finished.
+
+The trace lesson's `lineTotal` is the longer version of this walk: `getstatic` instead of `bipush`, 200,000 calls, a load line and an `Initializing` line for the other class, then compilation lines. The product rule is the same. The extra log is what a long run on HotSpot printed. It is not a different language.
+
+<WhatIf q="the first request also touches a class it has never touched?">
+
+That is `PriceList` in the trace lesson, not `FirstRequest`. The first `getstatic` of `PriceList.price` is a use that initializes that class. The snapshot shows the load line, the verification lines, and `Initializing 'PriceList'` by thread `main`, and `<clinit>` stores 40. A search path that first touches a dozen classes pays that cost on the request that touches them. A later request finds those classes already initialized. `FirstRequest` cannot show that second class, because its only class is the main class, initialized before `main`.
+
+</WhatIf>
+
+<Recap>
+
+- `price(12)` is a new frame, `iload_0`, `bipush 40`, `imul`, `ireturn`, and the result is 480.
+- Initialization of this class has already happened. The loop does not run `<clinit>` again.
+- A class touched for the first time, like `PriceList`, pays load, verification, and initialization on that use.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Which language rules fired?">
+
+Three rules, each one already taught, are the whole of `FirstRequest`.
+
+**Startup of the initial class.** The JVM loads the class named on the command line, links it, initializes it, and then calls `main`. The print order is the part you can see without a log: `catalog ready` from `<clinit>`, then `main`'s lines. `prepared` is 1 because `<clinit>` stored 1 with `putstatic` before `main` read the field.
+
+**Initialization once.** The initialization lesson's procedure runs `<clinit>` once for a class and a loader, and later uses see the result. The missing second `catalog ready` is that rule in the printout. The trace lesson's log shows the same rule from the other side: one `Initializing 'PriceList'` line, then many calls.
+
+**The method body.** `iload`, `bipush`, `imul`, and `ireturn` are the instruction results the interpreter lesson walked. The product does not depend on a compiler. The `-Xint` checkout printed the same 28,000,000 as the run that compiled `lineTotal`.
+
+A request in the real search does more than `price`. It allocates objects. Those objects are the heap lesson and the `new` lesson. When the request drops them, reachability decides whether a collection may reclaim them. `FirstRequest` allocates no `Book`. The trace lesson's 128-byte slips are the small, verified version of "a request allocates, then drops." The young pauses in that log are the collections that ran.
+
+<Recap>
+
+- Initial class: initialize, then `main`. The print order shows it.
+- `<clinit>` once. No second `catalog ready`.
+- The arithmetic is the instruction set. Compilation is optional, and this program did not log it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Where could the pause come from, and why can a later request be faster?">
+
+The incident has three beats. Keep them apart.
+
+**The slow first request.** The work that is still ahead of the first search, and done before a later one, is loading and initialization of the classes that search touches, plus interpretation of methods that have no compilation line yet. `FirstRequest` shows the initialization half of that, for the main class, as a line that prints once. The trace lesson shows loading, verification, and initialization of a second class, and it shows the method running correctly with and without compilation lines. Neither run is a stopwatch of Priya's search. "Slow" in the incident is the report. The mechanism is the unpaid first-use work.
+
+**The pause.** A stop-the-world pause is a stretch where every Java thread waits at a safepoint so the JVM can do work that needs a stable heap. The safepoint lesson is that definition. A GC pause is one kind. The trace lesson's log shows three `Pause Young (Normal) (G1 Evacuation Pause)` lines in that snapshot, with millisecond fields that belong to that run (`0.278ms`, `0.145ms`, `0.144ms` there). Those numbers are not Priya's pause. This module never recorded the production pause. Gowtham's question "what is a pause?" is answered by the safepoint lesson and by reading the cause on the log line you actually have. It is not answered by copying a time from a lesson.
+
+**The fast steady state.** Two things are true by then, and they are different.
+
+The classes are initialized. `FirstRequest` does not print `catalog ready` on the way to `steady 1120`. Later searches do not re-run `<clinit>`.
+
+Methods that have become hot may have compilation lines. The trace lesson's 200,000-call loop produced `Checkout::lineTotal (6 bytes)` and `Checkout::main @ 4 (52 bytes)`. The `-Xint` run of the same loop produced the same total and no compilation line. The interpreter lesson is why that can make the steady state faster: the interpreter pays a dispatch on every instruction, and a compiled method does not. This module does not contain a call-count threshold. Saying "after 10,000 calls" would be inventing one. The evidence stops at: a long hot loop on this JDK produced compilation lines, and `-Xint` suppressed them.
+
+Short-lived request objects fit the generational lesson. The trace lesson's slips became unreachable when `lastSlip` was overwritten, and young collections ran. A steady state that allocates and drops per-request objects is that pattern. It is not a promise that every pause is a young pause. The cause string on the log is the way you tell.
+
+<SpecVsImpl>
+<Spec>
+
+Startup initializes the initial class before `main`. A class's static initializer runs as part of initialization, once for that class. Each instruction has a defined result. The heap holds objects a collector may reclaim when they are unreachable. `System.gc` is a suggestion, not a requirement to collect.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21.0.11)">
+
+HotSpot's default mode interprets and can compile hot methods. `-Xint` leaves the compilation lines out. G1's young evacuation pauses and the recording's `G1 Humongous Allocation` and `G1 Compaction Pause` events are HotSpot cause strings from the runs that printed them. Safepoints are HotSpot's way of stopping threads. None of those runs measured Priya's request.
+
+</Impl>
+</SpecVsImpl>
+
+<Recap>
+
+- First request: unpaid loading, initialization, and interpretation. The printout shows initialization once.
+- A pause: threads stopped at a safepoint. A GC log line has a cause and a time. The time in a lesson is that run's time.
+- Steady state: classes already initialized, and hot methods may be compiled. No call-count threshold is stated in this module.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="What would you open on the machine, and what would you refuse to invent?">
+
+Gowtham's next sentence is about evidence. The incident is a production process. The lessons are small processes. You open the production process with the tools from the tools lesson, and you refuse any number that process has not printed.
+
+On a process you are allowed to restart, or in a test JVM, the trace lesson's selectors are the ones that show the shape: `-Xlog:class+load`, `class+init=debug`, `-Xlog:gc`, and `-XX:+PrintCompilation`. You will see a load, an initialization, a pause cause, and a compilation line if HotSpot compiled a method. You match `(6 bytes)` and `@ 4` to javap before you trust the compilation line.
+
+On a process you must not restart, the tools lesson's set is the one we ran from `java.home/bin`:
+
+- `jps -l` to get the pid of the class you mean.
+- `jcmd <pid> VM.version` and expect the JDK you deployed. Our run printed 21.0.11.
+- `VM.flags` or `jinfo -flags`, and look for the heap and the collector. Our run showed `MaxHeapSize=67108864` for `-Xmx64m` and `+UseG1GC`.
+- `GC.heap_info` and `jstat -gc` as one sample. Our quiet sample had `YGC` at 0. A busy checkout will not.
+- A short recording, `JFR.start` and `JFR.stop`, then `jfr print` or JMC on a file you kept. Our recording's GC events named `G1 Humongous Allocation` and `G1 Compaction Pause`, with durations that belong to that recording.
+
+The GC-logs lesson is how you read a longer GC log, including `jcmd VM.log` to turn logging on without a restart. That command was not re-run in the tools lesson. Use the lesson that captured it.
+
+What you refuse:
+
+- A pause time for Priya's request. Nobody in this module timed it.
+- A compile-after-N-calls number. The runs show lines appearing for a hot loop, and not appearing under `-Xint`.
+- A cause string from a different program. Evacuation pause, humongous allocation, and compaction pause are three causes from three different moments. Read the one on the event you have.
+- A `System.gc` story. The checkout program never called it, and the contract is a hint.
+
+<Preview to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">
+
+The compilation levels behind the integers on a `PrintCompilation` line are taught there. Until that lesson, the safe reading is the method name, the bytecode size, and the `@` offset.
+
+</Preview>
+
+<Recap>
+
+- Startup logs for a process you can start. `jcmd` and the siblings for a process you cannot restart.
+- Version, flags, one heap sample, and a recording are the captured tools.
+- Refuse an unmeasured pause time and an unmeasured compile threshold.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Which explanations send the team the wrong way?">
+
+Four explanations show up in the incident channel. Each one sounds like this module and misses the lesson it is borrowing.
+
+**"Java is slow at startup, so give it a bigger heap."** Startup slowness from loading and initialization is not a heap-size story. A bigger heap changes how often the collector runs. It does not skip `<clinit>`. The first-request work and the pause are different beats. The GC-logs lesson is what a heap change is for, after you have read the log.
+
+**"The pause was the whole request time."** A request's time includes the work of the request and any pause that fell inside it. The safepoint lesson separates time-to-safepoint from the work at the safepoint. Without the log, you have the user's report of slowness and no cause. The trace lesson's young-pause milliseconds are a worked example of "a cause and a time on one line," not a template you paste onto Priya.
+
+**"It gets fast after 10,000 calls, so the first 10,000 are interpreted."** The second half is the kind of thing HotSpot does: interpret first, compile hot methods. The number 10,000 is not in any snapshot in this module. The interpreter lesson and the trace lesson show the two modes. They do not show a threshold. Quoting one is how a review fails.
+
+**"Call System.gc() at the end of the request so the pause happens on our terms."** `System.gc` suggests a best effort. The G1 lesson's line for that request is a full collection, `Pause Full (System.gc())`, which is a different and usually larger pause than the young evacuation pauses in the trace lesson. Suggesting a collection at the end of every search would add pauses. It would not remove the first-request initialization.
+
+<WhatIf q="the steady state is fast and then, a day later, one request is slow again?">
+
+Initialization will not rerun. A class stays initialized. What can still happen is a collection, a safepoint for some other VM operation, or a compilation line. The trace lesson's log showed `made not entrant` on an earlier `lineTotal` line once a later line for `lineTotal` existed, and it left the meaning of that phrase to the compilation lesson. You would open the GC log and a recording before you decided which of those it was. You would not decide from the word "slow" alone.
+
+</WhatIf>
+
+<Recap>
+
+- A bigger heap is a collector decision, made from a log. It is not how you skip initialization.
+- A request's time and a pause's time are different measurements.
+- No compile threshold is available to quote. `System.gc` is a hint that can add a full collection.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="How do you tell the story when a senior asks?">
+
+You tell it in the incident's order, and you point at a lesson or a snapshot for every sentence.
+
+The process had started with the deploy, so the first search loaded and initialized the classes it touched, and it ran their methods in the interpreter. `FirstRequest` is the small picture of initialization happening once, before `main`, with `price(12)` returning 480. `PriceList` in the trace lesson is the picture of a second class being loaded, verified, and initialized on first use.
+
+Then a request hit a pause. That is threads stopped at a safepoint. If it was a collection, the log names the cause. The trace lesson's causes were young G1 evacuation pauses, with times that belong to that run. The tools lesson's recording had different causes, because it allocated 1 MB arrays. You read the line you have. You do not borrow the time.
+
+Afterwards the same search was fast. The classes were already initialized, so `<clinit>` did not run again. Methods that stayed hot could be compiled; a long loop on this JDK produced compilation lines, and `-Xint` removed them without changing the total. Per-request garbage could be reclaimed by young collections. No sentence in that paragraph contains a threshold or Priya's milliseconds.
+
+If the senior asks "show me," you show `jcmd <pid> VM.version`, the flags, one heap sample, and either the GC log or a short recording. The binary comes from that process's `java.home`.
+
+### Check your understanding
+
+<Quiz
+  id="review-once"
+  options={[
+    { text: "The initial class is initialized before main. clinit printed catalog ready and set prepared to 1, and it did not run again for the loop.", correct: true, why: "The printout is catalog ready, then first 480 prepared=1, then steady 1120. JLS §12.1 initializes the initial class, then invokes main. The initialization lesson is why clinit runs once." },
+    { text: "price(12) triggered initialization, which is why 480 printed before catalog ready.", why: "catalog ready is the first line. The initializer finished before main printed. price was not the trigger for this class, because the class is the main class." },
+    { text: "The loop printed catalog ready eight more times, once per call.", why: "The snapshot prints catalog ready once. Later calls of price do not re-run clinit." }
+  ]}
+>
+
+Why is `catalog ready` the first line, and why does it appear only once?
+
+</Quiz>
+
+<Quiz
+  id="review-threshold"
+  options={[
+    { text: "The module shows a hot loop producing compilation lines and -Xint producing none. It does not show a call count.", correct: true, why: "The interpreter lesson and the trace lesson are those two runs. Neither snapshot contains a threshold such as 10,000." },
+    { text: "HotSpot compiles every method on its first call, so the first request is already compiled.", why: "The interpreter lesson's account is that HotSpot interprets first and compiles methods that run often. The first call is correct without a compilation line." },
+    { text: "The trace lesson measured that lineTotal was compiled at call number 10,000.", why: "The compilation lines name the method and the bytecode size. They do not name a call number." }
+  ]}
+>
+
+A teammate says the steady state is fast because the JIT compiles a method after exactly 10,000 calls. What is wrong with the number?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Explain a slow first request, then a pause, then a fast steady state." level="Mid" followUp="Which of those sentences would you retract if you had no log?">
+
+The first request on a fresh process pays for loading and initialization of the classes it uses, and it runs methods in the interpreter. `FirstRequest` shows a static initializer running once before `main`, and `price(12)` returning 480. A later class, like `PriceList` in the trace lesson, is loaded, verified, and initialized on first use.
+
+A pause that stops the request threads is a safepoint. A garbage collection is a common reason. The log line carries the cause and the time. Lesson snapshots have their own times. They are not the production pause.
+
+The steady state is faster because that first-use work is done, and because hot methods may have been compiled. A 200,000-call loop produced compilation lines; `-Xint` produced the same numeric result without them. Young collections can reclaim the per-request objects the generational lesson describes. This account does not include a compile-after-N-calls figure.
+
+The follow-up: without a log you can still describe the mechanisms. You retract any specific pause time, any claim that the pause was a young evacuation rather than a full collection, and any claim that a particular method had been compiled.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is the difference between the main class initializing and another class initializing on first use?" level="Mid" followUp="How would you see each one?">
+
+The main class is initialized before `main` is invoked. In `FirstRequest` that is why `catalog ready` prints before `first 480`, and why `prepared` is already 1. Another class is initialized by its first active use. In the trace lesson, `PriceList` is not the class on the command line. The log shows its load, its verification, and `Initializing 'PriceList'` by thread `main`, and `<clinit>` stores 40 into the static field that `lineTotal` reads with `getstatic`.
+
+The follow-up: the main-class case shows up as work before the first line of `main`, in the printout or in a class-init log if you kept that line. The other-class case shows up as a load and an `Initializing` line at the moment of first use, which the trace snapshot kept for `PriceList`. Both run `<clinit>` once.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="The GC log shows Pause Young (Normal) (G1 Evacuation Pause). What do you know?" level="Senior" followUp="What do you refuse to conclude about the user's complaint?">
+
+You know this HotSpot, in the run that printed it, did a young G1 collection whose cause text is an evacuation pause. In the trace lesson's snapshot there were three such lines, the heap max in the line matched the 16 MB we set, and the millisecond fields differed per line and are that run's. You know the program that produced them was allocating 128-byte arrays and dropping them, and that it never called `System.gc`. The G1 lesson is the chapter that reads that cause. A recording in the tools lesson used different cause strings, `G1 Humongous Allocation` and `G1 Compaction Pause`, under a different allocation.
+
+The follow-up: you refuse to conclude that the user's slow request lasted as long as one of those millisecond fields, or that every pause in production is a young evacuation. You ask for the line from that process.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Which tool do you run first on a live process, and from where?" level="Mid" followUp="What does a matching VM.version tell you that a PATH jcmd does not?">
+
+`jps -l`, from the JDK you believe the process uses, to find the pid by class name. Then `jcmd` from that process's own `java.home/bin`, first `VM.version`. The tools lesson ran exactly that shape and got `OpenJDK 64-Bit Server VM version 21.0.11`, then flags, a heap report, and one `jstat -gc` sample.
+
+The follow-up: `VM.version` tells you which JVM answered. A `jcmd` from `PATH` may be a different install than the process. Building the path from `java.home` is how the lesson's program kept the tool and the process on JDK 21.0.11.
+
+</InterviewQuestion>
+
+### Practice
+
+<TraceThisLine code={`return copies * 40;   // price(12), after catalog ready has printed`}>
+
+`catalog ready` has printed, so `FirstRequest`'s `<clinit>` has finished and `prepared` is 1. `main` has called `price`. The frame's slot 0 is 12.
+
+`iload_0` pushes 12. `bipush` pushes 40. `imul` pops both and pushes 480. `ireturn` drops the frame and hands 480 to `main`, which prints `first 480 prepared=1`.
+
+No other class is initialized by this line. No object is allocated. No compilation line is required for 480, and this program did not capture one. A pause is not part of this line's result. A pause can fall between instructions, at a safepoint, in a process that is collecting. This run's printout has no GC line, so this particular process did not show one.
+
+</TraceThisLine>
+
+<Exercise title="Answer Gowtham without a stopwatch">
+
+Write six to ten sentences a teammate could say in the incident channel. Cover the slow first request, the pause, and the fast steady state. For each sentence, name the lesson or the snapshot that backs it. Include one sentence that states a number you are refusing to give, and why.
+
+<Hint n={1}>FirstRequest's printout backs "initialized once." The trace lesson's log backs "load, verify, initialize, compile, young pause" for a different program. The safepoint lesson backs "a pause stops Java threads."</Hint>
+
+<Hint n={2}>The number to refuse is either Priya's pause time or a compile-after-N-calls threshold. Neither is in a snapshot. The times that are in a snapshot belong to that snapshot.</Hint>
+
+<Solution>
+
+The first search after deploy pays for loading and initialization of classes it uses for the first time, and it runs their bytecode in the interpreter. `FirstRequest` shows the main-class half: `catalog ready` once, then `price(12)` is 480, with `prepared` already 1, because the initial class is initialized before `main`. A class that is not the main class, `PriceList` in the trace lesson, shows a load line, verification lines, and `Initializing 'PriceList'` on first use of its static field.
+
+A pause that stops request threads is a safepoint. If the cause is a collection, the GC log names it. The trace lesson's snapshot has `Pause Young (Normal) (G1 Evacuation Pause)` lines whose millisecond fields are that run's, on a 16 MB heap. Those fields are not the production pause. This answer does not give Priya's pause a duration, because this module never measured it.
+
+The steady state is the same code after that first-use work is finished, which is why `steady 1120` does not print `catalog ready` again. Hot methods may also be compiled: the trace lesson's long loop produced compilation lines for `lineTotal` and `main`, and the `-Xint` run printed the same 28,000,000 with no compilation line for its class. This answer does not say "after 10,000 calls." No snapshot in the module contains that count.
+
+If the process is still up, the tools lesson's next step is `jcmd` from that process's `java.home`, starting with `VM.version`.
+
+</Solution>
+
+</Exercise>
+
+<Summary>
+
+- The incident is three beats: a first request that still has loading, initialization, and interpretation to do; a pause that stops threads at a safepoint; a steady state where that first-use work is done and hot methods may be compiled.
+- `FirstRequest` shows the visible half of initialization: `catalog ready` once, `first 480 prepared=1`, `steady 1120`. `price` is four instructions. This run has no compilation log and no GC log.
+- The trace lesson is the one process that showed load, verification, initialization, compilation lines, and young evacuation pauses together. The tools lesson is how you ask a live JDK 21 process. The times and the cause strings stay with the run that printed them.
+- No sentence in this review adds a production pause time or a compile-after-N-calls threshold.
+
+</Summary>
+
+Open, in this order, when the incident comes back: <LessonLink to="jvm/the-big-picture/the-journey-of-hellojava" />, <LessonLink to="jvm/the-class-loader-subsystem/loading" />, <LessonLink to="jvm/the-class-loader-subsystem/initialization" />, <LessonLink to="jvm/the-execution-engine/interpreter" />, <LessonLink to="jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency" />, <LessonLink to="jvm/putting-it-together/trace-a-full-program-run" />, and <LessonLink to="jvm/putting-it-together/jvm-tools-youll-use-forever" />. Compilation levels stay in <LessonLink to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation" />. Production recording and JMC stay in <LessonLink to="production/jvm-production-troubleshooting/jvm-monitoring" />.
+
+</Layer>

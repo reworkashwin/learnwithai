@@ -1163,7 +1163,7 @@ chapters:
       - code: L4
         slug: generational-hypothesis-and-the-youngold-split
         title: Generational hypothesis and the young/old split
-        status: review
+        status: complete
         estMinutes: 55
         javaVersion: "21"
         versionSensitive: true
@@ -1208,7 +1208,7 @@ chapters:
       - code: L5
         slug: stop-the-world-safepoints-throughput-vs-latency
         title: Stop-the-world, safepoints, throughput vs latency
-        status: review
+        status: complete
         estMinutes: 50
         javaVersion: "21"
         versionSensitive: true
@@ -1246,7 +1246,7 @@ chapters:
       - code: L6
         slug: g1
         title: G1 (the default collector)
-        status: review
+        status: complete
         estMinutes: 60
         javaVersion: "21"
         versionSensitive: true
@@ -1380,7 +1380,7 @@ chapters:
       - code: L9
         slug: memory-leaks-in-a-gcd-language
         title: Memory leaks in a GC'd language
-        status: review
+        status: complete
         estMinutes: 60
         javaVersion: "21"
         versionSensitive: true
@@ -1424,7 +1424,7 @@ chapters:
       - code: L10
         slug: reference-types
         title: Reference types
-        status: review
+        status: complete
         estMinutes: 60
         javaVersion: "21"
         versionSensitive: true
@@ -1475,7 +1475,7 @@ chapters:
       - code: L1
         slug: interpreter
         title: Interpreter
-        status: review
+        status: complete
         estMinutes: 35
         javaVersion: "21"
         versionSensitive: true
@@ -1506,33 +1506,138 @@ chapters:
       - code: L2
         slug: jit-compilation-and-tiered-compilation
         title: JIT compilation and tiered compilation
-        status: planned
+        status: review
+        estMinutes: 40
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain why a method called once stays in the interpreter while the same method in a long loop is compiled.
+          - "Read a PrintCompilation line: timestamp, compile id, the OSR mark, the level, the method, and the bytecode size."
+          - Name HotSpot's five execution levels and which compiler owns level 1 and level 4.
+          - Explain warm-up as the time before the level 4 version exists, and why a benchmark of the first seconds misleads.
         outline:
           - C1/C2, profiling, hot methods, warm-up
-          - -XX:+PrintCompilation
-        visualizations:
-          - tiered-jit
+          - "-XX:+PrintCompilation"
+          - The five levels in HotSpot's compilation policy
+        prerequisites:
+          - jvm/the-execution-engine/interpreter
+        related:
+          - jvm/the-execution-engine/what-the-jit-optimizes
+          - jvm/runtime-data-areas/code-cache-and-direct-memory
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [jit, tiered-compilation]
+        sources:
+          - { label: "JVMS (Java SE 21) Chapter 1 (translation to machine code is the implementor's choice)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html", kind: spec }
+          - { label: "Java SE 21 java launcher (PrintCompilation, TieredCompilation enabled by default)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot compilationPolicy.hpp (jdk-21.0.11-ga), the five execution levels", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compilationPolicy.hpp", kind: source }
+          - { label: "HotSpot compileTask.cpp (jdk-21.0.11-ga), PrintCompilation layout and the % OSR mark", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compileTask.cpp", kind: source }
+          - { label: "HotSpot nmethod.cpp (jdk-21.0.11-ga), make_not_entrant", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/code/nmethod.cpp", kind: source }
       - code: L3
         slug: what-the-jit-optimizes
         title: What the JIT optimizes
-        status: planned
+        status: review
         depth: deep-dive
+        estMinutes: 55
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Match a PrintInlining note to the invoke that javap still shows.
+          - Explain a non-escaping Point versus a stored or returned Point, using the allocation counter and the compilation log's eliminate_allocation element.
+          - Read eliminate_lock kind NonEscObj on a synchronized method whose object does not escape, and recognize that UseBiasedLocking is not a JDK 21 option.
+          - Map a loop's if_icmpge and iaload to recorded traps without claiming the loop was unrolled.
+          - "Explain a deoptimization the log shows: unstable_if at if_icmpge, then made not entrant, with the same numeric result."
         outline:
-          - inlining, escape analysis & scalar replacement, lock elision, loop optimizations, deoptimization
+          - Inlining, from PrintInlining and javap
+          - Escape analysis and scalar replacement, from the allocation counter and eliminate_allocation
+          - Lock elision (NonEscObj) and the unrecognized biased-locking flag
+          - Loop traps recorded at compile time
+          - Deoptimization when an unstable_if trap fires
+        prerequisites:
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+        related:
+          - jvm/the-execution-engine/interpreter
+          - jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer
+          - jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [inlining, deoptimization, uncommon-trap, lock-elision]
+        sources:
+          - { label: "JVMS (Java SE 21) §1.2 The Java Virtual Machine (not inherently interpreted)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html#jvms-1.2", kind: spec }
+          - { label: "JVMS (Java SE 21) Chapter 2 introduction (internal optimization left to the implementor)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.11.10 Synchronization (ACC_SYNCHRONIZED)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.11.10", kind: spec }
+          - { label: "JVMS (Java SE 21) §4.6 Methods (ACC_SYNCHRONIZED = 0x0020)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.6", kind: spec }
+          - { label: "HotSpot (jdk-21.0.11-ga): bytecodeInfo.cpp InlineTree::ok_to_inline (inline (hot))", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/bytecodeInfo.cpp#L603-L607", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): macro.cpp scalar_replacement and eliminate_allocation", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L679-L680", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): macro.cpp eliminate_lock", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L2076-L2089", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga): deoptimization.hpp (unstable_if, range_check, reinterpret)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/runtime/deoptimization.hpp#L86-L148", kind: source }
+          - { label: "JEP 374: Deprecate and Disable Biased Locking", url: "https://openjdk.org/jeps/374", kind: jep }
+          - { label: "Java SE 21 API: com.sun.management.ThreadMXBean.getCurrentThreadAllocatedBytes", url: "https://docs.oracle.com/en/java/javase/21/docs/api/jdk.management/com/sun/management/ThreadMXBean.html", kind: docs }
       - code: L4
         slug: why-microbenchmarks-lie-and-jmh
         title: Why microbenchmarks lie, and JMH
-        status: planned
+        status: review
+        estMinutes: 40
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Explain why a System.nanoTime loop can report a duration for work the running JVM did not do.
+          - Read one HotSpot 21 run in which an unread loop stays at a few nanoseconds while the same loop, with its total printed, grows with the trip count.
+          - Use an -Xint run of the same loops to separate that collapse from a Java language rule.
+          - Say what JMH's forks, warmup iterations, and result consumption are for, without inventing a JMH score.
         outline:
-          - Dead code elimination, warm-up
-          - Intro to JMH
+          - An unread loop versus the same loop with the total printed, timed with System.nanoTime
+          - The same loops under -Xint
+          - One warmup loop changing a later batch
+          - JMH, from the 1.37 sources, not run here
+        prerequisites:
+          - jvm/the-execution-engine/what-the-jit-optimizes
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [microbenchmark, dead-code-elimination, warmup, jmh, blackhole]
+        sources:
+          - { label: "JVMS (Java SE 21) §2.13 Public Design, Private Implementation", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.13", kind: spec }
+          - { label: "Java SE 21 System.nanoTime Javadoc", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()", kind: docs }
+          - { label: "Java 21 launcher (-Xint, -Xmixed, PrintCompilation)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot (jdk-21.0.11-ga) compiler_globals.hpp Tier4InvocationThreshold", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compiler_globals.hpp#L197-L199", kind: source }
+          - { label: "HotSpot (jdk-21.0.11-ga) loopTransform.cpp do_remove_empty_loop", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/loopTransform.cpp#L3478-L3482", kind: source }
+          - { label: "JMH README (tag 1.37)", url: "https://github.com/openjdk/jmh/blob/1.37/README.md", kind: docs }
+          - { label: "JMH 1.37 JMHSample_08_DeadCode", url: "https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java#L46-L55", kind: source }
+          - { label: "JMH 1.37 JMHSample_12_Forking", url: "https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java#L46-L53", kind: source }
+          - { label: "JMH 1.37 Defaults.java (warmup, measurement, forks)", url: "https://github.com/openjdk/jmh/blob/1.37/jmh-core/src/main/java/org/openjdk/jmh/runner/Defaults.java#L41-L93", kind: source }
       - code: L5
         slug: aot-cds-and-startup
         title: AOT, CDS and startup
-        status: planned
+        status: review
+        estMinutes: 40
+        javaVersion: "21"
+        versionSensitive: true
         depth: deep-dive
+        objectives:
+          - "Explain why the first requests after a restart are slow: class metadata is built on first use, and hot methods are compiled only after they run."
+          - "Read a JDK 21 CDS log: the default archive classes.jsa, shared objects file versus jrt:/java.base, and an application class loaded from its class file."
+          - Separate the specification's required results from HotSpot CDS, the JDK 24 AOT cache, and GraalVM native image.
         outline:
-          - Class data sharing, AOT cache (Project Leyden JEPs, version-dependent), GraalVM native image overview. (Forward to M10 startup.)
+          - Class data sharing on JDK 21, from a real classes.jsa log
+          - The AOT cache flag is rejected on JDK 21 and arrives with JEP 483 in JDK 24
+          - GraalVM native image as a different ahead-of-time start, forwarded to M10
+        prerequisites:
+          - jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+          - jvm/the-execution-engine/interpreter
+          - jvm/the-class-loader-subsystem/loading
+        related:
+          - jvm/runtime-data-areas/method-area-and-metaspace
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+          - spring-boot/startup-internals/what-springapplicationrun-does
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [class-data-sharing, cds-archive, ahead-of-time-cache, native-image, closed-world-assumption]
+        sources:
+          - { label: "JVMS (Java SE 21) Chapter 1 (no particular implementation technology)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html", kind: spec }
+          - { label: "JVMS (Java SE 21) §2.13 Public Design, Private Implementation", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.13", kind: spec }
+          - { label: "JLS (Java SE 21) §12.4.1 When Initialization Occurs", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.1", kind: spec }
+          - { label: "JEP 341: Default CDS Archives (JDK 12)", url: "https://openjdk.org/jeps/341", kind: jep }
+          - { label: "JEP 483: Ahead-of-Time Class Loading & Linking (JDK 24)", url: "https://openjdk.org/jeps/483", kind: jep }
+          - { label: "Java SE 21 java launcher (-Xshare, default archive, AppCDS)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "HotSpot metaspaceShared.hpp region enum (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/cds/metaspaceShared.hpp#L58", kind: source }
+          - { label: "HotSpot heapShared.hpp default archived subgraph (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/cds/heapShared.hpp#L273", kind: source }
+          - { label: "GraalVM Native Image reference", url: "https://www.graalvm.org/latest/reference-manual/native-image/", kind: docs }
   - code: C8
     slug: putting-it-together
     title: Putting it together
@@ -1540,19 +1645,105 @@ chapters:
       - code: L1
         slug: trace-a-full-program-run
         title: Trace a full program run
-        status: planned
+        status: review
+        estMinutes: 45
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Read one HotSpot log from launch through the printed total, using only the lines that log contains.
+          - Match a class-load line, a verification pair, an initialization line, a compilation line, and a young GC line to the chapters that taught them.
+          - Show that -Xint keeps the same total and drops the compilation lines for that class.
         outline:
-          - "walk-through of a small program from launch to exit: loaders, frames, heap, GC, JIT"
-        visualizations:
-          - end-to-end
+          - "One Bookshelf checkout: static price, a loop, short-lived byte arrays"
+          - class+load, class+init, PrintCompilation, and gc in one JDK 21 process
+          - The same program under -Xint
+        prerequisites:
+          - jvm/the-class-loader-subsystem/loading
+          - jvm/the-class-loader-subsystem/linking-verification
+          - jvm/the-class-loader-subsystem/initialization
+          - jvm/the-execution-engine/interpreter
+          - jvm/garbage-collection/g1
+        related:
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+          - jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+          - jvm/putting-it-together/jvm-tools-youll-use-forever
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        sources:
+          - { label: "JLS (Java SE 21) §12.1 Java Virtual Machine Startup", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.1", kind: spec }
+          - { label: "JLS (Java SE 21) §12.4 Initialization of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.3 Creation and Loading", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.3", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.4 Linking", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.4.1 Verification", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.4.1", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.5 Initialization", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.5", kind: spec }
+          - { label: "JVMS (Java SE 21) Chapter 1 (collector and translation to machine code are the implementor's)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html", kind: spec }
+          - { label: "Java SE 21 java launcher (-Xlog, -XX:+PrintCompilation, -Xint, -Xmx)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html", kind: docs }
+          - { label: "Java SE 21 API: System.gc (a suggestion, best effort)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#gc()", kind: docs }
+          - { label: "JEP 158: Unified JVM Logging", url: "https://openjdk.org/jeps/158", kind: jep }
+          - { label: "HotSpot GC Tuning Guide (JDK 21), Garbage-First", url: "https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector.html", kind: docs }
       - code: L2
         slug: jvm-tools-youll-use-forever
         title: JVM tools you'll use forever
-        status: planned
+        status: review
+        estMinutes: 40
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Run jcmd, jps, jstat, and jinfo from the process's own java.home, not from PATH.
+          - Read VM.version, VM.flags, GC.heap_info, and one jstat -gc sample from a real JDK 21 run.
+          - Start, check, and stop a short JFR recording and print jdk.JVMInformation and jdk.GarbageCollection.
         outline:
-          - jcmd, jps, jstat, jinfo, JFR + JMC (intro
-          - Depth in M15)
+          - java.home/bin aimed at the current process
+          - The jcmd commands this JDK's help list actually contained
+          - A short recording, jfr print, and what JMC is for
+        prerequisites:
+          - jvm/garbage-collection/reading-gc-logs-and-choosing-a-collector
+          - jvm/putting-it-together/trace-a-full-program-run
+        related:
+          - jvm/garbage-collection/g1
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+          - production/jvm-production-troubleshooting/jvm-monitoring
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [jcmd, jps, jstat, jinfo, flight-recorder, jdk-mission-control]
+        sources:
+          - { label: "JDK 21 jcmd (VM.version, VM.flags, GC.heap_info, JFR.start, JFR.check, JFR.stop)", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html", kind: docs }
+          - { label: "JDK 21 jps", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jps.html", kind: docs }
+          - { label: "JDK 21 jstat", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html", kind: docs }
+          - { label: "JDK 21 jinfo", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jinfo.html", kind: docs }
+          - { label: "JDK 21 jfr", url: "https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html", kind: docs }
+          - { label: "Java SE 21 API: ProcessHandle", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessHandle.html", kind: docs }
+          - { label: "Java SE 21 API: System.getProperties (java.home)", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#getProperties()", kind: docs }
+          - { label: "OpenJDK JDK Mission Control (reads JFR recordings; separate from the JDK bin)", url: "https://github.com/openjdk/jmc", kind: source }
       - code: L3
         slug: module-review-interview-questions
         title: Module review & interview questions
-        status: planned
+        status: review
+        estMinutes: 40
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Retell a slow first request, a pause, and a fast steady state using mechanisms already shown in this module.
+          - Distinguish main-class initialization before main from another class initializing on first use.
+          - Refuse an unmeasured pause time and an unmeasured compile-after-N threshold.
+        outline:
+          - One Bookshelf incident, ten senior questions, each tied to a lesson
+          - "FirstRequest: catalog ready once, price(12) is 480, eight later prices sum to 1120"
+        prerequisites:
+          - jvm/the-class-loader-subsystem/initialization
+          - jvm/the-execution-engine/interpreter
+          - jvm/garbage-collection/stop-the-world-safepoints-throughput-vs-latency
+          - jvm/putting-it-together/trace-a-full-program-run
+          - jvm/putting-it-together/jvm-tools-youll-use-forever
+        related:
+          - jvm/the-big-picture/the-journey-of-hellojava
+          - jvm/the-class-loader-subsystem/loading
+          - jvm/garbage-collection/g1
+          - jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+          - production/jvm-production-troubleshooting/jvm-monitoring
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        sources:
+          - { label: "JLS (Java SE 21) §12.1 Java Virtual Machine Startup", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.1", kind: spec }
+          - { label: "JLS (Java SE 21) §12.4 Initialization of Classes and Interfaces", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4", kind: spec }
+          - { label: "JVMS (Java SE 21) §5.5 Initialization", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html#jvms-5.5", kind: spec }
+          - { label: "JVMS (Java SE 21) Chapter 1 (translation to machine code is the implementor's)", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html", kind: spec }
+          - { label: "Java SE 21 API: System.gc", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#gc()", kind: docs }

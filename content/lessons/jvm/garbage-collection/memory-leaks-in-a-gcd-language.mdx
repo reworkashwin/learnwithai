@@ -330,7 +330,7 @@ You've met the ingredients. <LessonLink to="jvm/the-class-loader-subsystem/custo
 
 One possible output (Metaspace figures vary). The loader counts are what matter:
 
-- **clean: 0 of 100 old loaders alive, 300 classes unloaded** (three classes per deployment; the 2 extra come from the warm-up deployment). The fourth line, a second clean round, adds only a few tens of KB of Metaspace, against hundreds for the leaky rounds: space from unloaded classes is reused.
+- **clean: 0 of 100 old loaders alive.** The first clean line unloads **302** classes: 100 deployments × 3 classes, plus 2 from the warm-up. The fourth line, a second clean round, unloads 300 and adds 48 KB of Metaspace, against about 800 KB for the leaky rounds: space from unloaded classes is reused.
 - **driver and threadlocal: 100 of 100 alive, 0 classes unloaded**, and Metaspace grew by about 800 KB. That's a <Term id="classloader-leak">class loader leak</Term>. With a real application of thousands of classes per deployment, that's tens of megabytes per redeploy, which is Ashwin's `OutOfMemoryError: Metaspace`.
 
 Why does one driver object keep *everything*? Follow the arrows <Fidelity level="impl" label="OpenJDK 21" />:

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-execution-engine/jit-compilation-and-tiered-compilation/BusyShelfC1.java",
+  "command": "javac BusyShelfC1.java   (JDK 21.0.11)\n$ java -XX:+PrintCompilation -XX:TieredStopAtLevel=1 -cp <classes> BusyShelfC1 | grep -E 'BusyShelfC1::|^28000000$'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T05:57:24.533Z",
+  "exitCode": 0,
+  "stdout": "15    6       1       BusyShelfC1::total (4 bytes)\n15    7 %     1       BusyShelfC1::main @ 4 (36 bytes)\n16    8       1       BusyShelfC1::main (36 bytes)\n28000000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Timestamps and compile ids change between runs. The level column should stay at 1 because TieredStopAtLevel is 1."
+}

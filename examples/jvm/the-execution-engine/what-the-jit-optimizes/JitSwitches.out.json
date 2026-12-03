@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-execution-engine/what-the-jit-optimizes/JitSwitches.java",
+  "command": "javac JitSwitches.java   (JDK 21.0.11)\n$ java -XX:+PrintFlagsFinal -cp <classes> JitSwitches | grep -E 'DoEscapeAnalysis |EliminateAllocations |EliminateLocks |EliminateNestedLocks |LoopUnrollLimit |LoopUnrollMin'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:05:24.580Z",
+  "exitCode": 0,
+  "stdout": "     bool DoEscapeAnalysis                         = true                                   {C2 product} {default}\n     bool EliminateAllocations                     = true                                   {C2 product} {default}\n     bool EliminateLocks                           = true                                   {C2 product} {default}\n     bool EliminateNestedLocks                     = true                                   {C2 product} {default}\n     intx LoopUnrollLimit                          = 60                                  {C2 pd product} {default}\n     intx LoopUnrollMin                            = 4                                      {C2 product} {default}\n",
+  "stderr": "",
+  "nondeterministic": false
+}

@@ -1,0 +1,446 @@
+<Layer n={1} title="One checkout, and the notes the JVM kept">
+
+<Scenario title="Meera wants one receipt for the whole checkout">
+
+Meera has been through the Bookshelf JVM module one chapter at a time. She can say what a class loader does, what a frame is, where an object sits, what a young collection is, and what the interpreter does before a hot method is compiled. The next deploy still starts the same way: the first checkout after the process comes up is slow, a request then sits through a pause, and later the same checkout feels quick.
+
+She does not want a new mechanism. She wants one small program, run once, whose own log shows those pieces in the order they happened. A class loaded. The class checked and initialized. A method compiled, or a flag that leaves it uncompiled. The heap collected. Then the process ended.
+
+</Scenario>
+
+The chapters were the pieces. This lesson is one run of a Bookshelf price, with the JVM's own notes kept beside the number it prints.
+
+<ThinkFirst answer={<>
+Three different notes, from the same process. A class-load line (<code>-Xlog:class+load</code>) names a class and where its bytes came from. A compilation line (<code>-XX:+PrintCompilation</code>) names a method HotSpot compiled; a run with <code>-Xint</code> is the same program with those lines absent. A GC line (<code>-Xlog:gc</code>) names a collection. The number the program prints is the checkout total, and it has to match the arithmetic either way.
+</>}>
+
+If you could ask this one process for three notes, which three would tell you that a class was loaded, that a method was compiled or left uncompiled, and that the heap was collected?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A receipt tape with several counters">
+
+<Analogy
+  title="The shop's day-book"
+  breaks={<>A shop day-book is written for the owner, in a stable hand. HotSpot's log is written for the people who build HotSpot. The wording changes between JDK releases, lines from different counters can sit next to each other, and a line we filtered out is not evidence that the event never happened. The day-book also records every customer. This snapshot keeps one class.</>}
+>
+
+Picture the checkout desk with one day-book and several counters.
+
+- The loading dock writes a line when a crate of class bytes arrives.
+- The checker writes a line when the paperwork on that crate is examined.
+- The price board writes a line when today's price is actually posted.
+- The till writes a line when a method has been turned into machine code, and it writes nothing for a method that stayed on the interpreter.
+- The floor writes a line when it clears away slips nobody is holding.
+- At the end, the cashier writes the total and closes the book.
+
+</Analogy>
+
+The formal name for the dock, the checker, and the floor notes, since JDK 9, is **unified JVM logging**, the `-Xlog` switch from the GC-logs lesson. The till's note in this lesson is the older flag `-XX:+PrintCompilation`. The Java 21 launcher describes that flag as printing a message when a method is compiled. It is HotSpot's message. The specification never mentions the flag.
+
+<Fidelity level="impl" label="HotSpot, Java 21 launcher" />
+
+Two selectors are doing different jobs in the run below. `-Xlog:class+load,class+init=debug,gc` asks for class-load lines, class-initialization lines at debug, and GC lines. `-XX:+PrintCompilation` asks for compilation lines. They share one process. They are not one switch.
+
+<Recap>
+
+- One process can write a load line, an initialization line, a compilation line, and a GC line.
+- `-Xlog` is unified logging. `-XX:+PrintCompilation` is the compilation message.
+- The wording is HotSpot's. A filtered-out line is not a claim that nothing happened.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="A price list, a tiny method, and a slip of paper">
+
+The program is a checkout total. `PriceList` holds today's price in a static field, `price`, set to 40. `Checkout.lineTotal` multiplies the number of copies by that field. `main` calls `lineTotal` 200,000 times. The copy count is `i & 7`, so it cycles through 0, 1, 2, 3, 4, 5, 6, 7.
+
+Each trip also allocates a 128-byte array, stores 1 in its first slot, and puts the array into the static field `lastSlip`. The next trip overwrites that field. The array that used to be there is then unreachable, apart from the local variable, and the local variable dies at the end of the trip. After the loop, `lastSlip` is set to null, so the last array is unreachable too. Those arrays are the short-lived slips.
+
+The arithmetic does not use the slips. 200,000 divides by 8, so each of 0 through 7 appears 25,000 times.
+
+`(0 + 1 + 2 + 3 + 4 + 5 + 6 + 7) × 40 × 25,000 = 28 × 40 × 25,000 = 28,000,000`.
+
+The heap is fixed at 16 MB (`-Xms16m -Xmx16m`) so a small program still has to collect. On a large machine the default heap would be far bigger than these slips, and a young collection might never appear. That default is the ergonomics from the GC-logs lesson. The 16 MB is the size we asked for, so the log has something to show.
+
+<CodeExample src="jvm/putting-it-together/trace-a-full-program-run/Checkout.java" output />
+
+One possible output. Read the words. The integers on the left of a compilation line, the hex address, the `314`, and the millisecond fields move between runs. The method names, `(6 bytes)`, `(52 bytes)`, `@ 4`, `Using G1`, `Pause Young (Normal) (G1 Evacuation Pause)`, and `28000000` are the notes this lesson uses.
+
+<ThinkFirst answer={<>
+Load, then verification, then initialization, then compilation lines for <code>lineTotal</code> and <code>main</code>, with young-collection lines among the compilation lines, then the total. <code>PriceList source:</code> is the load. <code>Start class verification</code> and <code>End class verification</code> are the check. <code>Initializing 'PriceList'</code> is initialization, on thread <code>main</code>. <code>Checkout::lineTotal</code> and <code>Checkout::main</code> are compilation. <code>Pause Young</code> is a collection. <code>28000000</code> is the total, and the process then exits 0.
+</>}>
+
+Before you match the lines to the chapters: in this snapshot, which note comes first for `PriceList`, the load line or the `Initializing` line? Where does `28000000` sit?
+
+</ThinkFirst>
+
+The second run is the same checkout under the class name `CheckoutInterpreted`, with `-Xint` added. The launcher describes `-Xint` as interpreted-only mode: compilation to native code is disabled. The filter keeps a `CheckoutInterpreted::` line if one is printed.
+
+<CodeExample src="jvm/putting-it-together/trace-a-full-program-run/CheckoutInterpreted.java" output />
+
+One possible output. Same load, same verification, same initialization, same kind of young pause, same total. No line names `CheckoutInterpreted`.
+
+<Recap>
+
+- `PriceList.price` is 40. `lineTotal` multiplies copies by that field. The loop sums to 28,000,000.
+- Each trip allocates a 128-byte array and drops the previous one by overwriting `lastSlip`.
+- The first run's log contains a load, a verification, an initialization, compilation lines, and young pauses.
+- The `-Xint` run prints the same total and does not print a compilation line for its class.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Which counter wrote which line">
+
+The snapshot is short because the filter kept a handful of lines. Here is the map for the lines that are actually in the first run. The chapter links are the places those lines were taught. This table does not add a new event.
+
+| Line in the first snapshot | Counter that wrote it | Where you already met it |
+|---|---|---|
+| `Using G1` | GC log, as the process starts | G1 is the collector this HotSpot selected; the G1 lesson reads this name |
+| `PriceList source: file:<classes>/` | class load | Loading lesson: class name, then `source:` |
+| `Start class verification for: PriceList` and `End class verification for: PriceList` | linking, the verification step | Linking-verification lesson |
+| `Thread "main" is initializing PriceList` and `Initializing 'PriceList' … by thread "main"` | initialization | Initialization lesson |
+| `Checkout::lineTotal (6 bytes)` and `Checkout::main @ 4 (52 bytes)` | compilation message | Interpreter lesson |
+| `GC(n) Pause Young (Normal) (G1 Evacuation Pause) …` | GC log | G1 lesson: a young evacuation pause |
+| `28000000` | our `println` | The arithmetic above |
+
+`<classes>` is the verifier's stand-in for the temporary directory the class file was loaded from. The same stand-in is in the loading lesson's snapshot.
+
+Two absences are part of the map.
+
+The log does not contain a line that says the class was prepared, and it does not contain a line that says a constant-pool name was resolved. Preparation and resolution are linking steps you already studied. They are not events in this snapshot, so this lesson does not pretend the log showed them. Verification is the linking step the log did show: a start line and an end line, and no verification error between them.
+
+The class on the command line is `Checkout`. The filter did not keep a load line for `Checkout`. The JVM still has to load and initialize that class before it calls `main`. That startup rule is the journey-of-Hello lesson and JLS §12.1. It is a rule about startup, and it is not one of the lines in this filter.
+
+<Recap>
+
+- Each kept line belongs to a counter you have already used: load, verification, initialization, compilation, GC, or the program's own total.
+- Verification is the linking step this log shows. Preparation and resolution have no line here.
+- `Checkout`'s own load line is not in the filter. `PriceList`'s is.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Follow this run from launch to the total">
+
+The command in the output panel is the launch: JDK 21.0.11, heap 16 MB, compilation messages on, and the three log selectors. What follows is the first snapshot, in the order it printed.
+
+**Step 1. `Using G1`.**
+
+- **What.** The first kept line names the collector.
+- **Why.** HotSpot writes that line while the process is starting, before `PriceList` is loaded. We passed no `-XX:+UseG1GC`. The line is this run's choice.
+- **What changed.** The process is up, and the collector it will use is G1.
+- **Notice.** This is a HotSpot line. Another JVM is allowed to collect differently. The specification requires a heap. It does not require the word G1.
+
+**Step 2. `PriceList source: file:<classes>/`.**
+
+- **What.** A class-load line names `PriceList` and the directory of its class file.
+- **Why.** `lineTotal` refers to `PriceList.price`. The class has to be loaded before that field can be used. `PriceList` is not the class on the command line, so this load is the later one, the one the filter kept whole.
+- **What changed.** HotSpot has created the class from those bytes. The class is not initialized yet. The next kept lines are still about verification.
+- **Notice.** One line, one load. The loading lesson's lazy rule is why a class that `main` never touches would not appear. `PriceList` is touched, and the line is here.
+
+**Step 3. `Start class verification for: PriceList`, then `End class verification for: PriceList`.**
+
+- **What.** The log says verification of `PriceList` started and ended.
+- **Why.** Linking includes verification: the bytecode is checked before the class is initialized. The linking-verification lesson is that check.
+- **What changed.** The start line is followed by the end line. There is no error line between them in this snapshot.
+- **Notice.** This is the linking evidence in the log. There is still no "prepared" line and no "resolved" line.
+
+**Step 4. Initialization of `PriceList` on thread `main`.**
+
+- **What.** The log says thread `main` is initializing `PriceList`, then `Initializing 'PriceList' (… ) by thread "main"`, then that the same thread is recursively initializing `PriceList`.
+- **Why.** `lineTotal` reads `PriceList.price` with `getstatic`, the instruction at offset 1, after `iload_0`. The initialization lesson's rule is that using a static field initializes its class. `price` is not a compile-time constant: javap shows a `<clinit>`.
+- **What changed.** After this, `<clinit>` has stored 40 into `price`. The javap of that method is `bipush 40`, then `putstatic`. The initialization lesson's log says `(no method)` when a class has no `<clinit>`. This line does not say `(no method)`.
+- **Notice.** The number in front of `Initializing`, and the hex address, are this run's. The class name and the thread name are the part to keep. "Recursively" is HotSpot's word for the same thread and the same class appearing again. The specification's rule, JVMS §5.5, is that a thread already initializing a class does not start that initialization over when it asks again.
+
+<Bytecode src="jvm/putting-it-together/trace-a-full-program-run/Checkout.java" cls="PriceList" method="static {}" />
+
+**Step 5. One call of `lineTotal`, on the interpreter's terms.**
+
+Take `lineTotal(3)`, the shape of every call. Copies 3, price 40.
+
+<Bytecode src="jvm/putting-it-together/trace-a-full-program-run/Checkout.java" method="static int lineTotal" />
+
+- **What.** `iload_0` copies slot 0 onto the operand stack. Slot 0 is `copies`.
+- **Why.** `imul` only sees the stack.
+- **What changed.** The stack is `[3]`. The slot still holds 3.
+- **Notice.** A load copies.
+
+- **What.** `getstatic` pushes `PriceList.price`.
+- **Why.** The price lives in the class, not in this frame. The first time this runs, step 4 has already stored 40.
+- **What changed.** The stack is `[3, 40]`.
+- **Notice.** `getstatic` is three bytes long. That is why this method is 6 bytes, not the four bytes of a method that only loads two local ints.
+
+- **What.** `imul` pops the two ints and pushes the product.
+- **Why.** This is the `*` in the source.
+- **What changed.** The stack is `[120]`.
+- **Notice.** 3 × 40 fits in an `int`.
+
+- **What.** `ireturn` pops 120 and completes the call.
+- **Why.** `main` is adding that int into `sum`.
+- **What changed.** `lineTotal`'s frame is gone. The caller's stack receives 120.
+- **Notice.** The same four instructions run for every one of the 200,000 calls. The interpreter does not replace them with the closed-form sum. The printed total is that sum anyway, because each product is the product the instructions define.
+
+**Step 6. Compilation lines for `lineTotal` and `main`.**
+
+- **What.** The snapshot names `Checkout::lineTotal (6 bytes)` twice, then `made not entrant` on the earlier of those lines, then `Checkout::main @ 4 (52 bytes)` with a `%` on two of the `main` lines.
+- **Why.** `-XX:+PrintCompilation` prints a line when HotSpot compiles a method. The loop called `lineTotal` enough times, on this JDK, for those lines to appear. The interpreter lesson is the place you first matched a byte count and an `@` offset to javap.
+- **What changed.** The methods have compiled versions as well as the bytecode. The bytecode is still what javap shows. The numeric result stays 28,000,000.
+- **Notice.** `(6 bytes)` is `lineTotal`, offsets 0 through 5. `(52 bytes)` is `main`: its last instruction, `return`, is at offset 51. `@ 4` is `iload_2` in `main`, which is the instruction the `goto 4` jumps back to. The `%` sits on those `@ 4` lines. The small integers on the left, and the meaning of the levels, are the compilation lesson's job. `made not entrant` is on the earlier `lineTotal` line once a later `lineTotal` line exists, which is the same shape the interpreter lesson left for that next lesson.
+
+<Bytecode src="jvm/putting-it-together/trace-a-full-program-run/Checkout.java" method="void main" />
+
+**Step 7. `Pause Young (Normal) (G1 Evacuation Pause)`.**
+
+- **What.** This snapshot has three such lines, `GC(0)`, `GC(1)`, and `GC(2)`. Each one in this run reads `9M->1M(16M)`, with a different millisecond field: `0.278ms`, then `0.145ms`, then `0.144ms`.
+- **Why.** The loop allocated a 128-byte array per trip and dropped the previous one. The heap is 16 MB, so G1 collected. The cause in parentheses is `G1 Evacuation Pause`. The G1 lesson uses that cause for a young collection started by allocation. It uses `Pause Full (System.gc())` for a collection requested by `System.gc`. This program never calls `System.gc`.
+- **What changed.** The used heap in the line falls, in this run from 9M to 1M, inside a 16M heap. The unreachable slips are the objects this loop made available. The line does not itemise them.
+- **Notice.** The milliseconds and the before/after sizes are this run's. `(16M)` matches the heap we asked for. A later run can print different sizes and different times. The count of three is this snapshot's count.
+
+**Step 8. `28000000`, then the process ends.**
+
+- **What.** `main` prints the sum and executes `return`.
+- **Why.** The loop finished. The total is the arithmetic from the start of the lesson.
+- **What changed.** `main`'s frame is gone. The snapshot's exit code is 0.
+- **Notice.** This filtered log has no separate "heap at exit" line. The exit we have is the printed total and the process ending. Do not add an exit line that is not there.
+
+<WhatIf q="the same program is started with -Xint?">
+
+That is the second snapshot. Load, verification, initialization, and the young pauses are still there. The total is still `28000000`. No line contains `CheckoutInterpreted::`. The launcher's `-Xint` left every method on the interpreter, so `-XX:+PrintCompilation` had no compilation of this class to report.
+
+</WhatIf>
+
+<Recap>
+
+- This run's order is: collector line, load, verification, initialization, then compilation and young pauses, then 28,000,000.
+- `lineTotal(3)` is `iload_0`, `getstatic`, `imul`, `ireturn`, and it returns 120. The method is 6 bytes because `getstatic` is three of them.
+- `(6 bytes)`, `(52 bytes)`, and `@ 4` match javap. The young pauses say `G1 Evacuation Pause`.
+- `-Xint` keeps the total and drops the compilation lines.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The language rules inside those lines">
+
+Three language mechanisms are doing the work. You have met each one. This is where they meet in this program.
+
+**The static field.** `price` belongs to the class `PriceList`, not to an object. There is no `new PriceList()` anywhere. `lineTotal` reads the field with `getstatic`. JLS initialization runs the class's static initializer before that read can observe the field, which is why `<clinit>`'s `putstatic` of 40 happens as part of initialization. The sum 28,000,000 is the evidence the reads saw 40: every product in the closed form used 40, and the program agreed.
+
+**The call.** `main` calls a static method. Each call gets its own frame: slot 0 is `copies`, and the operand stack starts empty. `ireturn` drops that frame and hands the int back. Two hundred thousand calls are two hundred thousand frames, one after another, on the same thread. They do not pile up. The frame is gone before the next call.
+
+**The short-lived array.** `newarray` of 128 bytes allocates an object on the heap. Storing it in `lastSlip` makes the static field a GC root for that one array. The next store moves the root to a new array, so the previous array is unreachable. The GC-roots lesson is that an unreachable object is what a collection may reclaim. The young-pause lines are the collections that ran while those arrays were being dropped.
+
+A second example of the same three mechanisms is the `-Xint` run. Same field, same call, same arrays, same total. The language result does not depend on a compilation line being present.
+
+<WhatIf q="somebody calls System.gc() to force the pause?">
+
+`System.gc` is a suggestion. The Java 21 `System.gc` contract says the call suggests that the JVM spend effort reclaiming unused objects, and that when the call returns the JVM has made a best effort. It does not promise a collection, and it does not promise a young collection. This program does not call it. The pauses in the snapshot are labelled `G1 Evacuation Pause`. The G1 lesson's label for an explicit request is `Pause Full (System.gc())`, which is a different line from the ones we have.
+
+</WhatIf>
+
+<Recap>
+
+- `price` is a class field. `<clinit>` stores 40. `getstatic` reads it.
+- Each call of `lineTotal` has its own frame, and `ireturn` drops it.
+- `lastSlip` keeps one array reachable. The previous array becomes unreachable when the field is overwritten.
+- `System.gc` is a hint. These pauses are evacuation pauses.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Where the price, the frame, the slip, and the machine code live">
+
+Four memories are involved in one call of `lineTotal(3)`, after `PriceList` has been initialized.
+
+**The bytecode and the static field** live with the class. `price` is the class's static storage. `<clinit>` wrote 40 there once. Later calls read it. That storage is not the 128-byte slip, and it is not the frame.
+
+**The frame** lives on `main`'s JVM stack. Slot 0 holds 3. The operand stack holds 3, then 3 and 40, then 120, then nothing, because `ireturn` took the 120 back to `main`. The stack lesson is that this frame dies when the call returns. The slips are not in the frame except for the reference in `main`'s local `slip`, and only until that local dies.
+
+**The slip** lives on the heap. It is an array object. When `lastSlip` no longer points at it and the local is dead, a collection may reclaim it. The young-pause line is HotSpot reporting that a collection ran. The 9M-to-1M figure is this run's report of used heap before and after, not a receipt that itemises the arrays.
+
+**The compiled code**, once the compilation lines have appeared, is native code. The interpreter lesson placed HotSpot's interpreter, and compiled methods, in the code cache. The bytecode javap shows stays with the class. The `-Xint` run has no compilation line for the class, so that run does not give us a compiled method to locate. The frame and the heap story are the same in both runs, because the instruction results are the same.
+
+<SpecVsImpl>
+<Spec>
+
+The specification requires the startup order for the initial class, the loading and linking and initialization steps, the result of each instruction, and a heap of objects that a collector may reclaim once they are unreachable. JVMS Chapter 1 leaves the garbage collector and the translation of bytecode into machine code to the implementor. `System.gc` suggests a best effort. It does not require a particular collection.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21.0.11)">
+
+This process printed `Using G1`, verification lines, `Initializing 'PriceList'`, `Checkout::lineTotal (6 bytes)`, `Checkout::main @ 4 (52 bytes)`, and `Pause Young (Normal) (G1 Evacuation Pause)`. Those phrases are HotSpot's. The `-Xint` process printed the same load, verification, initialization, and pause phrases, and no compilation line for `CheckoutInterpreted`. The total was `28000000` both times.
+
+</Impl>
+</SpecVsImpl>
+
+<Fidelity level="model" /> "Dock, checker, price board, till, floor" is a picture of the log's counters. The specification requires the steps. HotSpot's sentences are the implementation.
+
+<Recap>
+
+- `price` lives with the class. The frame lives on the thread stack. The slip lives on the heap.
+- Compiled machine code lives in the code cache once a compilation line exists. The `-Xint` run has no such line for its class.
+- The total is specified by the instructions. G1, the log sentences, and compilation are HotSpot.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="What this JDK's log is willing to say">
+
+The lines are real, and they are also narrow. A few limits are worth keeping next to the snapshot, because they are how you avoid reading a sentence the log did not write.
+
+**The selectors.** `-Xlog:class+load` is the load line, at its ordinary level. `class+init=debug` is what this command added so the initialization lines would be in the log. The verification lines are in that same output. `gc` is the collector line and the pause lines. The decorator `none` strips the time, level, and tag prefix, which is why a kept line starts with `Using`, `PriceList`, `Start`, `Thread`, a number, `GC`, or the total. The loading lesson used that same `none` so a filter can see the class name at the start of the line.
+
+**The compilation message is not `-Xlog`.** `-XX:+PrintCompilation` has its own shape: integers, a method name, a size in bytes, sometimes `@` and an offset, sometimes `%`, sometimes `made not entrant`. Matching `(6 bytes)` and `@ 4` to javap is as far as this lesson goes. The compilation lesson names the levels those integers stand for.
+
+<Preview to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">
+
+The `3`, the `4`, and the `%` on this run's compilation lines are compilation levels. This lesson matches the method name, the bytecode size, and `@ 4` to javap, and leaves the levels for that lesson.
+
+</Preview>
+
+**Version.** Both runs are OpenJDK HotSpot 21.0.11, the Homebrew build, as the snapshot header records. A later JDK can reword a pause line or a compilation line. The total 28,000,000 is the part the instruction set fixes, for this source.
+
+**What we will not invent from a missing line.** No line here says how many calls HotSpot waits for before compiling. The evidence is: this loop produced compilation lines for `lineTotal` and `main`, and the `-Xint` run produced none for its class. A threshold number is the compilation lesson's claim to make, from its own runs. It is not a number this snapshot contains.
+
+<Recap>
+
+- `class+init=debug` is why the initialization lines are in the command's log. `none` is why they have no bracketed prefix.
+- Compilation lines are a separate flag. Sizes and `@ 4` match javap. The level numbers are the next lesson.
+- This snapshot does not contain a compile-after-N-calls figure.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What the log costs, and what it refuses to settle">
+
+Both runs printed 28,000,000. The log did not change the checkout. It changed what we were allowed to see.
+
+The useful reading is the one that survives a second run: class name, verified, initialized by `main`, method names, byte counts, `@ 4`, `G1 Evacuation Pause`, the total. The reading that dies on a second run is the millisecond field, the hex address, the counter in front of `Initializing`, and the integers on the left of a compilation line. Treating `0.278ms` as Bookshelf's production pause would be a mistake. That number is this process, this heap, this machine, this moment.
+
+`-Xmx16m` and `-Xms16m` were there so the slips would force a collection in a lesson, on a machine whose default heap is large. They are the wrong flags for the shop. The production heap is a measured choice, from the GC log of the real process, which is the GC-logs lesson's point.
+
+`-Xint` is the clean experiment when you suspect compilation. If the surprising total remains, you are looking at the bytecode, as with this 28,000,000. If you needed the compilation lines, `-Xint` is the run that makes them disappear, and it is the wrong mode for the live checkout. The launcher says the performance benefit of compilation is absent in that mode.
+
+Logging has a cost, and debug initialization logging is the noisy kind. The filter is what made the snapshot readable. The cost of turning `class+init=debug` on for every class in a production process is not a number this lesson measured. The practical habit is the one the GC-logs lesson already gave you: turn on the selector you are willing to read, for the process you are debugging, and take it off when you are done.
+
+<Recap>
+
+- The total is stable. The times, addresses, and left-hand integers are not.
+- A 16 MB heap was for this lesson's collection, not for the shop.
+- `-Xint` is how you show the compilation lines disappearing. It is not how you run the checkout.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="What you do with one process log">
+
+On a Bookshelf test JVM, this is the habit. Start the small case with the selectors you mean to read. Keep the lines that name your class, your methods, and the pauses. Match a byte count to javap before you believe a compilation line. Match the pause's cause to the collector lesson before you call it a `System.gc`. Then read the next chapter's tools when the process is already running and you cannot add a flag at launch. That is the next lesson.
+
+When the first request after a deploy is slow, this run is the shape of the explanation, not a measurement of that request. Loading and initialization happen on the first use of a class. The method runs on the interpreter before a compilation line exists. A pause in the log is a collection with its own cause and its own time, and the time in this snapshot is not the shop's time. The module review puts that story back together without adding a stopwatch figure.
+
+### Check your understanding
+
+<Quiz
+  id="trace-order"
+  options={[
+    { text: "The load line, then verification, then Initializing 'PriceList'.", correct: true, why: "The first snapshot prints PriceList source, then Start and End class verification, then the Initializing line." },
+    { text: "Initializing, then the load line. A class is initialized before its bytes are read.", why: "The load line is the bytes arriving. Initialization stores 40 later. The snapshot's order is load, then verification, then Initializing." },
+    { text: "The compilation line for lineTotal, then the load line.", why: "The compilation lines for Checkout::lineTotal come after the Initializing line in this snapshot." }
+  ]}
+>
+
+In the first snapshot, what is the order of the kept notes about `PriceList`?
+
+</Quiz>
+
+<Quiz
+  id="trace-same-total"
+  options={[
+    { text: "The arithmetic result is the same. The -Xint run has no compilation line for its class.", correct: true, why: "Both snapshots end in 28000000. The interpreted run's filter kept CheckoutInterpreted:: lines, and none were printed." },
+    { text: "The -Xint run prints a different total, because the interpreter cannot multiply.", why: "The interpreter executed the same getstatic and imul. The total matches the closed form, 28,000,000." },
+    { text: "The -Xint run omits the young pauses.", why: "The interpreted snapshot still has Pause Young (G1 Evacuation Pause) lines. -Xint turns compilation off. It does not turn the collector off." }
+  ]}
+>
+
+What changed between the two runs, and what did not?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Walk through what the JVM did from process start to exit for this checkout." level="Mid" followUp="Which of those steps does the specification require, and which are HotSpot's?">
+
+The process started on JDK 21.0.11 with a 16 MB heap. The first kept line was `Using G1`. `PriceList` was loaded from its class file, verified (a start line and an end line), and initialized on thread `main`. Its `<clinit>` stored 40 into `price`. `main` then called `lineTotal` 200,000 times. Each call ran `iload_0`, `getstatic`, `imul`, `ireturn` and returned `copies * 40`. The loop also allocated 128-byte arrays and dropped them by overwriting `lastSlip`. HotSpot printed compilation lines for `lineTotal` (6 bytes) and `main` (`@ 4`, 52 bytes), and three young evacuation pauses in this snapshot. `main` printed `28000000` and the process exited 0.
+
+The follow-up: the specification requires loading, linking, initialization, the instruction results, and a heap. G1, the log sentences, and compilation are HotSpot. The `-Xint` run showed the same total with no compilation line for the class, which is the implementor's freedom the interpreter lesson already matched to JVMS Chapter 1.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="How do you tell a class load, a compilation, and a GC apart in one log?" level="Mid" followUp="What would make you distrust a line?">
+
+A class-load line from `-Xlog:class+load` names the class and a `source:`. A compilation line from `-XX:+PrintCompilation` names a method with `::`, a size in bytes, and sometimes `@` and an offset. A GC line from `-Xlog:gc` says `Pause` and a cause, or the startup `Using G1`. In this run those three shapes are all present, plus the initialization lines because `class+init=debug` was on.
+
+The follow-up: distrust a millisecond, an address, or a left-hand integer as if it were a law. Distrust a cause you did not read: these pauses say `G1 Evacuation Pause`, and this program did not call `System.gc`. Distrust a step the filter did not keep. Preparation and resolution have no line in this snapshot.
+
+</InterviewQuestion>
+
+### Practice
+
+<TraceThisLine code={`sum += lineTotal(i & 7);   // first trip, i is 0`}>
+
+`main` is already running, so `Checkout` has been loaded and initialized. This is the first call, so `PriceList` may not have been initialized yet.
+
+The argument is `0 & 7`, which is 0. `invokestatic` creates `lineTotal`'s frame. Slot 0 is 0. `iload_0` pushes 0. `getstatic PriceList.price` is the use that initializes `PriceList` when this is the first use: load the bytes, verify, and run `<clinit>` to store 40. Those are the log's load, verification, and `Initializing 'PriceList'` lines. The stack is then `[0, 40]`. `imul` pushes 0. `ireturn` returns 0 to `main`, and `iadd` adds 0 into `sum`.
+
+The 128-byte array is the next instructions in `main`, not inside `lineTotal`. It becomes reachable from `lastSlip`, then unreachable on a later trip. A young pause may or may not fall on this first trip. This snapshot's first pause is later, beside the compilation lines, and the timing is this run's.
+
+A compilation line for `lineTotal` is not required for this first call to be correct. The lines in the snapshot show that HotSpot did compile it during the 200,000 calls. They do not say it was compiled before call number 1.
+
+</TraceThisLine>
+
+<Exercise title="Be the interpreter for lineTotal(3), then point at the log">
+
+Using the javap of `lineTotal`, execute `lineTotal(3)` on paper. After each instruction, write the slots and the operand stack. Then point at the compilation line in the first snapshot that records this method's size, and say which run has no such line.
+
+<Hint n={1}>Slot 0 is copies. getstatic pushes PriceList.price, which clinit set to 40. A load does not clear the slot.</Hint>
+
+<Hint n={2}>iload_0 is one byte, getstatic is three, imul is one, ireturn is one. The compilation line's size is that sum. The -Xint snapshot is the run with no method line.</Hint>
+
+<Solution>
+
+Slots stay `[3]`.
+
+- After `iload_0`: stack `[3]`.
+- After `getstatic`: stack `[3, 40]`.
+- After `imul`: stack `[120]`.
+- `ireturn` hands **120** to the caller.
+
+The line `Checkout::lineTotal (6 bytes)` is that method. The `CheckoutInterpreted` run prints `28000000` and no `CheckoutInterpreted::` line.
+
+</Solution>
+
+</Exercise>
+
+<Summary>
+
+- One Bookshelf checkout, on JDK 21.0.11, prints a load of `PriceList`, a verification, an initialization on thread `main`, compilation of `lineTotal` (6 bytes) and `main` (`@ 4`, 52 bytes), and young G1 evacuation pauses, then `28000000`.
+- The same program with `-Xint` prints the load, the verification, the initialization, the pauses, and the same total, with no compilation line for its class.
+- `(6 bytes)` and `@ 4` match javap. The pauses say `G1 Evacuation Pause`. This program does not call `System.gc`, and `System.gc` would only have been a hint.
+- The snapshot does not show preparation, resolution, `Checkout`'s own load line, a heap-at-exit line, or a compile-after-N-calls number. The next lesson is how you ask a process that is already running.
+
+</Summary>
+
+The chapters this sits on are the loading lesson, the linking-verification lesson, the initialization lesson, the stack lesson, the heap lesson, the GC-roots lesson, the G1 lesson, the GC-logs lesson, and the interpreter lesson. The compilation levels are <LessonLink to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation" />. The tools you attach to a live process are <LessonLink to="jvm/putting-it-together/jvm-tools-youll-use-forever" />. The module review, <LessonLink to="jvm/putting-it-together/module-review-interview-questions" />, is the same story told as the incident Meera started with, without a new stopwatch figure.
+
+</Layer>

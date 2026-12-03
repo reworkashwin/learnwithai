@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-execution-engine/what-the-jit-optimizes/BiasedGone.java",
+  "command": "javac BiasedGone.java   (JDK 21.0.11)\n$ java -XX:+UseBiasedLocking -cp <classes> BiasedGone   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:05:23.380Z",
+  "exitCode": 1,
+  "stdout": "",
+  "stderr": "Unrecognized VM option 'UseBiasedLocking'\nError: Could not create the Java Virtual Machine.\nError: A fatal exception has occurred. Program will exit.\n",
+  "nondeterministic": false
+}

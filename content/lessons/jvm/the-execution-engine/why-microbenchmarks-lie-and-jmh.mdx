@@ -1,0 +1,504 @@
+<Layer n={1} title="Priya's stopwatch says the cart total is free">
+
+<Scenario title="A number that would change the checkout plan">
+
+Priya is still on the Bookshelf cart from the interpreter lesson. A line's band is the low three bits of a counter, and the rupees are that band times 40. She already knows the arithmetic. What she wants now is a duration. A teammate has proposed a "faster" way to total a large cart, and the team will keep it only if Priya's stopwatch says the old loop is expensive.
+
+She writes the same loop twice. Around each copy she reads the clock with `System.nanoTime`, once before the loop and once after, and subtracts. In the first copy she stores each line's rupees in a local and never reads that local again. In the second copy she adds the rupees into a total and prints the total. She is about to send the two durations to the team chat.
+
+</Scenario>
+
+You have watched the interpreter carry out a method one instruction at a time, and you know the default run of HotSpot may compile a method that runs often. A stopwatch sitting in the source does not change either of those facts. It only asks the clock what the machine did between two reads.
+
+The tempting report is: the copy that throws the total away came back almost instantly, so the arithmetic is free, so the checkout can stop worrying about it. Sit with that report for a moment before you trust it. A clock answers the question you actually asked. Priya asked two slightly different questions.
+
+<ThinkFirst answer={<>
+If both loops really performed every multiplication, the two durations would sit in the same neighbourhood, and a longer trip count would take longer. You are about to see a default HotSpot run where the unread loop returns in a few dozen nanoseconds while the printed total takes milliseconds, and a second run, with compilation switched off, where the unread loop is slow as well. The tiny reading is a record of work HotSpot did not do. It is not a faster formula, and it is not a promise of the Java language.
+</>}>
+
+Both loops use the same line price. One of them never reads the price it computed. What should the two clocks do?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The clock times the work that actually happened">
+
+Priya's subtraction is ordinary. Read a clock, do some Java, read the clock again, subtract. The name for a tiny program whose only job is to time a fragment like that is a **microbenchmark**. The word is worth learning now, because the fragment is small enough for the JVM to see all of it and rearrange it.
+
+The clock is honest about one thing: the time that passed between the two reads, on that run, on that machine. It is silent about the question Priya wanted to ask, which was "how long does this arithmetic take when the cart really needs the total?"
+
+<Analogy
+  title="A column of figures, and a paper that leaves the desk"
+  breaks={<>A clerk who skips the adding is cutting a corner a supervisor could call cheating. HotSpot is allowed to skip work that cannot change a result the program goes on to use. The permission comes from the JVM specification's rule that internal optimization is the implementor's business, quoted later in this lesson. The clock is not one of the results the specification fixes. Also, a clerk works once. HotSpot may interpret the method first and compile it only after it has run many times, so the first sheet and a later sheet are different jobs.</>}
+>
+
+Picture Priya handing a clerk a column of line prices and a blank total.
+
+If the paper with the total has to leave the desk, the clerk adds. If she then says "and throw that paper away, I will never look at it," a clerk who is graded only on the papers that leave the desk can skip the adding. The time from "start" to "done" collapses, because the adding was the work.
+
+</Analogy>
+
+Two different things are easy to tangle up here.
+
+The **result** is the total a later line of the program reads. Printing it, returning it, or storing it where something else loads it, all count as reading it.
+
+The **duration** is only the difference of two clock reads. Nothing in the Java language says that difference must include the time of a value the program never reads.
+
+The formal name for a compiler deleting work whose result is never used is **dead-code elimination**. Hold the name next to the clerk: the work is "dead" when no later step reads it. On HotSpot this is an optimization the compiler may apply after it compiles a hot method. It is not a rule that `javac` must follow, and it is not a rule the interpreter is following when you force `-Xint`. The runs below are what make that distinction visible.
+
+<Recap>
+
+- A microbenchmark times a small fragment with a clock.
+- The clock reports the time that passed. It does not report the time the arithmetic would have taken if the total had been needed.
+- Dead-code elimination is a compiler dropping work no later step reads. The runs in this lesson show HotSpot doing that, and show the interpreter not doing it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="The same loop, once unread and once printed">
+
+Here is the line price, the same shape as the interpreter lesson: the low three bits of the counter, times 40.
+
+`ShelfLineTimer` has two methods. `unused` stores each price in a local named `ignored` and never reads `ignored`. `used` adds each price into `sum`, stops the clock, and returns both the duration and the sum so `main` can print the sum. The print sits outside the clock. The sum is still a result the program reads, which is the part the compiler has to respect.
+
+Before either timed call, `main` calls each method 8,000 times with a trip count of 4,000. Every returned value is added into `sink`, and `sink` is compared with 42. The comparison is there so those returned values have a reader. A returned value with no reader can be deleted along with the work that produced it, and then the 8,000 calls would not have warmed anything up. `sink` is not printed, because it mixes clock readings with sums. The lines below are the timed calls that come after that warmup.
+
+The timed trip counts are 10,000,000 and then 20,000,000. The output below is one run on one machine, OpenJDK HotSpot 21.0.11 (the Homebrew build recorded in the snapshot). Read the nanoseconds as a record of that run. They are not a ranking of algorithms, and they are not a ranking of machines.
+
+<CodeExample src="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfLineTimer.java" output />
+
+The sums are the part you can check by hand, and they are the part that does not move between runs.
+
+The band repeats every 8 counters: 0, 1, 2, 3, 4, 5, 6, 7. The rupees in one group are `(0 + 1 + 2 + 3 + 4 + 5 + 6 + 7) × 40 = 28 × 40 = 1120`. A trip count that divides evenly by 8 is that many groups.
+
+- 10,000,000 / 8 = 1,250,000 groups, and 1,250,000 × 1120 = 1,400,000,000. The program printed `sum=1400000000`.
+- 20,000,000 / 8 = 2,500,000 groups, and 2,500,000 × 1120 = 2,800,000,000. The program printed `sum=2800000000`.
+
+So the second method really did produce the cart total. The total is not a guess.
+
+Now the clocks on this same run.
+
+| Trip count | `unused` printed | `used` printed | Sum printed |
+|---|---:|---:|---:|
+| 10,000,000 | 41 | 2540709 | 1400000000 |
+| 20,000,000 | 42 | 5011875 | 2800000000 |
+
+41 nanoseconds for the whole unread call, then 42 nanoseconds when the trip count doubled. 2,540,709 nanoseconds for the call that returned the total, then 5,011,875 nanoseconds when the trip count doubled. 2,540,709 nanoseconds is 2.540709 milliseconds. 5,011,875 nanoseconds is 5.011875 milliseconds. Those millisecond figures are the printed nanoseconds divided by 1,000,000. They are not a second measurement.
+
+Put the two 10,000,000-trip readings next to each other. The unread call returned in 41 nanoseconds. The call that produced 1,400,000,000 returned in 2,540,709 nanoseconds. There is no room in 41 nanoseconds for the work that took 2,540,709 nanoseconds on the same run. HotSpot dropped the unread iterations.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> That drop is what this HotSpot run did. The interpreter run later in the lesson performs the unread iterations, and the time shows it. Which clock you get is the implementation's choice. The [Java 21 Javadoc for `nanoTime`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()) says the method has nanosecond precision and not necessarily nanosecond resolution. On this run, 41 and then 42 are the same story, a couple of clock ticks. A 1-nanosecond step between them is inside that resolution warning, so it is not a measured cost of the extra 10,000,000 trips.
+
+<Recap>
+
+- `unused` never reads the price. On this run it printed 41 nanoseconds, then 42 when the trip count doubled.
+- `used` prints the total. On this run it printed 2540709 nanoseconds, then 5011875. The totals are 1400000000 and 2800000000, which is the group arithmetic.
+- The unread call is dramatically shorter, and it did not grow with the trip count. That is HotSpot on this run, after the methods had already been called thousands of times.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Two copies of the method">
+
+The class file and the compiled code are two copies of the work, and they are allowed to disagree about a value nobody reads.
+
+<Fidelity level="model" /> Picture two shelves. The class file is the shelf `javac` filled: every instruction of `unused` is on it, including the call to `line` and the store of the price. The code cache is the shelf HotSpot fills later, for a method it has compiled. The compiled copy has to leave every result the program reads in the state the instruction set describes. A local that is stored and never loaded is not one of those results. The compiled copy may omit it. The class-file copy stays where it is, which is why `javap` can still show the loop after a run in which the clock says the loop did not happen.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> The bytecode interpreter and the compiled methods are both native code in the code cache. You met that split in the interpreter lesson. `-Xint`, from the Java 21 launcher, runs the application in interpreted-only mode: compilation to native code is disabled, and all bytecode is executed by the interpreter. The default `-Xmixed` executes bytecode with the interpreter except for hot methods, which are compiled to native code. `ShelfLineTimer` was a default run. The 8,000 earlier calls are there so the timed section is not the method's first meeting with the JVM.
+
+HotSpot's default count for its last compilation stage is the flag `Tier4InvocationThreshold`, and the value on this tag is 5000, in [`compiler_globals.hpp` at `jdk-21.0.11-ga`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/compiler/compiler_globals.hpp#L197-L199). The stages themselves get their names in the tiered-compilation lesson. What this lesson needs from the flag is the number: the warmup loop calls each method 8,000 times, past that default, so the timed calls are not the first calls. The threshold is HotSpot's policy. Another JVM, or a later JDK, can use a different number.
+
+What the architecture has to contain, for the 41-nanosecond reading to be possible at all:
+
+- A clock the program can read twice. That is `System.nanoTime`.
+- A compiler that may delete a value with no reader, once the method is compiled.
+- A path that does not do that deletion. That is the interpreter, and the next section runs it.
+
+<Recap>
+
+- `javap` shows the class-file copy. The clock shows what the running copy did.
+- The default mode may compile a hot method. `-Xint` keeps every bytecode on the interpreter.
+- 8,000 calls sit above HotSpot's default tier-4 invocation threshold of 5000, so the timed section is not the first calls.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="One group of rupees, then the two clocks">
+
+Walk the total the way the cart actually adds, then walk the clock readings from the run.
+
+**The price of counter 0, inside `used`.**
+
+- **What.** `i` is 0. `line` computes `(0 & 7) * 40`, which is 0. `sum` was 0, and 0 is added to it.
+- **Why.** The loop body is the whole of the arithmetic. The clock is not involved yet. This is one trip.
+- **What changed.** `sum` is still 0. `i` becomes 1.
+- **Notice.** A first trip that adds 0 is still a trip. Skipping it would change the count of groups, and the hand-checked total would come out wrong.
+
+**The price of counter 1.**
+
+- **What.** `(1 & 7) * 40` is 40. That 40 is added to `sum`.
+- **Why.** The band is the low three bits, so 1 stays 1. Forty rupees is the price of that band.
+- **What changed.** `sum` is 40.
+- **Notice.** The running total is the only memory the later print needs. Each trip reads the old `sum` and writes a new one.
+
+**One full group, counters 0 through 7.**
+
+- **What.** The eight bands add as 0+1+2+3+4+5+6+7 = 28, times 40 is 1120. `sum` grows by 1120.
+- **Why.** The pattern repeats. 10,000,000 trips is 1,250,000 such groups, which is why the printed sum is 1,400,000,000 and not a mystery.
+- **What changed.** After the first group, `sum` is 1120. After all the groups, `sum` is the printed total.
+- **Notice.** The interpreter performs every trip when it is the one running. A compiled method that still needs `sum` has to produce this same total. It may arrange the additions differently. On this run the time grew when the trip count doubled, from 2540709 nanoseconds to 5011875. Dividing those two printed numbers gives about 1.97. "About twice" describes this pair. The next run can print a different pair.
+
+**The same trip inside `unused`.**
+
+- **What.** `line` is called and the long is stored in `ignored`. Nothing in the method loads `ignored` again.
+- **Why.** The source still contains the call. The result of the call is the price, and the price has no reader.
+- **What changed.** In the class file, a store happens. In the compiled method on this default run, that store is not earning its place: the whole 10,000,000-trip call returned in 41 nanoseconds.
+- **Notice.** Beginners often believe a loop written in the source is a loop the CPU performed. The belief is reasonable, because the source is what you can see. It breaks when the compiled copy is allowed to omit a value with no reader, which is the 41 against the 2,540,709.
+
+The bytecode of `unused` is the class-file copy. It still contains the loop. This listing is `javap` from the same JDK 21.0.11 snapshot.
+
+<Bytecode src="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfLineTimer.java" method="static long unused" />
+
+**The class-file loop, instruction by instruction.** `n` arrives in slot 0.
+
+- **What.** Offset 0 calls `System.nanoTime` and offset 3 stores that long in slot 1. That is `start`.
+- **Why.** The duration is a subtraction. The first reading has to be saved.
+- **What changed.** Slot 1 holds the first clock reading.
+- **Notice.** This call is a result the method returns, through the subtraction at the end. The compiler has a reason to keep both clock calls.
+
+- **What.** Offsets 4 and 5 set `i` to 0 in slot 3. Offset 6 loads `i`, offset 7 loads `n`, and offset 8 jumps to offset 23 when `i` is not less than `n`.
+- **Why.** That is the loop test, the `i < n` in the source.
+- **What changed.** The finger either enters the body at offset 11 or leaves at offset 23.
+- **Notice.** The test is in the class file even on a run whose clock says the body did not run millions of times.
+
+- **What.** Offset 11 loads `i`. Offset 12 calls `line`. Offset 15 stores the returned long in slot 4. That slot is `ignored`. Offset 17 adds 1 to `i`. Offset 20 jumps back to the test.
+- **Why.** This is the body Priya wrote.
+- **What changed.** Slot 4 is written. No later instruction in this method loads slot 4. The local-variable table in this listing does not even give slot 4 a name. The store is real in the class file, and it has no reader.
+- **Notice.** Dead-code elimination, when it happens, is a statement about the compiled copy. `javap` is a statement about the class file. Both listings can be true of one program.
+
+- **What.** Offset 23 calls `System.nanoTime` again, offsets 26 and 27 subtract the saved start, and offset 28 returns that long.
+- **Why.** This is the duration `main` prints after the label `unused=`.
+- **What changed.** The returned long on this run was 41 for 10,000,000 trips and 42 for 20,000,000 trips.
+- **Notice.** The return value is a clock reading. It is not the cart total. Printing it does not force the cart total to exist.
+
+`used` is the other shape. Its body loads `sum`, calls `line`, adds, and stores `sum` back. After the second clock read it allocates a two-element `long` array and stores the duration and the sum into it.
+
+<Bytecode src="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfLineTimer.java" method="static long[] used" />
+
+The second `nanoTime` in that listing is at offset 29. `newarray` is at offset 37. The array is outside the clock. The sum was already computed, because the array stores it and `main` prints it.
+
+<WhatIf q="the trip count doubles?">
+
+On this default run it did. The unread call went from 41 nanoseconds to 42. The call that returns the total went from 2540709 nanoseconds to 5011875, and the printed sum went from 1400000000 to 2800000000. The total scaled. The unread clock did not.
+
+</WhatIf>
+
+<Recap>
+
+- One group of eight bands is 1120 rupees. The printed sums are that group, repeated.
+- The class file of `unused` still calls `line` and stores the long in a slot nothing loads.
+- On this run the compiled unread call returned in 41 nanoseconds, then 42. The call that returned the total took 2540709 nanoseconds, then 5011875.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What the clock promises, and what the specification leaves open">
+
+`System.nanoTime` has a contract, and the contract is about the clock, not about your loop.
+
+The Java 21 Javadoc says it returns the current value of the running JVM's high-resolution time source, in nanoseconds. It can only be used to measure elapsed time, and it is not related to wall-clock time. The same origin is used by every call in one JVM instance. The method provides nanosecond precision, but not necessarily nanosecond resolution, "that is, how frequently the value changes." No guarantees are made except that the resolution is at least as good as that of `currentTimeMillis()`. The values become meaningful when you subtract two of them taken in the same JVM. The Javadoc's own sketch is exactly Priya's shape: a start reading, the code being measured, then a subtraction.
+
+<Fidelity level="spec" label="Java 21 System.nanoTime" /> So the number `unused` returns is a difference of two readings of that time source. The Javadoc does not say the difference must include the time of a computation whose result the program never reads. A 1-nanosecond gap, such as 41 then 42 on this run, is inside the warning about resolution.
+
+The JVM specification is quiet about the duration. It is firm about results.
+
+The opening of [JVMS Chapter 2, Java SE 21](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html), says the document specifies an abstract machine and does not describe any particular implementation. To implement the JVM correctly you need only be able to read the class file format and correctly perform the operations specified there. Implementation details that are not part of the specification "would unnecessarily constrain the creativity of implementors." The examples it gives are the memory layout of run-time data areas, the garbage-collection algorithm, and "any internal optimization of the Java Virtual Machine instructions (for example, translating them into machine code)."
+
+[Section 2.13](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.13) then draws the line. An implementation must be able to read class files and must exactly implement the semantics of the code in them. It is "perfectly feasible and desirable" for the implementor to optimize within those constraints. "What is under the hood is the implementor's business, as long as the correct external interface is carefully maintained."
+
+<SpecVsImpl>
+  <Spec>
+    The external result on this program is the printed sum, and it is fixed by the arithmetic: 1400000000 and 2800000000. Both the default run and the interpreter run printed those sums. The specification also requires the two `nanoTime` calls to return readings whose difference is elapsed time. It does not name a legal number of nanoseconds for either loop.
+  </Spec>
+  <Impl version="OpenJDK HotSpot 21.0.11">
+    After thousands of calls, the default run returned the unread loop in 41 nanoseconds and the needed total in 2540709 nanoseconds. With compilation disabled, the same unread loop returned in 135343458 nanoseconds at the same trip count. Same class file, same sums, different clocks. That split is HotSpot's use of the freedom §2.13 names.
+  </Impl>
+</SpecVsImpl>
+
+The name **dead-code elimination** belongs on the HotSpot side of that split. JMH's own sample, quoted in the source section, uses the same name for the same trap. It is a description of what a compiler did with redundant work. It is not a sentence in the JLS that says "unread loops must be skipped."
+
+<Recap>
+
+- `nanoTime` measures a difference of two readings. It promises precision, and it warns that the resolution may be coarser than one nanosecond.
+- JVMS Chapter 2 leaves internal optimization, including translation to machine code, to the implementor, and it requires the semantics of the class file to remain.
+- The printed sums match across both runs. The nanoseconds do not. The nanoseconds are the implementation's freedom showing up on a clock.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Where the total lives, and the run with the compiler switched off">
+
+Three memories are involved, and only one of them is the cart.
+
+**The total is a local.** In `used`, `sum` is a `long` in the method's frame. You already know a `long` occupies two local slots. The bytecode loads it, adds the price, and stores it back. The printed number is still that total, whether the compiled copy keeps the slots or rearranges them. This lesson did not print the compiled code, so the slots in `javap` are the memory we can point at. Nothing in the loop body allocates an object. The two-element array that carries the duration and the sum out of `used` is allocated after the second clock read. A garbage-collection pause is a real way to spoil a clock, and this loop is quiet on that particular point: there is no allocation between the two readings.
+
+**The class file stays with the class.** The `javap` listing does not change because a later compiled copy omitted a store. The interpreter, when it is the one running, performs the instructions in that listing, including the store to the unread slot.
+
+**The compiled copy lives in the code cache.** That is native code for this method, produced because the method ran enough times. The 41-nanosecond return is a statement about that native code on this run: the iterations are not in it.
+
+The clean experiment is to refuse the compiled copy. `ShelfLineInterpreted` is the same two methods, started with `-Xint`. The [Java 21 launcher](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) says that flag runs the application in interpreted-only mode: compilation to native code is disabled, and all bytecode is executed by the interpreter. The performance benefits offered by the JIT compiler are absent in that mode. Same warmup shape, same trip counts, same filter. Again, one run on one machine. The sums are the check. The nanoseconds are a record of that run, and they are not a ranking.
+
+<CodeExample src="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfLineInterpreted.java" output />
+
+On this interpreter run:
+
+| Trip count | `unused` printed | `used` printed | Sum printed |
+|---|---:|---:|---:|
+| 10,000,000 | 135343458 | 142350250 | 1400000000 |
+| 20,000,000 | 384528500 | 312210750 | 2800000000 |
+
+135,343,458 nanoseconds is 135.343458 milliseconds. 142,350,250 nanoseconds is 142.350250 milliseconds. At 10,000,000 trips the two interpreter readings sit near each other, and both are enormous beside the 41 nanoseconds of the default run. The unread loop was performed.
+
+At 20,000,000 trips the unread call printed 384528500 and the needed total printed 312210750. The unread one is the larger of those two. That does not mean the interpreter deleted work inside `used`. Both sums are the full totals, 1400000000 and 2800000000, the same numbers as the default run. Two large readings on one interpreter run wobble, and the wobble is a reason to refuse a ranking of "which loop is faster under `-Xint`." The fact this run supports is narrower, and it is enough: with compilation off, throwing the price away did not collapse the clock to a few dozen nanoseconds.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> `-Xint` is a HotSpot launcher flag, not a specification requirement. A different JVM could take a different path and still be legal, as long as the printed sums stay right.
+
+<WhatIf q="compilation is switched off?">
+
+That is the table above. The unread 10,000,000-trip call printed 135343458 nanoseconds instead of 41. The formula did not change. The permission to compile did.
+
+</WhatIf>
+
+<Recap>
+
+- `sum` is a local. The loop body allocates nothing. The result array is created after the clock stops.
+- Under `-Xint` on this run, the unread loop printed 135343458 nanoseconds at 10,000,000 trips and 384528500 at 20,000,000. The needed totals printed 142350250 and 312210750. The sums match the default run.
+- The collapse to 41 nanoseconds showed up with compilation allowed, and it was absent when compilation was switched off.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The compiler's own words, then the harness built for this trap">
+
+The timing fits a compiled method that stopped performing the unread iterations. HotSpot's optimizing compiler, C2, has a routine whose comment says what it does with a counted loop once the body is empty. This is actual source from the tag `jdk-21.0.11-ga`, [`loopTransform.cpp` lines 3479–3481](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/loopTransform.cpp#L3478-L3482):
+
+```text
+// We always attempt remove empty loops.   The approach is to replace the trip
+// counter with the value it will have on the last iteration.  This will break
+// the loop.
+```
+
+The grammar is HotSpot's. The approach in that comment is: put the trip counter where it would have been after the last iteration, and the loop no longer has a reason to branch. This lesson did not print a compiler trace that names `unused`, so the comment is the compiler's stated policy for an empty counted loop, and the nanoseconds are the evidence that those iterations did not run. Connecting the two is an inference from this run plus that source. It is not a log line that says "removed ShelfLineTimer.unused."
+
+<Fidelity level="impl" label="HotSpot C2 (jdk-21.0.11-ga)" /> The store in `unused` has no reader. Once that store is gone, the counted loop is the kind of loop this routine describes. Another JVM does not have to contain this routine. The interpreter run is the demonstration that the class file by itself still means "do the trips."
+
+A hand-rolled clock has a second problem, even after you print the total. The first calls are a different program from the later calls, because compilation happens along the way. **Warmup** is the name for running the fragment before the measurement you intend to keep, so the measurement sees the compiled method rather than the cost of creating it.
+
+`ShelfWarmup` times a batch of 2,000 prices, then runs one loop of 100,000 prices, then times two more batches of 2,000. The compilation log is on, so HotSpot also prints a line whenever it compiles a method. The integers at the front of those lines, and the compilation level, move between runs. The interpreter lesson already told you to treat them as bookkeeping. What you can read off this run are the method names, the bytecode sizes in parentheses, and the seven numbers the program prints. One run, one machine, not a ranking.
+
+<CodeExample src="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfWarmup.java" output />
+
+On this run the log names `ShelfWarmup::price` and `ShelfWarmup::warmup`. It does not name `batch`. One `price` line is marked `3` and a later `price` line is marked `4`, and the earlier line then says `made not entrant`. A line for `warmup` carries a `%` and `@ 4`, and another line names `warmup` itself. `(12 bytes)` and `(24 bytes)` are HotSpot's report of those methods' bytecode sizes on this run. The full reading of the level digits and of the percent sign is the tiered-compilation lesson. This lesson only needs the names: those two methods were compiled in this process.
+
+The clocks, same run:
+
+- The batch before the long loop printed `before=46375`, and its sum was `beforeSum=280000`.
+- The long loop's sum was `warmupSum=14000000`.
+- The next batch printed `after=21584`, sum `afterSum=280000`.
+- The batch after that printed `after2=22500`, sum `after2Sum=280000`.
+
+Check the sums the same way as before. 2,000 / 8 = 250 groups, and 250 × 1120 = 280,000. 100,000 / 8 = 12,500 groups, and 12,500 × 1120 = 14,000,000. The work happened, and the totals were kept. That is why these durations are allowed to be compared with each other at all.
+
+On this run the first batch was 46,375 nanoseconds and the batch after the one long loop was 21,584 nanoseconds. The batch after that was 22,500 nanoseconds, near the one before it. One warmup loop changed the later measurement. The two later measurements then sat near each other. A gap of 916 nanoseconds between 21584 and 22500 is not a finding about the price formula. It is the noise this kind of clock has, on top of the finding that the first batch was the long one.
+
+The tool people reach for, once they have seen both traps, is **JMH**, the Java Microbenchmark Harness. The project's own description, in the [README at tag `1.37`](https://github.com/openjdk/jmh/blob/1.37/README.md), is: a Java harness for building, running, and analysing nano, micro, milli, and macro benchmarks written in Java and other languages targeting the JVM. The repository home is [openjdk/jmh](https://github.com/openjdk/jmh).
+
+This lesson did not run JMH. There is no JMH score anywhere in it. JMH is not a dependency of this project. The lines in the block below were not executed. They are the shape of a benchmark method, so you can see how the harness asks you to write the thing this lesson measured by hand.
+
+```java
+// NOT RUN. JMH is not on this project's classpath.
+// No score exists for these lines. The shape follows JMH 1.37.
+// Returning the total is how the sample keeps the compiler from deleting it.
+
+@Benchmark
+public long kept() {
+    long sum = 0;
+    for (int i = 0; i < 10_000_000; i++) {
+        sum += (i & 7) * 40L;
+    }
+    return sum;
+}
+```
+
+Three jobs of the harness, from JMH's own files at tag `1.37`, each one matching a trap this lesson already hit.
+
+**Consuming the result.** [`JMHSample_08_DeadCode`](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java#L46-L55) says the downfall of many benchmarks is dead-code elimination: compilers deduce that some computations are redundant and eliminate them completely, and "if the eliminated part was our benchmarked code, we are in trouble." The sample's remedy is to return the result. JMH then deals with that result to limit dead-code elimination. Returned results are implicitly consumed by what JMH calls a blackhole. That is the same reason `used` returns `sum` and `main` prints it. The sample's wrong shape calls the computation and uses nothing. That shape is `unused`.
+
+**Warmup iterations.** [`Defaults.java`](https://github.com/openjdk/jmh/blob/1.37/jmh-core/src/main/java/org/openjdk/jmh/runner/Defaults.java#L41-L78) in `jmh-core` sets `WARMUP_ITERATIONS` to 5 and `WARMUP_TIME` to 10 seconds, and `MEASUREMENT_ITERATIONS` to 5 with `MEASUREMENT_TIME` of 10 seconds. Those are the defaults used when nobody overrides them. They exist so the measurement iterations are not the first look the compiler has had at the method. `ShelfWarmup` was a single handmade version of that idea, and its first batch was the long one.
+
+**Forks.** [`JMHSample_12_Forking`](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_12_Forking.java#L46-L53) says JVMs are good at profile-guided optimizations, which is awkward for benchmarks, because different tests can mix their profiles and then produce the same compromised code for every test. Forking, "running in a separate process," helps evade that. The same file says JMH forks tests by default. [`Defaults.java`](https://github.com/openjdk/jmh/blob/1.37/jmh-core/src/main/java/org/openjdk/jmh/runner/Defaults.java#L85-L93) sets `MEASUREMENT_FORKS` to 5 and `WARMUP_FORKS` to 0. A fork is a fresh JVM process, so one benchmark's compilation decisions do not leak into the next. Priya's three batches shared one process on purpose, so you could see the warmup change the later reading. A number you would publish wants separate processes, and more than one of them.
+
+The README adds a limit you should keep: peer-review the benchmark. The harness makes the pitfalls easier to avoid. Avoiding them completely stays the author's job. The same page says JMH is not meant to be used the way JUnit is. Adding the jar is not enough to run a benchmark. The project wants a build that generates the harness code, usually from the Maven archetype, preferably as a standalone project. Running from an IDE is described there as the less reliable setup. None of that was done here, which is why this lesson has clocks from `java` and no JMH score.
+
+<Recap>
+
+- C2's comment says it always attempts to remove empty loops, by parking the trip counter on its final value. The 41-nanosecond reading is the evidence the unread iterations did not run. There is no trace line in this lesson that names the routine on `unused`.
+- One warmup loop of 100,000 prices sat between a batch of 46,375 nanoseconds and a batch of 21,584, and a further batch printed 22,500. Same sum, 280000, each time.
+- JMH exists to consume the result, to run warmup iterations before measuring, and to fork fresh processes. Those sentences are from JMH 1.37's sources. This lesson did not run them.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What a careful clock still gets wrong">
+
+Printing the total, and running the fragment once before you keep a number, closes the two holes this lesson measured. Several holes remain, and they are why a single `nanoTime` subtraction is a poor thing to paste into a release decision.
+
+**The first batch paid for something the later batches did not.** On the warmup run the first 2,000 calls printed 46375 nanoseconds and the later ones printed 21584 and 22500. If Priya had kept only the first number, she would have described a different machine than the one the checkout actually settles into. HotSpot's job is to make the settled machine. A benchmark that reports the unsettled one is answering "how long did startup and compilation take," which is a real question and a different question.
+
+**Two nearby readings are not a winner.** 21584 and 22500 differ. 41 and 42 differ. The interpreter's 20,000,000-trip pair even changed which method looked slower. `nanoTime`'s resolution warning is the specification's way of saying a tiny gap may be the clock, not the code. Report the record of the run. Refuse a ranking built from one pair.
+
+**A result that escapes is necessary, and it is not sufficient.** Returning `sum` stopped the deletion on the runs above: the time grew with the trip count, and the sum matched the arithmetic. A compiler is still allowed, under the same §2.13 freedom, to do needed work in a different shape, including work it can prove is equivalent. This lesson did not measure a case where the total was computed outside the two clock reads. JMH's blackhole exists because "I returned it" can still be rearranged by a sufficiently clever compiler, and the harness's job is to consume the value in a way the compiler must treat as used. Taking that on faith without a JMH run would be another made-up score. The honest statement is the one the sample makes: returning the result limits dead-code elimination. It is the start of the fix, and the sample points at the blackhole for the rest.
+
+**One process remembers the other tests.** The forking sample's point is profile-guided optimization. A method compiled under one input can stay compiled that way for the next input, in the same JVM. Priya's warmup run wanted that memory, so you could see it. A comparison of two checkout formulas in one `main` can accidentally time the survivor of the first formula's profile. Fresh processes are the harness's answer. They cost real minutes, because the defaults are five forks and, inside each, warmup iterations of ten seconds. That cost is the reason teams do not wrap JMH around every commit. It is also the reason a 41-nanosecond curiosity should not decide the cart.
+
+**The fragment can be hotter than the real cart.** A loop of ten million identical bands trains the compiler on one shape. The live checkout has other branches, a real list of books, and a caller that does more than add. The <LessonLink to="jvm/the-execution-engine/what-the-jit-optimizes" /> lesson is where those optimizations are the subject. A microbenchmark that only contains the addition will let the compiler see only the addition.
+
+<Mistake title="The smaller number is the faster algorithm">
+
+On the default run, 41 is smaller than 2540709. The smaller number is the call that skipped the arithmetic. The cart that needs 1,400,000,000 still paid 2,540,709 nanoseconds on that run. Shipping the unread shape because its clock was tiny would ship a checkout that does not compute the total.
+
+</Mistake>
+
+<Recap>
+
+- Keep a result the program reads, and let the method run before the measurement you keep.
+- Treat one pair of nanoseconds as a record of one run. The resolution of the clock, and the noise between 21584 and 22500, are part of that record.
+- JMH adds a consumer for the result, warmup iterations, and fresh processes. It still needs a human to ask the right question. This lesson did not produce a JMH number.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="What Priya sends to the team">
+
+Priya's message to the team is about the question, not about 41.
+
+The old loop, when the total is printed, produced 1,400,000,000 for 10,000,000 lines and 2,800,000,000 for 20,000,000 lines, on both the default run and the interpreter run. That is the checkout being correct. The duration of that correct loop, on one default run after thousands of earlier calls, was 2,540,709 nanoseconds and then 5,011,875. Those are one machine's readings. They are a reason to look at the cart with a production recorder if the live service is slow, and they are not a reason to declare a winner against a teammate's laptop.
+
+The 41 nanoseconds is a reason to throw away the unread benchmark, not the arithmetic. She can say it in one sentence: the clock collapsed because nothing read the total, and the interpreter run of the same source did not collapse.
+
+If the team truly needs a published number for two competing formulas, the harness is JMH, in its own small project, with the result returned, with the default warmup left on, and with forks left on. Nobody on this page has that number yet. Inventing one would repeat the original mistake in a nicer font.
+
+For "which method is hot on the live Bookshelf server," a stopwatch in a unit test is the wrong instrument. The tools lesson, <LessonLink to="jvm/putting-it-together/jvm-tools-youll-use-forever" />, is where a recording of the running process takes over. The compilation levels hiding in the warmup log are named in <LessonLink to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation" />. The optimizations a compiled cart total may still receive, once the total is genuinely needed, are the subject of <LessonLink to="jvm/the-execution-engine/what-the-jit-optimizes" />. This lesson's job was the stopwatch.
+
+### Check your understanding
+
+<Quiz
+  id="bench-unread"
+  options={[
+    { text: "On this HotSpot run the unread loop's iterations were not performed, and the call that returned the total did perform work that grew with the trip count.", correct: true, why: "unused printed 41 nanoseconds at 10,000,000 trips and 42 at 20,000,000. used printed 2540709 and then 5011875, and the sums were the full totals. The interpreter run of the unread loop printed 135343458 nanoseconds at the same 10,000,000 trips." },
+    { text: "The Java language requires an unread loop to be skipped, so every JVM will print a few dozen nanoseconds.", why: "ShelfLineInterpreted is the same source under -Xint and printed 135343458 nanoseconds for the unread 10,000,000-trip call. JVMS §2.13 leaves the optimization to the implementor." },
+    { text: "41 nanoseconds is the measured cost of one line price, and 42 is the cost of a longer cart.", why: "41 is the whole unread call, and 42 is the whole unread call at double the trip count. The Javadoc warns that nanoTime's resolution may be coarser than one nanosecond. The call that actually returned the total took 2540709 nanoseconds." }
+  ]}
+>
+
+On the default run, `unused` printed 41 and then 42, while `used` printed 2540709 and then 5011875. What did those four numbers show?
+
+</Quiz>
+
+<Quiz
+  id="bench-warmup"
+  options={[
+    { text: "The batch before the long loop was slower on this run, and the two batches after it sat near each other. The sums stayed 280000, so the prices were still computed.", correct: true, why: "before=46375, after=21584, after2=22500, with beforeSum, afterSum, and after2Sum all 280000. The compilation log named price and warmup in that same process. The 916-nanosecond gap between the later batches is noise, not a second finding." },
+    { text: "The first batch is the one to publish, because it includes every cost the method will ever pay.", why: "The first batch includes costs the later batches, on this run, did not pay. A checkout that has been serving traffic looks more like the later batches. Publishing 46375 as the settled cost would describe the unsettled run." },
+    { text: "after2 is faster than after, so a third batch should be faster still.", why: "22500 and 21584 differ by 916 nanoseconds on one run. That gap is not a trend. The lesson those two numbers support is that they landed near each other, both below the first batch." }
+  ]}
+>
+
+`ShelfWarmup` printed `before=46375`, then `after=21584`, then `after2=22500`. What can you conclude?
+
+</Quiz>
+
+<Quiz
+  id="bench-fork"
+  options={[
+    { text: "A fresh process, so one test's compilation profile does not become the code the next test runs.", correct: true, why: "JMHSample_12_Forking at tag 1.37 says profile-guided optimizations mix tests together in one JVM, and that forking into a separate process helps. Defaults.java sets MEASUREMENT_FORKS to 5. This lesson did not run that fork." },
+    { text: "A guarantee that the benchmark result is a language-level duration, fixed by the JLS.", why: "Forks are a harness policy. JVMS §2.13 still leaves optimization to the implementor. A fork changes the process, not the specification." },
+    { text: "A way to make the measured method faster in production.", why: "A fork is a separate measurement process. The production server does not run inside the harness. The sample's reason is isolating profiles, not speeding up Bookshelf." }
+  ]}
+>
+
+JMH's forking sample says it runs each test in a separate process by default. What problem is that process boundary there to reduce?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Why is a loop wrapped in System.nanoTime a poor way to decide that one checkout total is faster?" level="Mid" followUp="What would you change so the compiler has to produce the total?">
+
+The clock reports the time that passed between two readings on that run. It does not report the time the arithmetic takes when a later step needs the total. On one default HotSpot 21.0.11 run, a loop that stored `(i & 7) * 40` and never read it returned in 41 nanoseconds for 10,000,000 trips, and in 42 nanoseconds for 20,000,000. The same loop, adding into a sum that was printed, returned in 2,540,709 nanoseconds and then 5,011,875, with sums 1,400,000,000 and 2,800,000,000. The tiny reading is dead-code elimination after compilation: there is no room in 41 nanoseconds for work that took 2.5 milliseconds on the same run. With `-Xint`, the unread loop printed 135,343,458 nanoseconds at 10,000,000 trips. Same source, same sums, compilation disabled.
+
+The first calls are a second trap. A batch of 2,000 prices printed 46,375 nanoseconds, a loop of 100,000 of the same prices ran, and the next batches printed 21,584 and 22,500. The compilation log in that process named the price method and the warmup method.
+
+The follow-up: return the total, or print it, or otherwise make a later instruction load it. In the run above, returning the sum and printing it kept the full total and kept a duration that grew with the trip count. JMH's dead-code sample says the same thing, and then has the harness consume the returned value. That consumption was not run here.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What do JMH's warmup iterations and forks do that one nanoTime subtraction in main does not?" level="Senior" followUp="Why is a returned result the start of the fix and not the whole fix?">
+
+A single subtraction measures one interval in one process, often the interval in which the method was still being compiled. JMH, at the 1.37 defaults, runs five warmup iterations of ten seconds and then five measurement iterations of ten seconds, and it measures in five forked JVM processes. The warmup iterations exist so the recorded iterations see a method the compiler has already worked on. The forks exist because the JVM's profile-guided optimizations leak from one test into the next inside a shared process. The forking sample says that leakage can make every test look like the same compromised code, and that a separate process helps.
+
+The follow-up: an unread result can be deleted, so returning it matters. The sample's own words are that returning the result lets JMH consume it and limit dead-code elimination. A compiler may still reshape work whose result is needed, and it may move work relative to a pair of clock reads if nothing ties the work to those reads. The harness's blackhole is the sample's answer to that remaining hole. This lesson observed the deletion hole and the warmup hole with real clocks. It did not run JMH, and it has no score to offer for the remaining hole.
+
+</InterviewQuestion>
+
+### Practice
+
+<TraceThisLine code="long ignored = line(i);">
+
+This line sits inside `unused`, between the two `nanoTime` calls. The timed call's trip count is 10,000,000.
+
+`line` computes `(i & 7) * 40`. The class file calls `line` and stores the long in a slot no later instruction loads. That is what `javap` of `static long unused` shows, at offsets 12 and 15. Under `-Xint` the interpreter performs those instructions, and on this machine that unread call printed 135343458 nanoseconds. The default HotSpot run, after 8,000 earlier calls, returned the whole call in 41 nanoseconds, so those iterations were absent from the compiled copy. The specification still requires any total the program actually reads. This line's total is not read. The 41 nanoseconds is a clock reading from one run. It is a record of skipped work, and it is not a price you can publish for one line of the cart.
+
+</TraceThisLine>
+
+<Exercise title="Total 16 lines by hand, and mark the loop a compiler may drop">
+
+`line` is `(i & 7) * 40`, added for `i` from 0 inclusive to 16 exclusive.
+
+1. Compute the sum the printed total would have to be.
+2. Of the two methods you ran, which one may HotSpot drop the trips from, after it has compiled the method, and which result has to remain?
+
+<Hint n={1}>16 divides by 8. One group of eight bands is 1120 rupees. Count the groups.</Hint>
+
+<Hint n={2}>The compiler may drop a value no later instruction reads. Look at which method's result is returned and printed. The interpreter run is the reminder that "may" is HotSpot, not the class file.</Hint>
+
+<Solution>
+
+Two groups, and 2 × 1120 = **2240**.
+
+`unused` stores each price and never reads it. After compilation, HotSpot may drop those trips. On the 10,000,000-trip run it did, and the clock read 41 nanoseconds. `used` returns the sum and `main` prints it, so the total has to remain. For 16 trips that total is 2240. The class file of both methods still contains the loop, which is why `-Xint` performed the unread one.
+
+</Solution>
+
+</Exercise>
+
+<Summary>
+
+- A microbenchmark's clock reports one interval on one machine. Priya's unread loop and her printed total were different questions.
+- On HotSpot 21.0.11, after 8,000 earlier calls, the unread loop printed 41 nanoseconds for 10,000,000 trips and 42 for 20,000,000. The loop that returned the total printed 2540709 and 5011875 nanoseconds, with sums 1400000000 and 2800000000. The class file of the unread loop still contains the trips.
+- Under `-Xint` the unread loop printed 135343458 and 384528500 nanoseconds. The sums matched. Dead-code elimination here is HotSpot's compiled code, not a language rule. C2's comment describes removing an empty counted loop. This lesson did not capture a trace that names that routine on the method.
+- One warmup loop changed a later batch: 46375 nanoseconds, then a loop of 100,000, then 21584 and 22500, with the sum 280000 every time. The log named `price` and `warmup`.
+- JMH 1.37 exists to consume the returned result, to warm up before measuring, and to fork fresh processes. None of its scores appear in this lesson. The next time a number decides a checkout change, the number has to come from a harness that was actually run, or from the live server.
+
+</Summary>
+
+</Layer>

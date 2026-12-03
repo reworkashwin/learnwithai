@@ -1,0 +1,395 @@
+<Layer n={1} title="The process is already running">
+
+<Scenario title="Rahul cannot add a flag and restart">
+
+Rahul is on call for Bookshelf. The checkout JVM is up. A request thread looks slow, and the last deploy was an hour ago, so the process is warm. Someone pastes `jcmd 0 VM.version` into the incident channel. Someone else pastes `jstat`. The shell on the bastion host resolves `java` to a JDK 17 install. The process they are worried about was started with JDK 21.
+
+Rahul's question is narrower than "which tool exists." It is: which binary, from which JDK, aimed at which process, and what did that binary actually print?
+
+</Scenario>
+
+The trace lesson started a process with the logs it wanted. A live process does not give you that luxury. The JDK ships programs that attach to a JVM that is already running and ask it questions. This lesson runs those programs from the JDK that is actually serving the checkout, and it teaches only the commands whose output we captured.
+
+<ThinkFirst answer={<>
+Use the <code>java.home</code> of the process you care about, and the <code>bin</code> directory under it. <code>System.getProperty("java.home")</code> is that process's own JDK. <code>ProcessHandle.current().pid()</code> is that process's id. A <code>jcmd</code> taken from some other directory on <code>PATH</code> can be a different JDK than the one answering.
+</>}>
+
+The shell's `java` is JDK 17. The checkout process is JDK 21. Which `jcmd` do you run, and how do you know it is talking to the checkout?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="The measuring tape that belongs to this shop">
+
+<Analogy
+  title="The tape nailed under the counter"
+  breaks={<>A cloth tape measures cloth. These tools do not run your method. They attach to the JVM and ask it for a report. A tape from another shop can be the wrong length. A JDK 17 <code>jcmd</code> aimed at a JDK 21 process is that risk, and this lesson does not capture the error that mismatch would print. What we captured is the matching pair: the tools from the JDK 21 process, aimed at itself.</>}
+>
+
+Every JDK install has a `bin` directory next to its `java` program. `jcmd`, `jps`, `jstat`, `jinfo`, and `jfr` live there. On the JDK 21.0.11 this lesson ran, that directory contains those five names. It does not contain `jmc`.
+
+The process already knows its own install. `System.getProperty("java.home")` is the path of the JDK that is running it. Appending `bin` and the tool name is how the program below finds the tool, without asking `PATH`.
+
+</Analogy>
+
+`jcmd` is the one door with many commands. You give it a process id and a command name. `jps` lists JVM processes. `jstat` prints GC counters. `jinfo` prints VM flags. `jfr` reads a recording file after `jcmd` has written one. JDK Mission Control, the desktop application people call JMC, is a separate program that opens those files. It is not in this JDK's `bin`, and this lesson has no screenshot of it. The production module's monitoring lesson is where that depth goes.
+
+<Recap>
+
+- The tool has to come from the JDK that is running the process.
+- `java.home` plus `bin` is that JDK's tool directory.
+- `jcmd` is the door. `jps`, `jstat`, `jinfo`, and `jfr` are the siblings this JDK's `bin` actually contains.
+- JMC is not in that directory. It reads a recording file. We did not run it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="Ask this JVM, with this JDK's tools">
+
+The program starts on JDK 21 with `-Xmx64m -XX:+UseG1GC`. It keeps a 1 MB array in a static field so the heap is not an empty process, then it runs tools from `java.home/bin` against `ProcessHandle.current().pid()`.
+
+The pid in the printed output is replaced with `<pid>`, because the real number changes every run. `jps` lines that name some other program are dropped, so the snapshot does not collect whatever else was running on the machine. `jcmd <pid> help` prints a long list; the program keeps eight names, the commands this lesson actually uses. The full list is longer.
+
+<CodeExample src="jvm/putting-it-together/jvm-tools-youll-use-forever/SameJdkTools.java" output />
+
+One possible output. The flag numbers HotSpot chose, the heap address, the `used` figures, and the jstat counters move between runs. The command names, `OpenJDK 64-Bit Server VM version 21.0.11`, `MaxHeapSize=67108864`, `+UseG1GC`, and the words `garbage-first heap` are the notes to keep.
+
+A second program, on a 32 MB heap, starts a flight recording named `shelf`, allocates twenty 1 MB arrays, stops the recording into a temp file, and prints two event types. The file path is shown as `<recording>`. The program deletes the file afterwards, which is why there is nothing left to open in a desktop tool.
+
+<CodeExample src="jvm/putting-it-together/jvm-tools-youll-use-forever/ShortRecording.java" output />
+
+One possible output. Times, thread ids, the recorded size, and how many GC events appear all change. `>> slips 0` does not: a new `byte` array is filled with zeros, and the program added the first byte of each array.
+
+<Recap>
+
+- Both programs launch the tool from `java.home/bin` and aim it at their own pid.
+- The first snapshot is help, version, flags, heap, `jps`, `jstat`, and `jinfo`.
+- The second snapshot is a recording named `shelf`, then `jfr print` of `jdk.JVMInformation` and `jdk.GarbageCollection`.
+- The recording file is deleted after the print. JMC is not shown.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="One door, and four siblings">
+
+`jcmd <pid> help` is the index of the door. In this snapshot the kept names, in the order help printed them, are:
+
+`GC.heap_info`, `JFR.check`, `JFR.dump`, `JFR.start`, `JFR.stop`, `JFR.view`, `VM.flags`, `VM.version`.
+
+Those are names this JDK's `jcmd` accepted in the help list. They are not the whole list. `jps`, `jstat`, `jinfo`, and `jfr` are separate programs in `bin`. They do not appear in `jcmd`'s help, and the snapshot does not pretend they do.
+
+`jcmd <pid> help VM.version` is the page for one command. This JDK prints:
+
+- `VM.version`
+- `Print JVM version information.`
+- `Impact: Low`
+- `Syntax: VM.version`
+
+`jcmd <pid> help GC.heap_info` prints:
+
+- `GC.heap_info`
+- `Provide generic Java heap information.`
+- `Impact: Medium`
+- `Syntax: GC.heap_info`
+
+Impact is the tool's own grading of the command, in this JDK's help text. Version is Low. Heap info is Medium. This lesson does not extend that grading to commands whose help page we did not capture. `JFR.start` is in the name list. Its long help page is not in the snapshot, so the options we trust are the ones we passed and the sentences the tool answered with.
+
+| Program | What this snapshot shows it doing |
+|---|---|
+| `jcmd` | help, `VM.version`, `VM.flags`, `GC.heap_info`, and the JFR commands in the second run |
+| `jps -l` | two lines: this class, and `jps` itself |
+| `jstat -gc` | one sample, header plus one row |
+| `jinfo -flags` | the same flag line `VM.flags` printed, under the heading `VM Flags:` |
+| `jfr print` | two event types from the file `JFR.stop` wrote |
+
+<Recap>
+
+- `jcmd` help is the index. We kept eight names. The list on a real run is longer.
+- The captured help pages grade `VM.version` as Low and `GC.heap_info` as Medium.
+- `jps`, `jstat`, `jinfo`, and `jfr` are sibling programs. Their names are not `jcmd` commands.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Read the answers this JDK gave">
+
+**Step 1. `VM.version`.**
+
+- **What.** The tool prints `OpenJDK 64-Bit Server VM version 21.0.11` and `JDK 21.0.11`.
+- **Why.** Rahul's first question is which JVM is actually answering. The binary we launched is the one beside that JVM, so the version and the process match.
+- **What changed.** Nothing in the checkout. The command's help page graded it Low.
+- **Notice.** 21.0.11 is the same JDK the verifier ran. A `jcmd` from a JDK 17 directory is a different binary. We did not capture that mismatch, so we do not invent its error text.
+
+**Step 2. `VM.flags`, and `jinfo -flags`.**
+
+- **What.** Both print one long line of `-XX` flags. In this snapshot the two lines list the same flags. `jinfo` puts `VM Flags:` in front of them.
+- **Why.** The process was started with `-Xmx64m -XX:+UseG1GC`. Those requests show up as `MaxHeapSize=67108864` and `+UseG1GC`. 64 × 1024 × 1024 = 67,108,864.
+- **What changed.** Nothing. This is a report.
+- **Notice.** `InitialHeapSize=67108864` is also on the line. We did not pass `-Xms`. That value is HotSpot's current initial size on this run, and it happens to equal the max. The other flags (`CICompilerCount`, `G1HeapRegionSize`, and the rest) are values HotSpot is using. The GC-logs lesson calls machine-chosen defaults ergonomics. This lesson does not explain each of those numbers.
+
+**Step 3. `GC.heap_info`.**
+
+- **What.** The first line says `garbage-first heap`, `total 65536K`, a `used` figure, and an address range. Then `region size 1024K`, a young-region count, `Metaspace`, and `class space`.
+- **Why.** Heap info is the collector describing its own heap. `garbage-first` is G1's name in this command. `65536K` is 64 × 1024, the max we asked for. `region size 1024K` is this run's region size.
+- **What changed.** Nothing in the program. The `used` number, the address, and the metaspace figures are this sample.
+- **Notice.** `3 young (3072K)` is a region count and a size, the way the GC-logs lesson read this command. It is not a promise that eden's used space is 3072 KB. `jstat`'s `EU` column is a different counter, and in this sample it also reads `3072.0`. Same digits, this run. Do not collapse the two counters into one definition.
+
+**Step 4. `jps -l`.**
+
+- **What.** Two lines. The first is `<pid> SameJdkTools`. The second names `jdk.jcmd/sun.tools.jps.Jps` and has its own pid, a different number, which is not rewritten to `<pid>`.
+- **Why.** `jps` lists JVMs. The program kept the line for itself and the line for `jps`, because `jps` is a JVM too, for the moment it runs. Other JVMs on the machine were filtered out of the snapshot.
+- **What changed.** Nothing.
+- **Notice.** On a bastion host the unfiltered list is every JVM the user can see. The class name is how you pick the checkout out of that list. The pid on the `jps` line changes every run.
+
+**Step 5. `jstat -gc`.**
+
+- **What.** A header and one row. The header in this snapshot is `S0C S1C S0U S1U EC EU OC OU MC MU CCSC CCSU YGC YGCT FGC FGCT CGC CGCT GCT`.
+- **Why.** One sample of GC counters, without a restart. The GC-logs lesson defines these columns from the `jstat` manual: capacities and used amounts, then collection counts and times.
+- **What changed.** Nothing. This sample's `YGC` is `0`. The process had not recorded a young collection by the time `jstat` ran.
+- **Notice.** The checkout in the trace lesson did collect. A sample there would be a different row. `YGC` of 0 is this sample, of this quiet process, not a property of G1.
+
+**Step 6. `JFR.start`, `JFR.check`, `JFR.stop`, then `jfr print`.**
+
+- **What.** `JFR.start name=shelf` answers: `Started recording 1. No limit specified, using maxsize=250MB as default.` It also tells you to use `JFR.dump` to copy data to a file. `JFR.check` answers: `Recording 1: name=shelf maxsize=250.0MB (running)`. `JFR.stop name=shelf filename=<recording>` answers that it stopped `"shelf"` and wrote a size, `385.1 kB` in this run, to `<recording>`. `jfr print --events jdk.JVMInformation,jdk.GarbageCollection` then prints those events.
+- **Why.** A recording is the JVM writing structured events while the program runs. The print is how we read a couple of them without a desktop application.
+- **What changed.** A recording ran, a file was written, the file was printed, and the program deleted the file.
+- **Notice.** The start reply in this run talks about `maxsize=250MB` and `JFR.dump`. The stop reply is the line that names the file we passed to stop. We did not run `JFR.dump`. The 250 MB figure and the 385.1 kB figure are this run's sentences.
+
+The first printed event is `jdk.JVMInformation`. The fields to keep from this snapshot:
+
+- `jvmName` is `OpenJDK 64-Bit Server VM`.
+- `jvmVersion` contains `21.0.11` and this Homebrew build's date and compiler. The version number matches `VM.version`. The rest of the string is this installation.
+- `jvmArguments` is `-Xmx32m -Xms32m -XX:+UseG1GC`, the flags on that program's command.
+- `javaArguments` is `ShortRecording`.
+- `jvmFlags` is `N/A`.
+- `pid` is shown as `<pid>`. `startTime` moves.
+
+Then the print has `jdk.GarbageCollection` events. They are not sorted by `gcId` in this snapshot. Read `name` and `cause` on each one. This run contains:
+
+- `G1New` with cause `G1 Humongous Allocation`, several times, each with its own `duration`.
+- `G1Old` with cause `G1 Humongous Allocation`. On those events this run printed `sumOfPauses = 0 s`.
+- `G1Full` with cause `G1 Compaction Pause`.
+
+The loop allocated `new byte[1024 * 1024]` twenty times, on a 32 MB heap. The cause string `G1 Humongous Allocation` is HotSpot's name on those events. The G1 lesson is where a humongous object is defined (larger than half a region). This recording does not print the region size, so the cause string is the fact we have. The durations are this run's. They are not a service-level number, and they are not the pause in the module-review incident.
+
+<WhatIf q="you open the recording in JMC?">
+
+You would be opening a `.jfr` file that still exists. This program deletes the file after `jfr print`, so there is no file left, and this lesson has no picture of the desktop application. JMC reads the same kind of file `JFR.stop` wrote. The production monitoring lesson is where that application is used for real. The events you would be looking at are the events `jfr print` already showed: JVM information, and garbage-collection events with a name and a cause.
+
+</WhatIf>
+
+<Recap>
+
+- `VM.version` says 21.0.11. `MaxHeapSize=67108864` and `+UseG1GC` match the flags we passed. `jinfo -flags` printed the same flag line.
+- `GC.heap_info` says `garbage-first heap` and `total 65536K`. `jstat -gc` in this sample has `YGC` 0.
+- `jps -l` shows this class and `jps` itself.
+- The recording is named `shelf`. The print shows `jdk.JVMInformation` and `jdk.GarbageCollection` events whose causes include `G1 Humongous Allocation` and `G1 Compaction Pause`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The Java that launches the tool">
+
+The tools are programs. The Java in the example is only the launcher.
+
+`ProcessHandle.current().pid()` is the current process's id, as a `long`. The tool's first argument, for `jcmd`, `jstat`, and `jinfo`, is that id written as text. `jps` takes no pid. It discovers processes itself, which is why its own short-lived JVM shows up in the list.
+
+`System.getProperty("java.home")` is the directory of this JVM's install. `Path.of(that, "bin")` and then the tool name is a filesystem path. `ProcessBuilder` starts that binary and the program reads its combined stdout and stderr. A non-zero exit would have printed `>> exit` and a code. Neither snapshot has that line. Every tool we ran exited 0.
+
+The flight-recorder file is a temp file the program creates, passes to `JFR.stop`, lets `jfr print` read, and deletes. The events inside it are HotSpot's. The Java we wrote allocated arrays and added a byte. `>> slips 0` is that addition: every new `byte` array starts filled with the default value 0.
+
+A second example of the same launcher is the trace lesson's checkout, which did not call any tool. It passed `-Xlog` and `-XX:+PrintCompilation` at startup. These two styles answer different moments. Startup flags are for a process you are allowed to start. `jcmd` is for a process you are not allowed to restart. The GC-logs lesson already used `jcmd` to change logging on a live JVM (`VM.log`). That command is not in this snapshot. The help list we kept does not include it, so this lesson does not demonstrate it again.
+
+<Recap>
+
+- The pid comes from `ProcessHandle`. The tool path comes from `java.home`.
+- `ProcessBuilder` runs the binary. Exit 0, no `>> exit` line, is what both snapshots show.
+- A recording file is ordinary bytes the `jfr` tool can print. The Java heap objects are not the recording.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What the answers are looking at">
+
+`VM.version` is looking at the JVM binary. `VM.flags` and `jinfo -flags` are looking at the flag set of that process, including flags we passed and flags HotSpot filled in. `GC.heap_info` is looking at G1's heap regions, metaspace, and class space. `jstat -gc` is looking at counters of those spaces and of collections. `jps` is looking at JVM processes, not at the heap.
+
+The recording is looking at events the JVM emitted during the few moments it was running. `jdk.JVMInformation` is one event about the process. `jdk.GarbageCollection` is one event per collection the recorder kept. A `G1New` event and a `G1Full` event are different collections. The trace lesson's log line `Pause Young (Normal) (G1 Evacuation Pause)` is a young evacuation pause in text. This recording's young events say `G1 Humongous Allocation` instead, because the allocations were 1 MB arrays. Same collector family, different cause string, different program. Read the cause that is on the event you have.
+
+JMC, when you do run it, reads a file of those events. It does not attach by magic to a pid unless you ask it to. This lesson only shows the file path through `jfr print`, then deletes the file.
+
+<SpecVsImpl>
+<Spec>
+
+`ProcessHandle.current()` is the current process. `System.getProperty("java.home")` is the current JVM's install path. A new array of `byte` is initialized to the default value, zero. Those are language and API contracts. They do not mention `jcmd`.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21.0.11)">
+
+`jcmd`, `jps`, `jstat`, `jinfo`, and `jfr` are programs shipped in this JDK's `bin`. The sentences `garbage-first heap`, `Impact: Low`, `maxsize=250MB`, `G1 Humongous Allocation`, and `G1 Compaction Pause` are this JDK's. JMC is not in that `bin`. The flag line and the heap address are this process's, and they move.
+
+</Impl>
+</SpecVsImpl>
+
+<Recap>
+
+- Version, flags, heap, counters, and process list are five different questions.
+- A GC event has a `name` and a `cause`. This recording's causes are not the trace lesson's `G1 Evacuation Pause`.
+- JMC reads a recording file. The specification does not mention it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The pages we captured, and the pages we did not">
+
+The help text we have is short, and it is enough to see how `jcmd` wants to be talked to.
+
+You pass a pid, then a command. `help` with no extra argument lists commands. `help VM.version` prints that command's page: a one-line description, an impact, and a syntax line with no options. `help GC.heap_info` has the same shape, with impact Medium. `VM.version` and `GC.heap_info`, when run, take no further arguments in this snapshot. `VM.flags` was run with no arguments and printed the current flags. The help page for `VM.flags` itself is not in the snapshot. The name is. The output is.
+
+For JFR, the captured evidence is the run, not the long help page. We passed `name=shelf` to start, check, and stop. We passed `filename` to stop. The start reply announced a default `maxsize=250MB` because we did not pass a limit. The check reply said the recording was running and repeated that max size. The stop reply reported bytes written. `jfr print --events jdk.JVMInformation,jdk.GarbageCollection` selected two event types by name. Other event types were in the file. We did not print them. `JFR.view` is in the help-name list. We did not run it, so we do not show a view.
+
+`jstat -gc` with a pid and no interval printed one sample and returned. That is the command we ran. A repeating sample, the `500 4` form in the GC-logs lesson, is a different command line and a different snapshot.
+
+This is JDK 21.0.11. The tool's wording, the default max size on `JFR.start`, and the event field names are HotSpot's at this version. A later JDK can add a command or rename a cause. The way you find out is `jcmd <pid> help` on that JDK, which is why the first thing this program printed was the help list.
+
+<Preview to="production/jvm-production-troubleshooting/jvm-monitoring">
+
+Flight recording in production, and the desktop application that opens the file, are taught there. This lesson stops at a short recording and two event types, printed as text.
+
+</Preview>
+
+<Recap>
+
+- `help` lists commands. `help VM.version` prints one page. We ran the commands whose output is in the snapshot.
+- `name=shelf` and `filename` on stop are the JFR arguments we passed. The 250 MB max size is the start reply's default for this run.
+- `JFR.view` is a name in the help list. It has no output here.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What you pay, and what a tool will not tell you">
+
+`VM.version` is graded Low by its own help, and `GC.heap_info` is graded Medium. That is the tool warning you that a heap report is a heavier question than a version string. The recording is heavier again: it ran while twenty 1 MB arrays were allocated, and the file it wrote was a few hundred kilobytes in this run. The start reply's `maxsize=250MB` is a cap it announced, not a measurement that we used 250 MB.
+
+The tools do not restart the process, and they do not change the checkout's answer. They also do not explain a pause you have not read. A `duration` field of `1.82 ms` on one `G1New` event is that event, in this recording. It is not Rahul's slow request. The trace lesson said the same thing about `0.278ms` on a young-pause line. A tool output is one sample. The incident is a different process.
+
+`jstat` with `YGC` at 0 is the sharp form of that limit. A quiet sample is a true report of a quiet moment. It is a bad report of the checkout loop that was allocating slips as fast as it could. You pick the moment, and you read the column.
+
+Attaching at all requires that the tool and the process agree. Building the path from `java.home` is how this program keeps them in the same JDK. Filtering `jps` is how the snapshot stays about this process. On the bastion you will not filter other JVMs out. You will read the class name so you attach to the checkout and not to `jps` itself.
+
+<Recap>
+
+- Help grades version as Low and heap info as Medium. A recording writes a file and has a cap.
+- A duration in an event is that event. A zero `YGC` is that sample.
+- The tool binary and the process need to be the same JDK. `java.home` is how this program guarantees it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="The set you keep on the bastion">
+
+When a Bookshelf JVM is already up, Rahul's first commands are the ones this lesson ran, from that process's own `bin`:
+
+1. `jps -l`, and read the class name, so the pid is the checkout.
+2. `jcmd <pid> VM.version`, and check it is the JDK you think you deployed.
+3. `jcmd <pid> VM.flags` or `jinfo -flags <pid>`, and find the heap and the collector you actually set.
+4. `jcmd <pid> GC.heap_info` and `jstat -gc <pid>`, and read them as one sample.
+5. If you need the story over a few seconds, `jcmd <pid> JFR.start name=…`, then later `JFR.stop` with a filename, and open the file. `jfr print` is the text view. JMC is the desktop view, in the production module.
+
+You do not set a new heap size from any of these outputs. You do not recite a pause from a single `duration` field. You take the output back to the log lessons and the trace lesson, and you compare cause strings.
+
+### Check your understanding
+
+<Quiz
+  id="tools-home"
+  options={[
+    { text: "The jcmd next to the java.home of the process you are asking, aimed at that process's pid.", correct: true, why: "SameJdkTools builds the path from System.getProperty(\"java.home\") and ProcessHandle.current().pid(). VM.version then prints 21.0.11, the JDK that was running." },
+    { text: "Whichever jcmd appears first on PATH. The JDK version does not matter.", why: "PATH can point at a different JDK than the process. This lesson launches the tool from the process's own java.home so the version and the process match." },
+    { text: "jcmd with no pid. It always attaches to the only JVM on the machine.", why: "The commands we ran take a pid. jps is the program that lists JVMs, and in this snapshot it saw more than one: SameJdkTools and jps itself." }
+  ]}
+>
+
+Which `jcmd` do you run against the JDK 21 checkout?
+
+</Quiz>
+
+<Quiz
+  id="tools-recording"
+  options={[
+    { text: "JFR.check says the recording name=shelf is running. JFR.stop writes the file. jfr print shows JVMInformation and GarbageCollection events.", correct: true, why: "That is the order and the text in the ShortRecording snapshot. The start reply also announced maxsize=250MB as a default." },
+    { text: "JFR.start prints the garbage-collection events directly to the terminal, one pause per line.", why: "The start reply announces the recording. The events appear later, when jfr print reads the file JFR.stop wrote." },
+    { text: "The snapshot includes a JMC window listing the same events.", why: "jmc is not in this JDK's bin. The program deletes the file after printing. There is no screenshot." }
+  ]}
+>
+
+What did the recording run actually show?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How do you inspect a JVM that is already running, without restarting it?" level="Mid" followUp="Why not the jcmd that happens to be on PATH?">
+
+Use the tools in that process's own JDK: `java.home/bin`. `jps -l` finds the pid by class name. `jcmd <pid> VM.version` confirms the JDK. `VM.flags` or `jinfo -flags` shows the flags, including `MaxHeapSize` and the collector. `GC.heap_info` and `jstat -gc` show the heap and the counters as one sample. `JFR.start` and `JFR.stop` take a short recording; `jfr print` shows events as text. JDK Mission Control is the desktop application that opens the file, and it is not one of the `bin` tools this JDK shipped.
+
+The follow-up: `PATH` can resolve `java` and `jcmd` to a different install than the process. This lesson's `VM.version` printed 21.0.11 because the binary was taken from the process that was running.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="A JFR garbage-collection event says duration 1.82 ms and cause G1 Humongous Allocation. What do you know?" level="Senior" followUp="What would you refuse to tell the incident channel?">
+
+You know this recording contains an event with that name, that cause, and that duration, on this run. You know the program had allocated 1 MB arrays on a 32 MB heap, and that other events in the same print include `G1Old` with the same humongous cause and a `G1Full` whose cause is `G1 Compaction Pause`. You know the print was not sorted by `gcId`. You know `jdk.JVMInformation` in the same file reports the flags `-Xmx32m -Xms32m -XX:+UseG1GC` and JDK 21.0.11.
+
+The follow-up: you refuse to tell the channel that Bookshelf's checkout pause is 1.82 ms, or that every young collection is caused by humongous allocation. The trace lesson's pauses said `G1 Evacuation Pause` and had their own times. A cause string belongs to the event that carries it.
+
+</InterviewQuestion>
+
+### Practice
+
+<TraceThisLine code={`Path bin = Path.of(System.getProperty("java.home"), "bin");`}>
+
+`System.getProperty("java.home")` reads the current JVM's install directory. `Path.of` appends `bin`. The next line of the real program resolves a tool name under that directory and starts it with `ProcessBuilder`, passing the current pid as text.
+
+From the moment the tool runs, the answer is the tool's stdout. For `jcmd <pid> VM.version` that stdout is the `OpenJDK 64-Bit Server VM version 21.0.11` block. For `GC.heap_info` it is the `garbage-first heap` block. The Java method does not compute those sentences. It copies them, with the pid replaced by `<pid>`.
+
+If `java.home` were a JDK 17 install, the binary would be that install's tool. This process's `java.home` is the JDK 21 that printed 21.0.11.
+
+</TraceThisLine>
+
+<Exercise title="Find our two flags in the VM.flags line">
+
+In the `SameJdkTools` snapshot, find the flag that records `-Xmx64m` and the flag that records `-XX:+UseG1GC`. Check the arithmetic. Then say which other command printed the same flag line.
+
+<Hint n={1}>64 megabytes in bytes is 64 times 1024 times 1024. G1 appears as a boolean flag that starts with +Use.</Hint>
+
+<Hint n={2}>jinfo's section is headed VM Flags. Compare that line with the jcmd VM.flags line in the same snapshot.</Hint>
+
+<Solution>
+
+`MaxHeapSize=67108864`, because 64 × 1024 × 1024 = 67108864. `+UseG1GC` is the collector flag.
+
+`jinfo -flags` printed the same flag list under `VM Flags:` in this run. `InitialHeapSize=67108864` is also present. We did not pass `-Xms`. It is HotSpot's value on this run.
+
+</Solution>
+
+</Exercise>
+
+<Summary>
+
+- The tools this JDK's `bin` contains, and that we ran, are `jcmd`, `jps`, `jstat`, `jinfo`, and `jfr`. The path is `java.home/bin`, aimed at this process's pid. `VM.version` printed 21.0.11.
+- Help kept eight command names. The pages we captured grade `VM.version` as Low and `GC.heap_info` as Medium. `VM.flags` and `jinfo -flags` both showed `MaxHeapSize=67108864` and `+UseG1GC`. `GC.heap_info` said `garbage-first heap` and `total 65536K`. `jstat -gc` sampled once, with `YGC` at 0. `jps -l` showed this class and `jps` itself.
+- A recording named `shelf` was started, checked, and stopped to a file. `jfr print` showed `jdk.JVMInformation` and `jdk.GarbageCollection` events, including causes `G1 Humongous Allocation` and `G1 Compaction Pause`. The file was deleted. JMC was not run. That desktop application, and production recording, are <LessonLink to="production/jvm-production-troubleshooting/jvm-monitoring" />.
+
+</Summary>
+
+This sits on the GC-logs lesson, which already used `jstat` and `jcmd GC.heap_info` on a busier process, and on <LessonLink to="jvm/putting-it-together/trace-a-full-program-run" />, which is the startup-log version of the same questions. The G1 lesson is where `garbage-first`, humongous allocation, and a compaction pause are explained. The module review is <LessonLink to="jvm/putting-it-together/module-review-interview-questions" />.
+
+</Layer>

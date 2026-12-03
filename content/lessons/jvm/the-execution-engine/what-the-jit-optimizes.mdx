@@ -1,0 +1,545 @@
+<Layer n={1} title="The receipt is right. The class file does a lot of extra walking">
+
+<Scenario title="Priya's line total, written as three small jobs">
+
+Priya prices one line on the Bookshelf floor. The price of a copy is 40. She could have written `copies * 40` in `main`. She didn't. She wrote a method `unit` that multiplies, and a method `line` that calls `unit`, because the next person to read the code should see a line total and a unit price as two ideas.
+
+She also builds a tiny `Point` for the shelf coordinate of that line, reads the two numbers, and never stores the point anywhere. A stock-count method locks that kind of point while it bumps a counter, even though the point was born inside the method and no other thread has a name for it. A packing loop adds 40, once per copy, and the bytecode tests the end of the loop on every trip.
+
+The class file spells every one of those steps out. The receipt still has to come out right.
+
+</Scenario>
+
+You already know the split. The interpreter performs each bytecode. The previous lesson showed HotSpot compiling methods that run often, and the small integers on a `-XX:+PrintCompilation` line are the compilation levels. This lesson asks the next question. The class file says "call this, allocate that, enter this monitor, test this loop." The result the language asks for is an `int`. Is a JVM allowed to do less work than the class file writes down, and can we catch *this* JDK doing it?
+
+<ThinkFirst answer={<>
+The specification requires the result of the instructions. It does not require a separate call at run time if the JVM can still produce that result. JVMS §1.2 says the machine "is not inherently interpreted, but can just as well be implemented by compiling its instruction set to that of a silicon CPU." HotSpot's compilation log can name the call it folded in. That log is what we are about to read. The class file itself stays as <code>javac</code> wrote it.
+</>}>
+
+`line` returns whatever `unit` returns. While the program is running, does a call from `line` to `unit` still have to happen?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="Copy the short recipe onto the card">
+
+<Analogy
+  title="A one-line recipe, a box, and a shortcut card"
+  breaks={<>The clerk's hand is not a stack slot, and it is not a heap. When the log later says the allocation was eliminated, it does not name a register and it does not say "stack." Throwing away the shortcut card is also stricter than it sounds: one compiled version of a method can be marked so it is no longer entered, while the bytecode stays where it was and the numeric result stays the result the loop actually computes.</>}
+>
+
+Priya's `unit` is one multiplication. A clerk who walks to another card, reads `copies * 40`, and walks back, has done the call. A clerk who copies that one line onto the caller's card, and then multiplies, has done the same arithmetic without the walk.
+
+The `Point` is a small box with two numbers in it. If nobody else will ever be handed the box, the clerk can keep the two numbers in his hand and skip building the box. If he has to hand the box to someone, or put it on a shelf others can see, the box has to exist.
+
+The shortcut card is a guess. It was written while every trip through the loop kept going. When the loop finally ends, that guess is wrong for the exit. The clerk bins that card and finishes the job from the original list of steps. The total on the receipt does not change because a card was binned.
+
+</Analogy>
+
+<Fidelity level="model" /> The card, the box, and the hand are a picture. The mechanism is the logs in the later sections: a phrase that a call was inlined, a log element that an allocation was eliminated, a lock element whose kind is `NonEscObj`, and a trap whose reason is `unstable_if`.
+
+Three words, earned by that picture, before we open a log:
+
+- **Inlining** is compiling a call so the callee's work sits in the caller. The call bytecode can still be in the class file.
+- **Escape** is whether a reference can be seen outside the method that created it. Stored in a static field, or returned, it can. Read and dropped, it cannot.
+- **Deoptimization** is a compiled version of a method being set aside at run time, because a guess that version made no longer holds, and the JVM continuing in a way that still produces the instruction results.
+
+<Recap>
+
+- The class file lists the calls, the allocations, the lock, and the loop test.
+- The result can stay right while a JVM does less walking than that list.
+- Inlining, escape, and deoptimization are the three names. The logs have to earn each one.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What Priya can run, and what the logs actually say">
+
+Two runs first, because they are the ones you can check with your eyes before any XML.
+
+`InlineShelf` is the line total. `line` calls `unit`. `main` calls `line` 200,000 times with `i & 7`, so the low three bits cycle through 0, 1, 2, 3, 4, 5, 6, 7. Each value appears 25,000 times. The sum of one cycle of unit prices is `(0+1+2+3+4+5+6+7) × 40 = 28 × 40 = 1,120`, and `1,120 × 25,000 = 28,000,000`. The interpreter lesson used that same sum. The flags `-XX:+UnlockDiagnosticVMOptions -XX:+PrintCompilation -XX:+PrintInlining` ask HotSpot to print a line when it compiles a method, and to print inlining decisions with it. Compile ids and timestamps move between runs. Read the method names, the phrases, and the final number.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/InlineShelf.java" output />
+
+On this run the last line is `28000000`. Among the log lines:
+
+- `@ 1   InlineShelf::unit (5 bytes)   inline`
+- `@ 1   InlineShelf::unit (5 bytes)   inline (hot)`
+- a level-3 line for `InlineShelf::line` that is later marked `made not entrant`
+- a level-4 line for `InlineShelf::line`
+- under `InlineShelf::main`, `@ 15   InlineShelf::line (5 bytes)   inline`, and a further-indented `@ 1   InlineShelf::unit (5 bytes)   inline`
+
+The `(hot)` note is not stamped with a compile id of its own. The run that printed it also compiled `line` at level 4. Hold that. The bytecode in the next section says what `@ 1` and `@ 15` are.
+
+The second run is the point. `localSum` allocates a `Point`, reads `sum()`, and does not store the reference. `storedSum` writes it to the static `kept`. `returned` hands it back to the caller, which then calls `sum()`. Each method is warmed with 200,000 calls, then measured: one million `localSum` calls, and 100,000 each of the other two. The counter is `com.sun.management.ThreadMXBean.getCurrentThreadAllocatedBytes`, a JDK-specific API. The program starts a fresh JVM twice, once with `-XX:+DoEscapeAnalysis` and once with `-XX:-DoEscapeAnalysis`.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/PointBytes.java" output />
+
+Both lines report `checksum=78300000`. The byte counts do not match each other:
+
+- with escape analysis, `local=0`, `stored=2400000`, `returned=2400000`
+- without it, `local=24000000`, and `stored` and `returned` are again `2400000`
+
+`24,000,000 ÷ 1,000,000 = 24`, and `2,400,000 ÷ 100,000 = 24`. In this run the counter moved by 24 bytes per measured call, or by 0 for `localSum` when escape analysis was on. The counter does not print the word `Point`. The only `new` in those three methods is the `Point`. These byte counts depend on the methods having been compiled before the measured window. The checksum does not. It is the same arithmetic as the line total, counted across every call the program makes:
+
+- `localSum`: 1,200,000 calls (200,000 warm-up plus 1,000,000 measured). `1,200,000 / 8 = 150,000` cycles of `(0+…+7) + 40×8 = 348`. `150,000 × 348 = 52,200,000`.
+- `storedSum` and `returned`: 300,000 calls each. `37,500 × 348 = 13,050,000`, twice, is 26,100,000.
+- `52,200,000 + 26,100,000 = 78,300,000`, which is the checksum on both lines.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> The phrases `inline`, `inline (hot)`, and `made not entrant`, and the allocation counter, are HotSpot's. The checksum is the arithmetic of the methods.
+
+<Recap>
+
+- `InlineShelf` prints 28,000,000, and the log names `unit` at `@ 1` with `inline` and with `inline (hot)`.
+- `main`'s log names `line` at `@ 15`, with `unit` indented under it.
+- The `Point` counter reports 0 bytes for the method that keeps the reference, and 2,400,000 bytes for the method that stores it and the method that returns it, with escape analysis on. With it off, the kept reference reports 24,000,000. The checksum is 78,300,000 either way.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="The switches HotSpot actually has">
+
+The byte counts moved when one flag flipped. That flag is not a guess. `-XX:+PrintFlagsFinal` prints HotSpot's flags. This run keeps six lines.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/JitSwitches.java" output />
+
+Read the names and the `{default}` marker:
+
+- `DoEscapeAnalysis`, `EliminateAllocations`, `EliminateLocks`, and `EliminateNestedLocks` are `true`, and each line says `{C2 product}`.
+- `LoopUnrollLimit` is 60 and `LoopUnrollMin` is 4, also C2 flags, also `{default}`.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> Those six lines are this JVM's flag dump. The specification does not mention them. `{C2 product}` means they belong to HotSpot's second compiler, the one the previous lesson called C2. A default of `true` means this build starts with them on. It does not, by itself, mean a particular method in Priya's program took that path. The logs in the next section are the evidence for the methods we ran.
+
+`PrintInlining` is how `InlineShelf` printed `inline (hot)`. It is a diagnostic flag, which is why the command also passes `-XX:+UnlockDiagnosticVMOptions`. The allocation and lock evidence is a different channel. HotSpot can write a compilation log with `-XX:+LogCompilation`. That log is a file, and it is complete when that JVM exits, so `PointElim`, `LockPoint`, and `LoopChecks` each start a child JVM with the flags, wait until the child exits, and then print the task whose method name matches. The child line in the output is the program saying which flags it used. The XML under it is copied out of the log, not rewritten.
+
+Two artifacts sit side by side for the rest of the lesson. `javap` is the class file. The compilation log is one JVM's account of a compilation. Compile ids, type ids, and stamps move. The method name, the klass name, and the element names are the parts to match.
+
+<Recap>
+
+- Escape analysis, allocation elimination, and lock elimination are C2 flags, and on this JDK they default to on.
+- Loop unroll limits are also C2 flags. A flag value is not yet a claim that one of our loops was unrolled.
+- `javap` shows the class file. `PrintInlining` and the compilation log show what one compilation did with it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Match each log phrase to a bytecode offset">
+
+**The call at offset 1.**
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/InlineShelf.java" method="static int line" />
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/InlineShelf.java" method="static int unit" />
+
+`line` is five bytes: `iload_0`, `invokestatic` of `unit`, `ireturn`. The log's `(5 bytes)` on `line` is that length. `unit` is also five bytes: `iload_0`, `bipush 40`, `imul`, `ireturn`.
+
+**Step 1. `invokestatic` at offset 1 of `line`.**
+
+- **What.** The caller loads `copies` and calls `unit`.
+- **Why.** That is the source `return unit(copies)`.
+- **What changed.** In the class file, nothing. Offset 1 is still `invokestatic`.
+- **Notice.** The inlining notes say `@ 1` and name `InlineShelf::unit`. `@ 1` is this offset.
+
+**Step 2. The same call, named twice.**
+
+- **What.** One note ends in `inline`. A later note for `@ 1` and `InlineShelf::unit` ends in `inline (hot)`.
+- **Why.** Printing the decision is what `-XX:+PrintInlining` is for. The two phrases are both in this run.
+- **What changed.** A level-3 compilation line for `InlineShelf::line` gains the words `made not entrant`. A level-4 line for `InlineShelf::line` is also present. The `(hot)` note itself has no compile id.
+- **Notice.** `made not entrant` on that line does not name a reason. The trap that *does* name a reason is `LoopExit`, later in this section. Do not borrow its reason for this line.
+
+**Step 3. `main` calls `line` at offset 15.**
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/InlineShelf.java" method="public static void main" />
+
+Offset 4 is `iload_2`, the start of the loop test, and the log's `%` lines for `main` say `@ 4`. Offset 15 is `invokestatic` of `line`. The log's `@ 15` names `InlineShelf::line` and says `inline`. Under it, indented further, `@ 1` names `unit` and says `inline`. That is the second example of the same idea: the caller `main` got `line`, and `line`'s call to `unit` is listed inside that decision. `main` is 34 bytes; `return` sits at offset 33.
+
+<WhatIf q="the earlier compilation of line is the one you remember?">
+
+The level-3 line is still in the log, and it is marked `made not entrant` once a later compilation of `line` exists. The phrase is the same one the interpreter lesson saw on `total`. This log still does not say why. A phrase with no reason is a phrase with no reason.
+
+</WhatIf>
+
+**The point that stays, and the point that leaves.**
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/PointElim.java" method="static int localSum" />
+
+`localSum` is the same shape as `PointBytes.localSum`: `new`, `invokespecial` of the constructor at offset 10, `astore_1`, `invokevirtual` of `sum` at offset 15, `ireturn`. The class file allocates. The counter said 0 for the million measured calls when escape analysis was on.
+
+`PointElim` is that method alone, 200,000 calls. `200,000 / 8 × 348 = 8,700,000`. The child JVM runs with diagnostic options, background compilation off, and a compilation log. After the child exits, the parent prints the task whose method is `PointElim localSum` and which contains `eliminate_allocation`.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/PointElim.java" output />
+
+This run's task, read by matching ids inside it:
+
+- **What.** The header names `method='PointElim localSum (I)I'` and `bytes='19'`. `ireturn` in `javap` is at offset 18, so the method is 19 bytes.
+- **Why.** This is the compilation whose body we asked the program to print.
+- **What changed.** Inside the task, klass id `1391` is named `PointElim$Point`. `<eliminate_allocation type='1391'>` uses that same id. Method id `1389` is named `localSum`. The `<jvms>` line under the allocation element says `method='1389'`.
+- **Notice.** Those ids are this run's ids. The habit is to match them inside one task. The constructor is logged as `&lt;init&gt;`, which is XML for `<init>`, and a line `<inline_success reason='inline (hot)'/>` follows that method line, the `Object` constructor, and `sum`. The task header does not print the word C2. The source that writes `eliminate_allocation` is C2's, and we read it in layer 8.
+
+The counter and this element are two runs of the same shape of method. The counter said 0 bytes in the measured window. The log element says this compilation eliminated an allocation whose type id is the `Point`. Together they are the evidence. Neither line says the object was moved to the stack.
+
+`storedSum` in `PointBytes` has a `putstatic` of `kept` before `sum`. `returned` ends in `areturn`. With escape analysis on, both still reported 2,400,000 bytes. The reference left the method, and the counter kept moving.
+
+<WhatIf q="the Point is stored, or returned?">
+
+The flag `-XX:+DoEscapeAnalysis` does not change `stored` or `returned` in this run. Both stay at 2,400,000, which is 24 bytes times 100,000 calls. `local` is the column that goes to 0. Escape analysis is allowed to give up when the reference is kept.
+
+</WhatIf>
+
+**The lock on a point nobody else can see.**
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/LockPoint.java" cls="LockPoint$Point" method="synchronized int bump" />
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/LockPoint.java" method="static int local" />
+
+`bump` is printed as `synchronized int bump()`. The body is `getfield`, `iconst_1`, `iadd`, `putfield`, `getfield`, `ireturn`. There is no `monitorenter` and no `monitorexit` in that body. `local` allocates the point and calls `bump` with `invokevirtual` at offset 13.
+
+The loop calls `local` 200,000 times. `bump` returns the field after adding 1, and the field started as `i & 7`, so the returned values cycle through 1, 2, 3, 4, 5, 6, 7, 8. One cycle sums to 36. `200,000 / 8 × 36 = 900,000`.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/LockPoint.java" output />
+
+This run prints `900000`, then one task for `LockPoint local`. Inside it, method id `1389` is `local`, klass id `1391` is `LockPoint$Point`, and method id `1393` is `bump` with `flags='32'`. An `<inline_success reason='inline (hot)'/>` follows the constructor and follows `bump`. Then:
+
+- `<eliminate_lock ... class='lock' kind='NonEscObj' ...>` with `<jvms bci='-1' method='1393'/>` and `<jvms bci='13' method='1389'/>`
+- `<eliminate_lock ... class='unlock' kind='NonEscObj' ...>`
+
+`bci='13'` on method `1389` is offset 13 of `local`, the `invokevirtual` of `bump`. The log also records `bci='-1'` on `bump` and does not translate `-1` into a sentence. `kind='NonEscObj'` is the phrase this lesson uses for the lock. The element is the log saying the lock and the unlock were eliminated on this compilation. The result is still 900,000.
+
+**The loop, still in the class file.**
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/LoopChecks.java" method="static int sum" />
+
+`sum` walks an `int[]`. Offset 6 is `arraylength`. Offset 7 is `if_icmpge`. Offset 13 is `iaload`. Offset 19 is `goto 4`. The loop is still there. `main` fills `0..7` and calls `sum` 100,000 times. `0+1+…+7 = 28`, and `28 × 100,000 = 2,800,000`.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/LoopChecks.java" output />
+
+This run prints `2800000` and two tasks for `LoopChecks sum`.
+
+The task whose header has no `level` attribute records uncommon traps:
+
+- `bci='6' reason='null_check'`
+- `bci='7' reason='predicate'`, `reason='profile_predicate'`, and `reason='loop_limit_check'`
+- `bci='13' reason='range_check' action='make_not_entrant' comment='range_check'`
+
+The task marked `level='3'` contains `<phase name='rangeCheckElimination'`.
+
+These elements sit in the compilation log. They are the compiler recording traps and a phase name while it compiles `sum`. They are not a trace that a trap fired on this run. The printed total is the full sum, 2,800,000. The log does not contain the word `unroll`. `LoopUnrollLimit` and `LoopUnrollMin` from the flag dump stay flags. This lesson does not claim a number of checks removed, and it does not claim the loop was unrolled.
+
+**The trap that did fire.**
+
+<Bytecode src="jvm/the-execution-engine/what-the-jit-optimizes/LoopExit.java" method="static int total" />
+
+`total` adds 40, `copies` times. Offset 4 is `iload_2`, the loop index. Offset 6 is `if_icmpge`. `100,000 × 40 = 4,000,000`. This run turns tiered compilation off (`-XX:-TieredCompilation`) and uses `-Xbatch`, so the PrintCompilation lines do not carry the level numbers from the previous lesson. `-XX:+TraceDeoptimization` prints a trap when one happens.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/LoopExit.java" output />
+
+- **What.** A line compiles `LoopExit::total` with `%` and `@ 4`. Another line compiles `total` without `%`. Then a line begins `UNCOMMON TRAP`, names `LoopExit.total`, says `bci=6`, `reason=unstable_if`, and `action=reinterpret`. A virtual frame line says `if_icmpge @ bci=6`. The `%` line for `total @ 4` is then marked `made not entrant`. The last line is `4000000`.
+- **Why.** Offset 6 is the `if_icmpge` that leaves the loop. The trap names that bytecode.
+- **What changed.** The compilation that was marked with `%` and `@ 4` is marked `made not entrant`. The other compilation line for `total` is earlier in the log and does not gain that phrase. The program still prints 4,000,000.
+- **Notice.** `pc=`, `thread=`, and the compile id move between runs. `unstable_if` and `if_icmpge @ bci=6` are the stable words. This log does not show a new compilation line after the trap. It shows the trap, the `made not entrant` mark, and the result.
+
+<Recap>
+
+- `@ 1` in the inlining log is `invokestatic` of `unit`. `@ 15` in `main` is `invokestatic` of `line`. The class file still has both calls. The sum is 28,000,000.
+- `eliminate_allocation`'s type id matches `PointElim$Point` in that same task, and the `<jvms>` method id matches `localSum`. The counter reported 0 bytes for that shape of method when escape analysis was on, and 24 bytes per call for a `Point` that was stored or returned.
+- `eliminate_lock` says `kind='NonEscObj'` for a lock and an unlock, on a compilation of `local` that inlined `bump`. `javap` shows `synchronized` on `bump` and no `monitorenter` in the body. The sum is 900,000.
+- `sum`'s bytecode still has the loop and the `iaload`. The compilation log records `loop_limit_check` at the `if_icmpge` and `range_check` at the `iaload`, and a level-3 phase named `rangeCheckElimination`. It does not say the loop was unrolled.
+- `LoopExit` fires an uncommon trap with `reason=unstable_if` at `if_icmpge`, marks the `%` compilation `made not entrant`, and prints 4,000,000.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Which Java mechanisms the optimizer is looking at">
+
+The logs are about ordinary Java, not a private instruction set.
+
+**A call.** `line` uses `invokestatic` because `unit` is static. `local` uses `invokevirtual` because `bump` and `sum` are instance methods. Inlining, in the logs above, is a compilation decision about those invokes. The invoke instructions remain in the class file you read above.
+
+**A reference that escapes.** In `localSum` the reference is stored in a local and used for one call. In `storedSum` the bytecode is `putstatic` of `kept`. In `returned` the bytecode is `areturn`. The language difference is whether any other code can still name that object after the method returns. The counter followed that difference: the `putstatic` method and the `areturn` method still recorded 2,400,000 bytes with escape analysis on.
+
+**A synchronized method.** JVMS §2.11.10 says method-level synchronization is performed as part of method invocation and return. A synchronized method is distinguished by the `ACC_SYNCHRONIZED` flag, which the method invocation instructions check. When the flag is set, the executing thread enters a monitor, invokes the method, and exits the monitor whether the invocation completes normally or abruptly. JVMS §4.6 gives `ACC_SYNCHRONIZED` the value `0x0020`, which is 32. The log's `bump` line says `flags='32'`, and `javap` prints the word `synchronized` on the method. The body we captured has no `monitorenter`. That is the flag doing the locking, not a missing lock. The compilation log then records `eliminate_lock` with `kind='NonEscObj'` for that call. `NonEscObj` is this log's way of saying the locked object does not escape. A lock on an object that other threads can reach is a different program, and this run did not log one.
+
+**A loop that is still an `if`.** `if_icmpge` and `goto` are the loop. `iaload` is the array read, and it implies a range check in the instruction's own rules: the index has to be legal or the instruction throws. The compilation log records traps at those bytecodes. Recording a trap during compilation is the compiler describing a path in the compiled code. `LoopExit` is the run where a trap with `reason=unstable_if` actually printed while the program was running, at the `if_icmpge` that ends the loop.
+
+<Mistake title="The class file lost the call, or the object moved onto the stack">
+
+`javap` of `line` still shows `invokestatic` at offset 1 after a log that says `inline`. `javap` of `localSum` still shows `new`. The elimination element and the 0-byte counter are about a compilation and a measured window. They do not edit the class file, and they do not print a stack address.
+
+</Mistake>
+
+<Recap>
+
+- Inlining in these logs is about `invokestatic` and `invokevirtual` that `javap` still shows.
+- A `putstatic` or an `areturn` is the reference leaving. The counter kept those bytes.
+- A synchronized method locks with `ACC_SYNCHRONIZED`. This run's log eliminates a lock it marks `NonEscObj`.
+- A loop is still `if_icmpge` and `goto`. A trap recorded in a compilation log and a trap printed at run time are different artifacts.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="What the specification fixes, and what this JVM logged">
+
+<SpecVsImpl>
+<Spec source={{ label: "JVMS (Java SE 21) §1.2 and Chapter 2 introduction", url: "https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-1.html#jvms-1.2" }}>
+
+JVMS §1.2 says the Java Virtual Machine "is not inherently interpreted, but can just as well be implemented by compiling its instruction set to that of a silicon CPU."
+
+Chapter 2 then leaves the room the logs are standing in. After saying you implement the machine by reading the class file format and correctly performing the operations specified there, it says: "For example, the memory layout of run-time data areas, the garbage-collection algorithm used, and any internal optimization of the Java Virtual Machine instructions (for example, translating them into machine code) are left to the discretion of the implementor."
+
+The operations still have their results. `imul` still multiplies. `new` still means a new object with default fields, unless an optimization preserves every use of those fields. A synchronized method still means mutual exclusion for as long as the monitor is held. An `iaload` of a bad index still throws. The specification does not promise a call boundary, a heap allocation you can count, or a particular lock instruction, when an implementation can keep those results.
+
+</Spec>
+<Impl version="HotSpot (OpenJDK 21.0.11)" source={{ label: "Runs in this lesson, JDK 21.0.11 Homebrew", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/opto/macro.cpp#L1047-L1060" }}>
+
+On this JDK the class files still contain the invokes, the `new`, the `ACC_SYNCHRONIZED` method, and the loop. The compilation logs add an account that the specification does not require:
+
+- `PrintInlining` printed `inline` and `inline (hot)` for `unit` at `@ 1`.
+- The compilation log printed `eliminate_allocation` for `PointElim$Point` inside the `localSum` task, and the allocation counter reported 0 bytes for that shape of method with `-XX:+DoEscapeAnalysis`, against 24,000,000 with the flag off.
+- The same log printed `eliminate_lock` with `kind='NonEscObj'` for `LockPoint local`.
+- One compilation of `LoopChecks sum` recorded `range_check` at the `iaload` and `loop_limit_check` at the `if_icmpge`. A level-3 compilation of the same method recorded a phase named `rangeCheckElimination`.
+- `TraceDeoptimization` printed `UNCOMMON TRAP` with `reason=unstable_if` at `bci=6` of `LoopExit.total`, the virtual frame named `if_icmpge`, and the `%` compilation was marked `made not entrant`. The printed total stayed 4,000,000.
+
+The compiled code lives in the code cache, which the interpreter lesson already placed the bytecode interpreter in as well. `made not entrant` is this JVM saying that compiled version is no longer the one to enter. The bytecode of the method is still the class's bytecode.
+
+</Impl>
+</SpecVsImpl>
+
+<Fidelity level="spec" /> The quoted sentences are the specification. <Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> Every log phrase and byte count above is from the JDK 21.0.11 runs in this lesson. Another JVM can decline all of it and still be a JVM, as long as the instruction results hold.
+
+<Recap>
+
+- The specification allows compiling the instruction set, and it leaves internal optimization to the implementor.
+- The class files in this lesson still show the calls, the `new`, the synchronized method, and the loops.
+- HotSpot's logs, on these runs, name inlining, an eliminated allocation, an eliminated lock of kind `NonEscObj`, recorded loop traps, and one trap that fired.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The phrases, in HotSpot's own files">
+
+The strings in the logs are not nicknames we made up. They are written by the OpenJDK tag `jdk-21.0.11-ga`. The quotes below are actual source, trimmed to the lines that produce the words this lesson's logs contain.
+
+**`inline (hot)`.** In `src/hotspot/share/opto/bytecodeInfo.cpp`, when C2's `InlineTree::ok_to_inline` has decided the call can be inlined and no more specific message was set, it sets that message and prints it:
+
+```cpp
+  if (success) {
+    // Inline!
+    if (msg() == nullptr) {
+      set_msg("inline (hot)");
+    }
+    print_inlining(callee_method, caller_bci, caller_method, true /* success */);
+```
+
+That is the `(hot)` on `InlineShelf::unit`, and the `<inline_success reason='inline (hot)'/>` lines inside the `localSum` and `LockPoint local` tasks. The file is under `opto/`, which is C2. The `InlineShelf` log also has a note that says `inline` without `(hot)`, still at `@ 1` for `unit`. This method is the one that adds `(hot)`.
+
+**`eliminate_allocation`.** In `src/hotspot/share/opto/macro.cpp` the comment on the worker is "Do scalar replacement." The log element is written only after `scalar_replacement` returns true:
+
+```cpp
+  if (!scalar_replacement(alloc, safepoints)) {
+    return false;
+  }
+
+  CompileLog* log = C->log();
+  if (log != nullptr) {
+    log->head("eliminate_allocation type='%d'",
+              log->identify(tklass->exact_klass()));
+    JVMState* p = alloc->jvms();
+    while (p != nullptr) {
+      log->elem("jvms bci='%d' method='%d'", p->bci(), log->identify(p->method()));
+      p = p->caller();
+    }
+    log->tail("eliminate_allocation");
+  }
+```
+
+`type='%d'` is why our task's `type='1391'` had to be matched to a `<klass id='1391' ... name='PointElim$Point'>` in the same task. The `<jvms method='...'>` line is this loop. The comment calls the transformation scalar replacement: the allocation is eliminated after the fields have been treated as separate values. The function does not say "allocate the object on the stack." Our log does not name a stack slot either.
+
+The same file's `eliminate_macro_nodes` is commented "Eliminate scalar replaced allocations and associated locks." `eliminate_locking_node` logs the tag `eliminate_lock` once the lock node is already marked eliminated. That is the element `LockPoint` printed, with `kind='NonEscObj'`. A comment a few lines above the elimination pass mentions re-marking locks as `Nested` or `NonEscObj`. Our run's kind is `NonEscObj`. The flag `EliminateNestedLocks` defaults to true on this JDK; this run did not log the kind `Nested`.
+
+**The trap reasons.** `src/hotspot/share/runtime/deoptimization.hpp` names the reasons and the actions. Trimmed to the tokens in this lesson's logs:
+
+```cpp
+    Reason_null_check,            // saw unexpected null or zero divisor (@bci)
+    Reason_range_check,           // saw unexpected array index (@bci)
+    Reason_profile_predicate,     // compiler generated predicate moved from frequent branch in a loop failed
+    Reason_predicate,             // compiler generated predicate failed
+    Reason_loop_limit_check,      // compiler generated loop limits check failed
+    Reason_unstable_if,           // a branch predicted always false was taken
+    Action_reinterpret,           // invalidate the nmethod, reset IC, maybe recompile
+    Action_make_not_entrant,      // invalidate the nmethod, recompile (probably)
+```
+
+An **nmethod** is the compiled machine code for a method, the thing a PrintCompilation line is announcing. `LoopExit` printed `action=reinterpret` and then `made not entrant` on the `%` compilation. The comment on `Action_reinterpret` says invalidate the nmethod. The comment on `Reason_unstable_if` says a branch predicted always false was taken. The virtual frame names the branch: `if_icmpge @ bci=6`. The log does not print the profile counts that led to the prediction. The comment is the definition of the reason token the log did print.
+
+`LoopChecks` records `reason='range_check'` at `bci='13'` and `reason='loop_limit_check'` at `bci='7'` inside a compilation task. Those comments are what the tokens mean. That task is the compiler writing the traps down. It is not `TraceDeoptimization` reporting that one of them fired. `action='make_not_entrant'` on the range-check trap is the action recorded for that trap, which the comment describes as invalidating the nmethod. `LoopExit` is the run where we saw a compilation actually marked `made not entrant` after a trap printed at run time, and the action there was `reinterpret`, not `make_not_entrant`.
+
+<Recap>
+
+- `inline (hot)` is the message C2's `InlineTree::ok_to_inline` sets.
+- `eliminate_allocation` is written only after `scalar_replacement` returns true. The source calls that scalar replacement.
+- `eliminate_lock` is the tag logged for a lock node already marked eliminated. This run's kind is `NonEscObj`.
+- `unstable_if` means, in HotSpot's own comment, that a branch predicted always false was taken. `LoopExit` ties that token to `if_icmpge`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What you must not build on, and the flag this JDK does not have">
+
+The checksums did not move when the flags moved. `78,300,000`, `28,000,000`, `8,700,000`, `900,000`, `2,800,000`, and `4,000,000` are the arithmetic. The logs are about how much machinery HotSpot built on the way. A program that is wrong unless a `Point` is *not* allocated, or unless a call *is* inlined, is a program that has confused an optimization with the language.
+
+The escape counter is the sharp version of that. `local=0` happened for a method whose reference does not leave, in a run where C2 had the chance to compile it, with a flag that defaults to on. `stored=2400000` happened in the same JVM for a method that differs by one `putstatic`. Write the static field, or return the reference, and the allocation is back in the counter. The `eliminate_allocation` element is the compiler's own record for the method that does not store it. It is not a promise about the next method you write.
+
+The lock log is as narrow. `kind='NonEscObj'` is the point that `local` allocated and did not store. `EliminateLocks` defaulting to true does not mean a `synchronized` method on a shared shelf object runs with no monitor. We did not log that program. Biased locking is the older story people still paste into reviews. It is not a switch on this JDK.
+
+<CodeExample src="jvm/the-execution-engine/what-the-jit-optimizes/BiasedGone.java" output />
+
+The VM prints `Unrecognized VM option 'UseBiasedLocking'` and does not start. `main` does not run. JEP 374's summary is to disable biased locking by default and deprecate the related options. This JDK 21.0.11 build does not recognize the option at all. There is nothing in this lesson's lock log about biased locking, because there is no such flag to turn on.
+
+The loop flags are the other temptation. `LoopUnrollLimit = 60` and `LoopUnrollMin = 4` are real, and they are defaults. `LoopChecks` records range-check and loop-limit traps, and a phase named `rangeCheckElimination`, and then prints 2,800,000. It never prints `unroll`. A phase name and a trap reason are as far as that log goes.
+
+Deoptimization is why these guesses are allowed to exist. `LoopExit` compiled the hot loop, then hit the exit branch, marked that `%` compilation `made not entrant`, and still printed 4,000,000. If the compiled code could not be set aside, a guess about a branch would become a wrong answer. The cost is real: the trap is work at run time, and the log does not show a fresh compilation line after it. The result is the part the specification holds still.
+
+<WhatIf q="you only have PrintCompilation, the way InlineShelf printed made not entrant?">
+
+You have the phrase and the method name. You do not have `reason=`. `LoopExit` is the run that adds the reason, and its reason is `unstable_if` at `if_icmpge`. Copying that reason onto `InlineShelf::line` would be inventing a cause the `InlineShelf` log does not contain.
+
+</WhatIf>
+
+<Recap>
+
+- Same numeric results with the optimizations on or off, in the runs we measured. The logs change. The checksums do not.
+- A stored or returned `Point` keeps its bytes in the counter. A shared object's monitor is not the lock this log eliminated.
+- `-XX:+UseBiasedLocking` is not a JDK 21.0.11 option. The VM says the option is unrecognized.
+- Loop-unroll flags exist. This lesson's loop log does not say a loop was unrolled.
+- `made not entrant` without a reason is not `unstable_if`. The run that has both is `LoopExit`, and the result stays 4,000,000.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="How you use this on a real service">
+
+On the Bookshelf servers you leave `DoEscapeAnalysis`, `EliminateAllocations`, and `EliminateLocks` at their defaults. They are on. You do not rearrange Priya's methods so that a `Point` "will be" scalar-replaced. You write the reference so that it escapes when some other code must see the object, and you let the compiler notice when it doesn't. The tool when a result looks impossible is the one the interpreter lesson already handed you, plus the flags from this lesson: run once with `-XX:-DoEscapeAnalysis`, or with `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining`, and read method names and phrases. If the surprising number remains, you are looking at the bytecode. If a log line appears or disappears with the flag, you are looking at a compilation.
+
+`made not entrant` in a compilation log is not a crash line. It means a compiled version is no longer the one to enter. When you also have `TraceDeoptimization`, you can read `reason=` and a bytecode index, and then open `javap` at that index, the way `bci=6` was `if_icmpge` in `total`. Without `reason=`, you have the mark and you stop.
+
+The next lesson is why a tiny benchmark lies. A loop you wrote to time an allocation can be the `localSum` case: the counter moves by 0, the benchmark reports a time, and the time is not the cost of `new`. <LessonLink to="jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh" /> is where that measurement problem is handled properly.
+
+This lesson sits on <LessonLink to="jvm/the-execution-engine/interpreter" /> (the bytecode still runs, and `made not entrant` first showed up there) and on <LessonLink to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation" /> (levels 3 and 4, and `PrintCompilation`). The allocation counter is the same kind of measurement as <LessonLink to="jvm/objects-inside-the-jvm/fast-allocation-tlabs-and-bump-the-pointer" />, which already showed a non-escaping object recording 0 bytes. The new piece here is the compiler's own `eliminate_allocation` element, matched to the klass id.
+
+<TraceThisLine code="return p.sum();">
+
+Inside `PointElim.localSum`, after `Point p = new Point(i & 7, 40)`.
+
+The class file does `new`, `invokespecial` of `<init>` at offset 10, `astore_1`, then `invokevirtual` of `sum` at offset 15, then `ireturn`. That is what `javap` shows, and it is what the interpreter would perform on a cold call.
+
+On the run in this lesson the method is hot. The compilation task for `PointElim localSum` records `<inline_success reason='inline (hot)'/>` after the `Point` constructor and after `sum`. The same task records `<eliminate_allocation type='1391'>`, and klass `1391` in that task is `PointElim$Point`. The `<jvms>` line names method `1389`, which is `localSum`. The source writes that element only after scalar replacement returns true. The sibling program `PointBytes`, for a method of the same shape, reported `local=0` bytes in the measured window with `-XX:+DoEscapeAnalysis`, and `local=24000000` with the flag off. The checksum did not change.
+
+So from this line to the returned `int`: the bytecode still describes an object and a call; one C2 compilation logged the constructor and `sum` as inlined and logged the `Point` allocation as eliminated; the allocation counter for that shape of method recorded no bytes in the measured window when the flag was on; the `int` is still `(i & 7) + 40`.
+
+</TraceThisLine>
+
+### Check your understanding
+
+<Quiz
+  id="jit-inline-still-there"
+  options={[
+    { text: "Offset 1 of line is still invokestatic of unit. The log is a compilation decision about that call.", correct: true, why: "javap shows invokestatic at offset 1, and the inlining notes say @ 1 and name InlineShelf::unit. The class file was not rewritten. The sum is still 28000000." },
+    { text: "javac deleted unit from the class file once the log said inline.", why: "javac had already finished. javap of line still contains invokestatic unit. The log is HotSpot, at run time." },
+    { text: "inline (hot) means the multiplication result changed.", why: "The last line of that run is 28000000, the same sum the arithmetic predicts. The phrase is about the call, not about a different product." }
+  ]}
+>
+
+`PrintInlining` shows `@ 1 InlineShelf::unit ... inline (hot)`. What is true of the class file?
+
+</Quiz>
+
+<Quiz
+  id="jit-which-point-allocated"
+  options={[
+    { text: "localSum, because escape analysis always deletes every new.", why: "With the flag on, local is 0. stored and returned are 2400000. The reference that is kept is the one the counter still charges." },
+    { text: "The Point that was stored in kept, and the Point that was returned. Each measured window recorded 2400000 bytes, which is 24 bytes times 100000 calls.", correct: true, why: "Those two columns are 2400000 with the flag on and with it off. local is the column that changes, from 24000000 to 0." },
+    { text: "None of them. The 0 on local means every Point in the program was removed.", why: "local=0 is one column. stored and returned stay at 2400000 on the same line." }
+  ]}
+>
+
+`PointBytes` with `-XX:+DoEscapeAnalysis` reports `local=0 stored=2400000 returned=2400000`. Which allocations did the counter still record?
+
+</Quiz>
+
+<Quiz
+  id="jit-deopt-result"
+  options={[
+    { text: "The program failed, because made not entrant is an error.", why: "The last line is 4000000, which is 100000 times 40. The mark means that compiled version is no longer the one to enter." },
+    { text: "The % compilation of total at @ 4 was marked made not entrant after an uncommon trap with reason unstable_if at bci 6, and the printed total is still 4000000.", correct: true, why: "bci 6 is if_icmpge in javap. The virtual frame names if_icmpge. action is reinterpret. The number at the end is the full sum." },
+    { text: "HotSpot unrolled the loop, because LoopUnrollLimit is 60.", why: "LoopExit's log does not contain the word unroll. It contains unstable_if and made not entrant. The unroll flags are a different dump, and they are not a claim about this method." }
+  ]}
+>
+
+`LoopExit` prints an `UNCOMMON TRAP` for `total` at `bci=6` with `reason=unstable_if`, then `made not entrant` on the `%` line. What happened to the result?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is inlining, and why does the allocation log in this lesson also talk about it?" level="Mid" followUp="What changes if the Point is stored in a static field?">
+
+Inlining is a compilation decision: the callee's work is compiled into the caller. In `InlineShelf` the class file still has `invokestatic` of `unit` at offset 1 of `line`, and the PrintInlining log says `@ 1` and `inline`, and also `inline (hot)`. C2 sets the words `inline (hot)` in `InlineTree::ok_to_inline` when it accepts the call. `main` shows the same idea one level out: `@ 15` names `line`, and a further-indented `@ 1` names `unit`.
+
+The allocation log needs that because the `localSum` task records `inline (hot)` for the `Point` constructor and for `sum`, and the same task records `eliminate_allocation` whose type id is `PointElim$Point`. The source writes `eliminate_allocation` only after `scalar_replacement` returns true. Seeing the constructor and the field reads in the caller is what makes that analysis possible in this compilation. The task header does not print "C2"; the files that write these strings live in C2.
+
+The follow-up: `PointBytes.storedSum` does a `putstatic` of `kept`. With `-XX:+DoEscapeAnalysis` the counter still reports `stored=2400000`, the same figure as with the flag off, 24 bytes times 100,000 calls. `returned` is the same story with `areturn`. The checksum stays `78300000`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What did deoptimization look like in a real log, and why is a JIT allowed to need it?" level="Senior" followUp="What must you not conclude from made not entrant alone?">
+
+`LoopExit.total` adds 40 until the index reaches `copies`. `javap` shows `if_icmpge` at offset 6, and the loop body starts at offset 4. With tiered compilation off, PrintCompilation shows a `%` compilation of `total` at `@ 4`. `TraceDeoptimization` then prints `UNCOMMON TRAP` with `bci=6`, `reason=unstable_if`, `action=reinterpret`, and a virtual frame that says `if_icmpge @ bci=6`. The `%` line is marked `made not entrant`. The program prints `4000000`.
+
+HotSpot's comment on `unstable_if` is that a branch predicted always false was taken. The comment on `reinterpret` is that the nmethod is invalidated. The specification allows this kind of guess because internal optimization of the instructions is the implementor's choice, while the result of the loop is not. A compiled version that had assumed the exit was not taken can be set aside, and the result is still `100000 × 40`.
+
+The follow-up: `InlineShelf` also prints `made not entrant`, on a level-3 compilation of `line`, and that line names no reason. `LoopChecks` records `action='make_not_entrant'` on a `range_check` trap inside a compilation task, which is the compiler writing the trap down, not a trace that it fired. You copy a reason across only when the same log prints it.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Point the inlining notes at the bytecode">
+
+Using the `javap` listing of `InlineShelf` and the PrintInlining log, name the instruction at offset 1 of `line`, and the instruction at offset 15 of `main`. Which method does each `@` note name?
+
+<Hint n={1}>line is iload_0, then one invoke, then ireturn. The invoke is the only instruction at offset 1.</Hint>
+
+<Hint n={2}>In main, the loop test starts at offset 4. Count forward to offset 15. The log's @ 15 line names a method. The indented @ 1 line under it names another.</Hint>
+
+<Solution>
+
+Offset 1 of `line` is `invokestatic` of `unit`. The notes `@ 1 InlineShelf::unit ... inline` and `inline (hot)` name that call.
+
+Offset 15 of `main` is `invokestatic` of `line`. The note `@ 15 InlineShelf::line ... inline` names that call. The further-indented `@ 1 InlineShelf::unit ... inline` is `line`'s own call, listed under `main`'s decision.
+
+Both invokes are still in the class file. The last line of the run is `28000000`.
+
+</Solution>
+
+</Exercise>
+
+<Summary>
+
+- The class file keeps the calls, the `new`, the synchronized method, and the loops. JVMS §1.2 allows the machine to be implemented by compiling the instruction set, and Chapter 2 leaves internal optimization to the implementor. The results we measured stayed the results the arithmetic predicts.
+- On JDK 21.0.11, `PrintInlining` says `inline` and `inline (hot)` for `unit` at `@ 1`, which is `invokestatic`. `main` inlines `line` at `@ 15`. C2's source sets the words `inline (hot)`.
+- A `Point` that does not escape: the compilation log records `eliminate_allocation` for `PointElim$Point` after inlining the constructor and `sum`, and the allocation counter reports 0 bytes for that shape of method with escape analysis on. A `Point` stored in a static, or returned, still reports 24 bytes per call. The source calls the removal scalar replacement, and it does not describe a stack allocation.
+- A synchronized `bump` has no `monitorenter` in the body. The log records `eliminate_lock` with `kind='NonEscObj'` on `local`, which inlined `bump`, and the sum is 900,000. `-XX:+UseBiasedLocking` is unrecognized on this JDK.
+- `sum`'s loop is still in the bytecode. The compilation log records `loop_limit_check` at `if_icmpge` and `range_check` at `iaload`, and a level-3 phase named `rangeCheckElimination`. It does not say the loop was unrolled. `LoopExit` is the trap that fired: `unstable_if` at `if_icmpge`, then `made not entrant` on the `%` compilation, and the total is still 4,000,000.
+
+</Summary>
+
+</Layer>

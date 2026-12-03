@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-execution-engine/aot-cds-and-startup/ShelfReadyUnshared.java",
+  "command": "javac ShelfReadyUnshared.java   (JDK 21.0.11)\n$ java -Xshare:off -Xmx128m -Xlog:class+load=info:stdout -cp <classes> ShelfReadyUnshared | grep -E 'java\\.lang\\.Object source|java\\.lang\\.String source|ShelfReadyUnshared source|^opening-shelf$|^shelf-ready 12$'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:01:55.493Z",
+  "exitCode": 0,
+  "stdout": "[0.004s][info][class,load] java.lang.Object source: jrt:/java.base\n[0.004s][info][class,load] java.lang.String source: jrt:/java.base\n[0.029s][info][class,load] ShelfReadyUnshared source: file:<classes>/\nopening-shelf\nshelf-ready 12\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "The timestamp on each class-load line changes between runs. The source phrases and the two printed lines do not."
+}

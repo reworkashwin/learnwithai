@@ -1,0 +1,312 @@
+<Layer n={1} title="The same method, two very different logs">
+
+<Scenario title="The packing desk after lunch">
+
+By lunch the Bookshelf packing desk has called `total(copies, price)` once per cart, and the receipt is always right. After lunch a stock-take script calls the same method inside a loop, two hundred thousand times. Priya turns on the compilation log she met in the interpreter lesson. The single cart prints `480` and never mentions `total`. The stock-take prints `28000000` and then a stack of lines that all name `total` and `main`.
+
+She asks the question this lesson answers. The bytecode did not change. Why did the JVM start writing the method's name in a compilation log?
+
+</Scenario>
+
+You already know the interpreter walks `iload_0`, `iload_1`, `imul`, `ireturn` one instruction at a time, and that the default mode may also compile a method that runs often. What you do not yet have is a name for "often," or a way to read the numbers on those log lines.
+
+<ThinkFirst answer={<>
+A method the program barely uses stays in the interpreter. A method the program hammers is worth translating into machine code for the CPU, and HotSpot does that translation <em>while the program is running</em>. That translator is the <strong>JIT compiler</strong>. The log line appears at the moment a compilation finishes. One call of <code>total</code> never crosses that line. A loop of 200,000 calls does.
+</>}>
+
+The bytecode of `total` is four bytes either way. What, in the running program, is different about the stock-take?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="Compile it when it has earned its keep">
+
+<Analogy
+  title="A clerk who writes a shortcut after the hundredth identical form"
+  breaks={<>A person can choose to stop using the shortcut. HotSpot can invalidate a compiled version, and the log then says <code>made not entrant</code>. Also, the clerk's shortcut is still the same arithmetic. The CPU's machine code is a different language from the bytecode, which is why a later lesson has to talk about optimizations that bytecode itself cannot see.</>}
+>
+
+The interpreter is the clerk reading every line of the card. The first few carts are fine that way. When the same card is the entire afternoon, he writes the arithmetic out once in the CPU's own instructions and then follows that shorter note. He does not write the note before the first cart. He does not know yet which card the afternoon will repeat.
+
+</Analogy>
+
+That note is machine code, written into the code cache you met with the interpreter's own fragments. The program that writes it, during the run, is the **<Term id="jit">JIT compiler</Term>**. "Just in time" means the translation happens as the program runs, for the methods that have shown they matter. A compiler that ran before `main` would spend time on methods a given Bookshelf process never calls.
+
+HotSpot's own name comes from this habit. The glossary already says it: find the hot code and compile it. A method is hot, in practice, when invocation counts and loop-back counts climb high enough that the compilation policy asks for a compilation. The policy's thresholds move when the compilers are busy, so this lesson will not hand you a magic number of calls. It will show you two runs.
+
+<Recap>
+
+- The interpreter handles a method that has not earned a compilation.
+- The JIT writes machine code for a method the program is actually repeating.
+- The compilation happens during the run, and the compiled code lives in the code cache.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="One call stays quiet. A loop does not.">
+
+`QuietTotal` calls `total(12, 40)` a single time and prints 480. The launch flag `-XX:+PrintCompilation` asks HotSpot to print a line every time a method is compiled. The filter keeps any line that names this class, and the number 480.
+
+<CodeExample src="jvm/the-execution-engine/jit-compilation-and-tiered-compilation/QuietTotal.java" output />
+
+The snapshot is the number and nothing else. No line names `QuietTotal`. On this run the method stayed in the interpreter. That is a statement about this run, not a promise that `total` can never be compiled. A longer life, or a loop, can change the decision.
+
+`BusyShelf` is the stock-take. The loop is the same shape you walked in the interpreter lesson: 200,000 calls, and the sum is 28,000,000. The filter keeps lines that name `BusyShelf`, and that total.
+
+<CodeExample src="jvm/the-execution-engine/jit-compilation-and-tiered-compilation/BusyShelf.java" output />
+
+<Bytecode src="jvm/the-execution-engine/jit-compilation-and-tiered-compilation/BusyShelf.java" method="static int total" />
+
+Read one line of the log with the printer's own layout. `CompileTask::print_impl` in HotSpot writes, in order: the timestamp in milliseconds, the compile id, five attribute characters, then (because tiered compilation is on) the compilation level, then the method. The first attribute character is `%` when the compilation is an on-stack replacement, and a space otherwise. An on-stack replacement is a compilation of a loop at a bytecode index, so the method can switch to the compiled loop without waiting to be called again from the top. The source prints that index as `@` followed by the index, and then the bytecode size in parentheses.
+
+So this line from the snapshot:
+
+```text
+15    7 %     3       BusyShelf::main @ 4 (36 bytes)
+```
+
+says: at 15 ms, compile id 7, the `%` marks an on-stack replacement, the level is 3, the method is `main`, the loop bytecode index is 4, and `main` is 36 bytes long. Offset 4 in this `main` is the loop test, the same `iload_2` the interpreter lesson pointed at. The timestamp and the compile id will differ on the next run. The level, the `%`, the `@ 4`, and the size are the parts tied to the method.
+
+`total` itself appears twice before that, at level 3 and then at level 4. The level 3 line is printed again with the words `made not entrant`. Both runs, the quiet one and the busy one, agree on the arithmetic. The busy one also has compiled versions of the methods.
+
+<Recap>
+
+- One call: the answer is 480, and this class is absent from the compilation log.
+- A long loop: the answer is 28,000,000, and `total` is compiled at level 3 and then at level 4.
+- `%` means an on-stack replacement. The number after `@` is a bytecode index. The number in parentheses is the bytecode size.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Stop the ladder where you choose">
+
+The level column is not decoration. Ask HotSpot to refuse every level above 1, with `-XX:TieredStopAtLevel=1`, and run the same loop.
+
+<CodeExample src="jvm/the-execution-engine/jit-compilation-and-tiered-compilation/BusyShelfC1.java" output />
+
+Every `BusyShelfC1` line in this snapshot has level 1. There is no level 4 line, and no `made not entrant`. The printed total is still 28,000,000. The flag did not change the arithmetic. It changed how far the compiler was allowed to climb.
+
+The Java 21 launcher says tiered compilation is enabled by default, and that `-XX:-TieredCompilation` disables it. `TieredStopAtLevel` is the finer knob: the policy source describes it as a testing switch that sticks the JVM to a given level, and gives level 1 as the example that compiles with C1 alone.
+
+<WhatIf q="the loop ran twice instead of 200,000 times?">
+
+You would be back near `QuietTotal`. Two calls are real work for the interpreter and a poor bargain for a compiler. A missing log line means "not compiled in this run." It does not mean the method is ineligible. Lengthen the loop, or keep the process alive and calling, and a line can appear.
+
+</WhatIf>
+
+<Recap>
+
+- `TieredStopAtLevel=1` keeps this run's level column at 1.
+- The default run climbs to level 4 and then marks the level 3 version `made not entrant`.
+- The numeric result does not depend on the level.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Five levels, two compilers">
+
+HotSpot's compilation policy, in `compilationPolicy.hpp` from the tag `jdk-21.0.11-ga`, names five execution levels. These words are the file's own:
+
+- Level 0 is the interpreter.
+- Level 1 is C1 with full optimization and no profiling.
+- Level 2 is C1 with invocation and backedge counters.
+- Level 3 is C1 with full profiling.
+- Level 4 is C2 with full profile-guided optimization.
+
+C1 and C2 are HotSpot's two JIT compilers. C1 is the one the launcher calls the C1 JIT compiler when it describes client-style emulation. C2 is the compiler the policy uses at level 4. The specification never mentions C1, C2, or these levels. JVMS Chapter 1 leaves "translating them into machine code" to the implementor. The levels are how this implementor organizes that freedom.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> Execution starts at level 0. The policy can next compile at level 3, or at level 2 when the C2 queue is long, because the same file says a level 3 method is slower than a level 2 method and should not sit there waiting. After profiling at level 3, the transition is to level 4. A method the policy judges trivial can be left at level 1 instead of being sent to C2, which is why "compiled" is not always "level 4."
+
+This ladder is **<Term id="tiered-compilation">tiered compilation</Term>**. The default run of `BusyShelf` showed the common climb for `total`: level 3, then level 4. The stopped run showed the level 1 rung only, because the flag forbade the rest.
+
+<Recap>
+
+- 0 interpreter, 1 C1 without a profile, 2 C1 with counters, 3 C1 with a full profile, 4 C2 using that profile.
+- The recorded run climbed 3 then 4. A trivial method may stop at 1 even when the flag allows 4.
+- The five levels are HotSpot's policy, not a clause of the JVM specification.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="Why bother with the middle rungs">
+
+Level 4 wants information level 0 does not have yet. Which branches are taken? Which types arrive at a call? C1 at level 3 collects that profile while the method runs, and C2 reads it when it builds the level 4 code. Compiling straight to C2 on the first call would either guess, or block the packing desk while a heavy compiler worked. The middle rung lets the method run, and takes notes.
+
+The policy counts two things. An invocation is a call of the method. A backedge is a jump back to an earlier bytecode, which is what a loop does at the `goto`. The file writes the interpreter-to-level-3 test as a comparison of those counts against thresholds, and then multiplies the thresholds by a scale that grows with the compile queue. A busy compiler is a reason to wait longer. That is why a tutorial's "methods compile after 10,000 calls" is not a fact you can carry to a server.
+
+Warm-up is the stretch of the run before the level 4 version exists. During warm-up the method is in the interpreter, or in a C1 version that is also collecting a profile. A timer wrapped around the first moment of `main` measures warm-up plus work. A timer wrapped around a later, already compiled stretch measures the work. The next lessons on benchmarks exist because those two timers answer different questions.
+
+<Recap>
+
+- Level 3 collects a profile. Level 4 consumes it.
+- Invocations and backedges feed the decision, and a busy compiler raises the bar.
+- Warm-up is the time before the level 4 code is the one running.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="The old compiled version steps aside">
+
+The level 3 machine code and the level 4 machine code are two residents of the code cache. The method can be linked to one of them. In the `BusyShelf` log, the level 3 line for `total` is printed again with `made not entrant` after the level 4 line.
+
+That phrase is printed by `nmethod::log_state_change` when `PrintCompilation` is on. The method that logs it is `nmethod::make_not_entrant`. For an ordinary compiled method, that function patches the compiled entry so it jumps to a runtime stub, then unlinks that compiled version from the method. The bytecode is still there. The interpreter can still run it. A newer compiled version can be linked in its place. The level 3 code has not been edited into level 4 code. It has been set aside.
+
+<Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> The snapshot shows the order for `total`: a level 3 compilation, a level 4 compilation, then `made not entrant` on the level 3 compilation. The source shows what the phrase means. The snapshot shows when it happened on this run.
+
+The frame and the pc register do not go away. A thread that was inside the level 3 code has to leave it safely. That hand-off is part of why the safepoint lesson exists, and this lesson will not pretend the patch is invisible to a thread already in the method.
+
+<Recap>
+
+- Two compiled versions of one method can exist in the code cache.
+- `made not entrant` means HotSpot invalidated that compiled version and unlinked it from the method.
+- The bytecode remains. The interpreter remains. The level 4 version is a replacement, not an edit of the level 3 bytes.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The policy, in its own comment">
+
+The comment at the top of `compilationPolicy.hpp` is the map. The five levels above are quoted from it, including "level 0 - interpreter" and "level 4 - C2 with full profile guided optimization." The same comment says execution starts at level 0, and that `TieredStopAtLevel` exists mostly for testing. Setting it to 1, the file says, compiles with pure C1. `BusyShelfC1` is that experiment: every level column is 1.
+
+The `%` is not a convention someone guessed from a blog. `CompileTask::print_impl` sets the first attribute character with `is_osr_method ? '%' : ' '`, and when that flag is set it prints ` @ ` and the on-stack-replacement bytecode index. The `(36 bytes)` and `(4 bytes)` are `method->code_size()`.
+
+`make_not_entrant` is the invalidation. After the entry is patched and the compiled version is unlinked, `log_state_change` prints `made not entrant` if `PrintCompilation` is true. You have now read the three pieces that produce the log: the policy that chooses a level, the printer that formats the line, and the invalidation that adds the trailing phrase.
+
+<Recap>
+
+- The five levels are a comment in HotSpot's compilation policy, tag `jdk-21.0.11-ga`.
+- `%` and `@` are printed by `CompileTask::print_impl` for an on-stack replacement.
+- `made not entrant` is printed when `nmethod::make_not_entrant` runs under `PrintCompilation`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What you give up by stopping at level 1">
+
+Level 1 is a real compilation. `BusyShelfC1` proves the loop still sums to 28,000,000, and the log proves C2 never ran for those methods. You give up the profile-guided version. C2's job is the one that uses the notes level 3 collected. A packing desk that lives in a few hot methods wants that version. A short command-line tool may exit before level 4 is worth the wait, which is why startup lessons care about how much work happens before the first request returns.
+
+Leaving tiered compilation on is the launcher's default. Turning it off, or stopping at level 1, is a deliberate choice for a test or a diagnosis. It is a poor default for a long-running Bookshelf server whose afternoons look like `BusyShelf`.
+
+Warm-up is the practical consequence. If Priya times the stock-take from the first millisecond, she times the interpreter, the level 3 compile, and only later the level 4 code, and she calls the mixture "how fast `total` is." The mixture is how fast the JVM was at getting `total` ready. The next lesson on optimizations, and the one after it on benchmarks, separate those questions.
+
+<WhatIf q="you set TieredStopAtLevel to 4?">
+
+4 is already the top of the default ladder, so the flag would not show you a new level. The interesting stops are the ones below the top, like the level 1 run, because they make a rung visible by forbidding the rungs above it.
+
+</WhatIf>
+
+<Recap>
+
+- Level 1 compiles and still returns the right total. It does not do C2's profile-guided pass.
+- The default policy is the one a long-running server wants.
+- A timer that includes warm-up is measuring the climb, not only the finished machine code.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="The first minute and the steady hour">
+
+On the Bookshelf server the first requests of a process are the warm-up. Class loading, the interpreter, and C1 all happen then. The steady hour is a handful of methods sitting at level 4, with the long tail of once-per-request code still interpreted. That split is the point of the policy. You do not compile the long tail. You do not interpret the packing loop forever.
+
+When a production graph shows a slow first minute and a fast rest, this log is the picture you go looking for. `-XX:+PrintCompilation` on a test run, or the compilation events in a later flight recording, should show the hot methods arriving at level 4. If a method you expected to be hot never appears, it is not hot in that run. If it appears and stays at level 3, the C2 queue or a trivial-method decision is the next place to look. The optimizations inside the level 4 code are the next lesson.
+
+### Check your understanding
+
+<Quiz
+  id="jit-quiet"
+  options={[
+    { text: "On this run it never became hot enough to compile, so the log has no QuietTotal line.", correct: true, why: "The snapshot is the number 480 and no compilation line. A longer run could still compile the same method." },
+    { text: "The JVM specification forbids compiling a method that is called once.", why: "The specification allows translation to machine code and does not set a call count. HotSpot's policy chose not to compile it in this run." },
+    { text: "total was compiled at level 0.", why: "Level 0 is the interpreter. A compilation line is what a compiled method gets, and QuietTotal has none." }
+  ]}
+>
+
+Why does `QuietTotal` print 480 with no compilation line for itself?
+
+</Quiz>
+
+<Quiz
+  id="jit-osr"
+  options={[
+    { text: "The method is synchronized.", why: "A synchronized method would show s in the attribute characters. The % is a different character, printed when the compilation is an on-stack replacement." },
+    { text: "This compilation is of a loop at bytecode index 4, at level 3.", correct: true, why: "CompileTask prints % for an on-stack replacement and then @ and the bytecode index. The following number, when tiered compilation is on, is the level." },
+    { text: "The method was rejected and will not be compiled.", why: "made not entrant is the rejection phrase, and it is not on this line. This line is a successful level 3 compilation of the loop." }
+  ]}
+>
+
+In `15    7 %     3       BusyShelf::main @ 4 (36 bytes)`, what do `%`, `3`, and `@ 4` tell you?
+
+</Quiz>
+
+<Quiz
+  id="jit-level4"
+  options={[
+    { text: "C1 with no profiling.", why: "That is level 1 in the policy comment. BusyShelfC1's lines stay at 1." },
+    { text: "The interpreter.", why: "The interpreter is level 0, and it does not get a compilation line of its own." },
+    { text: "C2, using the profile gathered on the way up.", correct: true, why: "The policy comment says level 4 is C2 with full profile-guided optimization. The default BusyShelf log shows total at 3 and then at 4." }
+  ]}
+>
+
+In HotSpot's policy, what is level 4?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What is tiered compilation in HotSpot?" level="Mid" followUp="What does made not entrant mean on a PrintCompilation line?">
+
+HotSpot starts each method in the interpreter, level 0. Methods that run enough, measured by invocations and by backedges around loops, are compiled by C1, often at level 3 where a profile is collected, and then by C2 at level 4 using that profile. Level 1 is C1 without a profile, and a trivial method may stay there. The thresholds grow when the compile queue is long, so there is no single call-count you can quote for every process. `-XX:+TieredCompilation` is the default. `-XX:TieredStopAtLevel=1` sticks the run to C1, which a JDK 21 log of a hot loop shows as a level column of all 1s, with the same numeric result.
+
+The follow-up: `made not entrant` is printed from `nmethod::make_not_entrant` when that compiled version is invalidated. The entry is patched, and the compiled version is unlinked from the method. In the default stock-take log it happens to the level 3 version of `total` after the level 4 version has been compiled. The bytecode is still there.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why is the first minute of a Java server slower than the steady hour?" level="Senior" followUp="How would you avoid measuring that minute by accident?">
+
+The first minute is warm-up. Classes are loading, most methods are interpreted, and the hot ones are climbing the tier ladder. C1 at level 3 is collecting a profile. C2 at level 4 has not necessarily finished. The steady hour is a small set of methods running their level 4 code, and a long tail that stays interpreted because compiling it would never pay. The JVM specification does not require this shape. HotSpot's compilation policy does.
+
+The follow-up: do not time from process start and call the number the speed of the method. Let the method become hot, confirm a level 4 line if you need to, and time after that. The benchmark lesson is about the traps that remain even then, including the compiler deleting work whose result you never use.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Label three lines from the stock-take">
+
+Using the `BusyShelf` snapshot, find the line for `total` at level 3, the later line that adds `made not entrant`, and the line for `main` that contains `%` and `@ 4`. For each, say the level, whether it is an on-stack replacement, and what the trailing phrase means if there is one.
+
+<Hint n={1}>The level is the integer after the attribute characters. % is the on-stack-replacement mark. A space there means the compilation is of the method entry, not of a loop index.</Hint>
+
+<Hint n={2}>(4 bytes) matches total's four instructions. (36 bytes) matches main. @ 4 is a bytecode index in main, not a level.</Hint>
+
+<Solution>
+
+- `BusyShelf::total (4 bytes)` at level 3, no `%`: C1 with full profiling, compiled at the method entry. Size 4 matches `iload_0`, `iload_1`, `imul`, `ireturn`.
+- The same level 3 compilation printed again with `made not entrant`: that compiled version was invalidated and unlinked after the level 4 compilation of `total`.
+- `BusyShelf::main @ 4 (36 bytes)` with `%` and level 3: an on-stack replacement of the loop at bytecode index 4. A later line compiles that same loop at level 4.
+
+The timestamps and compile ids in your snapshot may differ. The levels, the `%`, and `@ 4` are the stable parts.
+
+</Solution>
+
+</Exercise>
+
+<Summary>
+
+- A method called once in `QuietTotal` stays out of the compilation log. The same method in a loop of 200,000 calls is compiled, and the sum is still 28,000,000.
+- A `PrintCompilation` line is a timestamp, a compile id, attribute characters (`%` for an on-stack replacement), a level, the method, an optional `@` bytecode index, and the bytecode size.
+- HotSpot's levels are 0 interpreter, 1 C1 without a profile, 2 C1 with counters, 3 C1 with a full profile, 4 C2 using that profile. `TieredStopAtLevel=1` keeps the sample loop at level 1.
+- `made not entrant` is the invalidation of a compiled version. Warm-up is the climb before level 4 is the version running. The next lesson opens up what level 4 changes inside the method.
+
+</Summary>
+
+</Layer>

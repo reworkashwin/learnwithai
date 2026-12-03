@@ -173,6 +173,121 @@
   definition: The part of a JVM that executes bytecode one instruction at a time, using the current method's local variables and operand stack. HotSpot starts here. The flag -Xint stays in the interpreter; the default mode also compiles methods that run often.
   introducedIn: jvm/the-execution-engine/interpreter
 
+- id: jit
+  term: JIT compiler
+  definition: The part of a JVM that turns a method's bytecode into machine code while the program is running, after the method has been used enough to be worth it. HotSpot has two, called C1 and C2. The specification allows this; it does not require it.
+  aliases: [just-in-time compiler, JIT]
+  introducedIn: jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+
+- id: tiered-compilation
+  term: Tiered compilation
+  definition: HotSpot's default policy of compiling a hot method in stages. Execution starts in the interpreter (level 0). C1 then compiles it with profiling (often level 3), and C2 recompiles it with that profile (level 4). -XX:TieredStopAtLevel=1 keeps the method at C1.
+  introducedIn: jvm/the-execution-engine/jit-compilation-and-tiered-compilation
+
+- id: inlining
+  term: Inlining
+  definition: A JIT compilation decision that compiles a callee's work into the caller. The invoke can remain in the class file. On HotSpot's C2, an accepted call with no more specific message is logged as inline (hot).
+  introducedIn: jvm/the-execution-engine/what-the-jit-optimizes
+
+- id: deoptimization
+  term: Deoptimization
+  definition: HotSpot setting aside a compiled version of a method at run time when a guess that version made no longer holds, while the instruction results still hold. PrintCompilation shows this as made not entrant.
+  introducedIn: jvm/the-execution-engine/what-the-jit-optimizes
+
+- id: uncommon-trap
+  term: Uncommon trap
+  definition: A way out of HotSpot compiled code when a case the compiler treated as rare actually happens. The compilation log can record the trap while compiling. TraceDeoptimization prints UNCOMMON TRAP when one fires, with a reason such as unstable_if and a bytecode index.
+  introducedIn: jvm/the-execution-engine/what-the-jit-optimizes
+
+- id: lock-elision
+  term: Lock elision
+  definition: HotSpot C2 removing a monitor enter and exit when the locked object does not escape the compilation that sees the lock. The compilation log records this as eliminate_lock with kind NonEscObj. JDK 21.0.11 does not recognize -XX:+UseBiasedLocking.
+  introducedIn: jvm/the-execution-engine/what-the-jit-optimizes
+
+- id: microbenchmark
+  term: Microbenchmark
+  definition: A small program whose job is to time a fragment, usually with two clock reads. A single System.nanoTime loop in main is a microbenchmark, and it is easy for the JIT to distort.
+  introducedIn: jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+
+- id: dead-code-elimination
+  term: Dead-code elimination
+  definition: A compiler dropping work whose result no later step reads. On HotSpot this can remove an entire timed loop. It is an implementation optimization, not a rule of the Java language.
+  introducedIn: jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+
+- id: warmup
+  term: Warmup
+  definition: Running a fragment before the measurement you keep, so that measurement is not the method's first calls. In HotSpot those first calls include interpretation and the climb to a compiled version.
+  aliases: [warm-up]
+  introducedIn: jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+
+- id: jmh
+  term: JMH
+  definition: The Java Microbenchmark Harness, a separate OpenJDK project. It consumes the result, warms up, and forks fresh processes so a benchmark is harder for the JIT to silently delete or to measure only once.
+  introducedIn: jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+
+- id: blackhole
+  term: Blackhole
+  definition: JMH's consumer for a returned result, so the compiler has to treat that result as used. This course names it from JMH's dead-code sample and does not run a JMH score.
+  introducedIn: jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh
+
+- id: class-data-sharing
+  term: Class data sharing (CDS)
+  definition: HotSpot's mapping of a prepared archive of class metadata at startup, so those classes skip a from-scratch parse. The Java 21 default is -Xshare:auto. The JVM specification does not require it.
+  aliases: [CDS]
+  introducedIn: jvm/the-execution-engine/aot-cds-and-startup
+
+- id: cds-archive
+  term: CDS archive
+  definition: The file of class metadata that class data sharing maps. JDK 12 and later ship lib/server/classes.jsa for a set of JDK classes. Application classes need a separate archive.
+  introducedIn: jvm/the-execution-engine/aot-cds-and-startup
+
+- id: ahead-of-time-cache
+  term: Ahead-of-time cache
+  definition: The Project Leyden cache from JEP 483 (JDK 24). Classes are stored after loading and linking, then mapped on a later run. JDK 21.0.11 rejects the -XX:AOTCache option.
+  introducedIn: jvm/the-execution-engine/aot-cds-and-startup
+
+- id: native-image
+  term: Native image
+  definition: A GraalVM executable built ahead of time for one operating system and CPU, including the classes the builder found reachable. It is not a HotSpot mode.
+  introducedIn: jvm/the-execution-engine/aot-cds-and-startup
+
+- id: closed-world-assumption
+  term: Closed-world assumption
+  definition: Native Image's rule that the executable contains only the classes, methods, and fields a static analysis could see at build time, without running the application.
+  introducedIn: jvm/the-execution-engine/aot-cds-and-startup
+
+- id: jcmd
+  term: jcmd
+  definition: A JDK program that sends a diagnostic command to a live JVM by process id. This JDK's help list includes VM.version, VM.flags, GC.heap_info, and the JFR commands. It lives in java.home/bin.
+  introducedIn: jvm/putting-it-together/jvm-tools-youll-use-forever
+
+- id: jps
+  term: jps
+  definition: Lists JVM processes. jps -l prints each process id and main class. jps itself appears as a JVM for as long as it runs.
+  introducedIn: jvm/putting-it-together/jvm-tools-youll-use-forever
+
+- id: jstat
+  term: jstat
+  definition: Prints running-JVM counters. jstat -gc prints one sample of survivor, eden, old, metaspace, and collection columns.
+  introducedIn: jvm/putting-it-together/jvm-tools-youll-use-forever
+
+- id: jinfo
+  term: jinfo
+  definition: Prints configuration of a live JVM. On JDK 21.0.11, jinfo -flags printed the same flag line as jcmd VM.flags for the same process.
+  introducedIn: jvm/putting-it-together/jvm-tools-youll-use-forever
+
+- id: flight-recorder
+  term: Java Flight Recorder (JFR)
+  definition: HotSpot's event recorder. jcmd JFR.start starts it, JFR.check reports it, and JFR.stop can write a .jfr file. The jfr tool prints events from that file.
+  aliases: [JFR]
+  introducedIn: jvm/putting-it-together/jvm-tools-youll-use-forever
+
+- id: jdk-mission-control
+  term: JDK Mission Control (JMC)
+  definition: The separate desktop application that opens a .jfr file. It is not in the JDK 21 bin directory. Production use is module M15.
+  aliases: [JMC]
+  introducedIn: jvm/putting-it-together/jvm-tools-youll-use-forever
+
 - id: class-file
   term: Class file
   definition: The binary file (Name.class) javac produces for each class. It starts with the magic number 0xCAFEBABE and a version number, followed by the constant pool, fields, methods and their bytecode. Its format is defined by the JVM specification.

@@ -1,0 +1,15 @@
+{
+  "file": "jvm/the-execution-engine/what-the-jit-optimizes/LoopExit.java",
+  "command": "javac LoopExit.java   (JDK 21.0.11)\n$ java -XX:-TieredCompilation -Xbatch -XX:+UnlockDiagnosticVMOptions -XX:+TraceDeoptimization -XX:+PrintCompilation -cp <classes> LoopExit | grep -E 'LoopExit::|UNCOMMON TRAP|if_icmpge @|^4000000$'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:05:25.874Z",
+  "exitCode": 0,
+  "stdout": "16    2 %  b        LoopExit::total @ 4 (20 bytes)\n17    3    b        LoopExit::total (20 bytes)\nUNCOMMON TRAP method=LoopExit.total(I)I  bci=6 pc=0x0000000115d04d28, relative_pc=0x00000000000000a8, debug_id=0 compiler=c2 compile_id=2 (@0x0000000115d04d28) thread=6147 reason=unstable_if action=reinterpret unloaded_class_index=-1 debug_id=0\n17    2 %           LoopExit::total @ 4 (20 bytes)   made not entrant\n      VFrame 0 (0x000000089ac50010) - LoopExit.total(I)I - if_icmpge @ bci=6 \n      VFrame 0 (0x00000001012725e0) - LoopExit.total(I)I - if_icmpge @ bci=6 sp=0x000000016f502a40\n4000000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Compile ids, program counters and timestamps change between runs. The method name, unstable_if, if_icmpge, made not entrant, and the final number are the facts this lesson uses.",
+  "javap": {
+    "LoopExit": "public class LoopExit {\n  public LoopExit();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 6: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LLoopExit;\n\n  static int total(int);\n    Code:\n       0: iconst_0\n       1: istore_1\n       2: iconst_0\n       3: istore_2\n       4: iload_2\n       5: iload_0\n       6: if_icmpge     18\n       9: iinc          1, 40\n      12: iinc          2, 1\n      15: goto          4\n      18: iload_1\n      19: ireturn\n    LineNumberTable:\n      line 8: 0\n      line 9: 2\n      line 10: 18\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          4      14     2     i   I\n          0      20     0 copies   I\n          2      18     1     s   I\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: getstatic     #7                  // Field java/lang/System.out:Ljava/io/PrintStream;\n       3: ldc           #13                 // int 100000\n       5: invokestatic  #14                 // Method total:(I)I\n       8: invokevirtual #20                 // Method java/io/PrintStream.println:(I)V\n      11: return\n    LineNumberTable:\n      line 14: 0\n      line 15: 11\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0      12     0  args   [Ljava/lang/String;\n}\n"
+  }
+}

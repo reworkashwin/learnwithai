@@ -107,7 +107,7 @@ Offset 4 in that `main` is `iload_2`, the start of the loop test. The `goto 4` a
 
 <WhatIf q="the product does not fit in an int?">
 
-The interpreter still executes `imul`. It does not switch to a bigger type on its own. The operand-stack lesson already ran this case: `area(50000, 50000)` returns −1794967295, and `imul` does not throw. Priya's 480 is the small case of the same instruction.
+The interpreter still executes `imul`. It does not switch to a bigger type on its own. The operand-stack lesson already ran this case: `imul` of 50000 and 50000 is −1794967296 and does not throw. `area` then adds 1, so it returns −1794967295. Priya's 480 is the small case of the same instruction.
 
 </WhatIf>
 
@@ -143,7 +143,7 @@ A few stable marks on those lines, checked against the `javap` listing:
 - `(4 bytes)` on `total` is the method's bytecode size. Offsets 0 through 3 are four bytes.
 - `(36 bytes)` on `main` is that method's bytecode size. Its last instruction, `return`, is at offset 35.
 - `@ 4` sits on a line for `main`, and a `%` sits on that same line. Offset 4 in the `javap` listing is `iload_2`, the instruction the `goto` jumps back to, so the log is naming a real place in the method. The next lesson reads the `%` and the small integers once the compilation levels have names.
-- `made not entrant` is printed on the earlier `total` line once a later line for `total` exists. The next lesson reads that phrase with the compilation levels. This lesson only needs the method's name.
+- `made not entrant` is printed on a later line that repeats the compile id of the first `total` line. That repeat is the same compilation being marked, not a third compilation of `total`. The next lesson reads the phrase with the compilation levels. This lesson only needs the method's name.
 
 <Fidelity level="impl" label="HotSpot (OpenJDK 21.0.11)" /> The wording of these log lines is HotSpot's. Another JVM, or a later JDK, can phrase them differently. The result `28000000` is the part the instruction set fixes.
 
@@ -274,7 +274,7 @@ The sum would be `total(0, 40) + total(1, 40) = 40`. The interpreter would still
 
 <Layer n={10} title="What you do with this on a real service">
 
-On a Bookshelf server you leave the default, `-Xmixed`, alone. Requests spend their time in a few hot methods, and those are the ones HotSpot compiles. The long tail of once-per-request code stays interpreted, which is a good use of the interpreter: no compilation pause, correct results.
+On a Bookshelf server you leave the default, `-Xmixed`, alone. Requests spend their time in a few hot methods, and those are the ones HotSpot compiles. The long tail of once-per-request code stays interpreted, which is a good use of the interpreter: no compilation pause, correct results. The slots and the operand stack this lesson walked are the ones from <LessonLink to="jvm/bytecode-and-class-files/the-operand-stack-and-local-variables">the operand stack</LessonLink>. The finger is the <LessonLink to="jvm/runtime-data-areas/pc-register-and-native-method-stack">pc register</LessonLink>. The fragments the interpreter jumps through live in the <LessonLink to="jvm/runtime-data-areas/code-cache-and-direct-memory">code cache</LessonLink>. What happens when a method gets hot is <LessonLink to="jvm/the-execution-engine/jit-compilation-and-tiered-compilation">JIT compilation and tiered compilation</LessonLink>.
 
 When a result looks impossible, the interpreter is a clean experiment. Run the same program with `-Xint`. If the surprising number remains, you are looking at the bytecode's own behavior, as with `imul` wrapping. If the surprising number disappears, the compiled code is involved, and the next lessons (what the JIT optimizes, and why a tiny benchmark lies) are where that investigation goes.
 
@@ -361,6 +361,15 @@ Slots stay `[3, 5]` the whole time.
 </Solution>
 
 </Exercise>
+
+<TraceThisLine code={`return copies * price;`}>
+
+1. **Slots.** `total` is static, so slot 0 stays 12 (`copies`) and slot 1 stays 40 (`price`). A load copies; it does not empty the slot.
+2. **Operand stack.** `iload_0` pushes 12, so the stack is `[12]`. `iload_1` pushes 40, so the stack is `[12, 40]`. `imul` pops both and pushes 480.
+3. **Return.** `ireturn` drops `total`'s frame and pushes 480 onto the caller's stack, where `main`'s `invokevirtual` prints it. The thread's pc register moves from offset 0 to 1 to 2 to 3, then past the invoke in `main`.
+4. **Who does the work.** HotSpot's template interpreter jumps through its dispatch table for each of those four opcodes. The JVM specification requires the result, 480, and allows a JVM to reach it by interpreting or by translating the method into machine code.
+
+</TraceThisLine>
 
 <Summary>
 

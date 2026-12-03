@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfLineInterpreted.java",
+  "command": "javac ShelfLineInterpreted.java   (JDK 21.0.11)\n$ java -Xint -cp <classes> ShelfLineInterpreted | grep -E '^(n|unused|used|sum)='   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:05:21.347Z",
+  "exitCode": 0,
+  "stdout": "n=10000000\nunused=135343458\nused=142350250\nsum=1400000000\nn=20000000\nunused=384528500\nused=312210750\nsum=2800000000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Elapsed nanoseconds depend on this machine and its load. The sums do not. One run, not a ranking."
+}

@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-execution-engine/why-microbenchmarks-lie-and-jmh/ShelfWarmup.java",
+  "command": "javac ShelfWarmup.java   (JDK 21.0.11)\n$ java -XX:+PrintCompilation -cp <classes> ShelfWarmup | grep -E 'ShelfWarmup::|^(before|beforeSum|warmupSum|after|afterSum|after2|after2Sum)='   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:05:22.618Z",
+  "exitCode": 0,
+  "stdout": "15    5       3       ShelfWarmup::price (12 bytes)\n15    6       4       ShelfWarmup::price (12 bytes)\n15    5       3       ShelfWarmup::price (12 bytes)   made not entrant\n16    7 %     3       ShelfWarmup::warmup @ 4 (24 bytes)\n16    8       3       ShelfWarmup::warmup (24 bytes)\nbefore=46375\nbeforeSum=280000\nwarmupSum=14000000\nafter=21584\nafterSum=280000\nafter2=22500\nafter2Sum=280000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Nanoseconds, compile ids, and the compilation level change between runs. The sums, the method names, and the bytecode sizes on the log lines do not. One run, not a ranking."
+}

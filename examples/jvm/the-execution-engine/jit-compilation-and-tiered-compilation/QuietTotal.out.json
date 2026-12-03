@@ -1,0 +1,12 @@
+{
+  "file": "jvm/the-execution-engine/jit-compilation-and-tiered-compilation/QuietTotal.java",
+  "command": "javac QuietTotal.java   (JDK 21.0.11)\n$ java -XX:+PrintCompilation -cp <classes> QuietTotal | grep -E 'QuietTotal::|^480$'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T05:57:25.047Z",
+  "exitCode": 0,
+  "stdout": "480\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Other methods may compile, and compile ids change. This filter keeps lines that name QuietTotal, plus the printed total."
+}

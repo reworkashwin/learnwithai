@@ -1,0 +1,11 @@
+{
+  "file": "jvm/the-execution-engine/aot-cds-and-startup/ShelfReady.java",
+  "command": "javac ShelfReady.java   (JDK 21.0.11)\n$ java -cp <classes> ShelfReady   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T06:01:54.486Z",
+  "exitCode": 0,
+  "stdout": "opening-shelf\nshelf-ready 12\n",
+  "stderr": "",
+  "nondeterministic": false
+}

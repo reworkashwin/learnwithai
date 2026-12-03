@@ -1,0 +1,15 @@
+{
+  "file": "jvm/the-execution-engine/jit-compilation-and-tiered-compilation/BusyShelf.java",
+  "command": "javac BusyShelf.java   (JDK 21.0.11)\n$ java -XX:+PrintCompilation -cp <classes> BusyShelf | grep -E 'BusyShelf::|^28000000$'   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-03T05:57:23.772Z",
+  "exitCode": 0,
+  "stdout": "14    5       3       BusyShelf::total (4 bytes)\n15    6       4       BusyShelf::total (4 bytes)\n15    5       3       BusyShelf::total (4 bytes)   made not entrant\n15    7 %     3       BusyShelf::main @ 4 (36 bytes)\n15    8       3       BusyShelf::main (36 bytes)\n16    9 %     4       BusyShelf::main @ 4 (36 bytes)\n28000000\n",
+  "stderr": "",
+  "nondeterministic": true,
+  "nondeterministicReason": "Timestamps and compile ids change between runs. The level numbers, method names, and the final total are the facts this lesson uses.",
+  "javap": {
+    "BusyShelf": "public class BusyShelf {\n  public BusyShelf();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 6: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LBusyShelf;\n\n  static int total(int, int);\n    Code:\n       0: iload_0\n       1: iload_1\n       2: imul\n       3: ireturn\n    LineNumberTable:\n      line 8: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       4     0 copies   I\n          0       4     1 price   I\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: iconst_0\n       1: istore_1\n       2: iconst_0\n       3: istore_2\n       4: iload_2\n       5: ldc           #7                  // int 200000\n       7: if_icmpge     28\n      10: iload_1\n      11: iload_2\n      12: bipush        7\n      14: iand\n      15: bipush        40\n      17: invokestatic  #8                  // Method total:(II)I\n      20: iadd\n      21: istore_1\n      22: iinc          2, 1\n      25: goto          4\n      28: getstatic     #14                 // Field java/lang/System.out:Ljava/io/PrintStream;\n      31: iload_1\n      32: invokevirtual #20                 // Method java/io/PrintStream.println:(I)V\n      35: return\n    LineNumberTable:\n      line 12: 0\n      line 13: 2\n      line 14: 28\n      line 15: 35\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          4      24     2     i   I\n          0      36     0  args   [Ljava/lang/String;\n          2      34     1     s   I\n}\n"
+  }
+}

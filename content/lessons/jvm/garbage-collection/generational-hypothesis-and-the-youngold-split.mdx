@@ -61,7 +61,7 @@ Every delivery to Bookshelf's warehouse lands on the **receiving dock**. Most of
 | Moving to the back | <Term id="promotion">Promotion</Term> |
 | Walking every aisle | A <Term id="full-gc">full (major) GC</Term> |
 
-<Figure caption="Teaching model of the Serial collector's heap in HotSpot 21, with the sizes of this lesson's runs (-Xmx64m -Xmn8m: an 8 MB young generation split 8:1:1, and a 56 MB old generation). Arrows show where objects go: allocated in eden, copied to the empty survivor space at each young GC, promoted to old when old enough or when the survivor space is full.">
+<Figure caption="Teaching model of the Serial collector's heap in HotSpot 21, with the sizes of this lesson's runs (-Xmx64m -Xmn8m, SurvivorRatio 8). An exact 8:1:1 split of 8 MB would be about 6.4 MB and 819 KB; the log's 6656 KB eden and 768 KB survivor spaces are that split after rounding each survivor space down to a 64 KB grain, and eden taking the rest. Arrows show where objects go: allocated in eden, copied to the empty survivor space at each young GC, promoted to old when old enough or when the survivor space is full.">
 
 ```text
  young generation (8 MB)                                   old generation (56 MB)
@@ -114,7 +114,7 @@ As with allocation, **you write nothing**. Generations are entirely the collecto
 | Flag | JDK 21 default | Meaning |
 |---|---|---|
 | `NewRatio` | `2` | Old generation : young generation = 2 : 1, unless you set the young size (`-Xmn`) yourself. |
-| `SurvivorRatio` | `8` | Eden : one survivor space = 8 : 1. With `-Xmn8m` that's 6.5 MB of eden and two 768 KB survivor spaces, as in the picture. |
+| `SurvivorRatio` | `8` | Eden : one survivor space = 8 : 1. An exact 8:1:1 split of 8 MB would be about 6.4 MB of eden and two 819 KB survivor spaces. HotSpot rounds each survivor space down to a 64 KB grain (`8192 / 10`), which is the 768 KB in the log, and eden takes the rest (6656 KB). The picture uses those aligned sizes. The ratio on the aligned heap is about 8.67:1. |
 | `MaxTenuringThreshold` | `15` | The most young GCs an object can survive in the survivor spaces before it's promoted. |
 | `InitialTenuringThreshold` | `7` | The threshold the **Parallel** collector starts with. Serial and G1 start at `MaxTenuringThreshold` (Layer 8 shows where). |
 | `TargetSurvivorRatio` | `50` | Aim to keep a survivor space at most 50% full after a young GC; the threshold is lowered to achieve that (Layer 5). |
@@ -175,7 +175,7 @@ Eden is always emptied; the survivor column stays at about 104 KB while the shel
 
 The specification requires a garbage collector and nothing more about it: *"Heap storage for objects is reclaimed by an automatic storage management system (known as a garbage collector); objects are never explicitly deallocated. The Java Virtual Machine assumes no particular type of automatic storage management system, and the storage management technique may be chosen according to the implementor's system requirements."*
 
-There are no generations, no eden, no ages and no promotion in the JVMS or the JLS. A JVM with a single, non-generational heap is perfectly legal (HotSpot's own ZGC was non-generational until JDK 21 added a generational mode).
+There are no generations, no eden, no ages and no promotion in the JVMS or the JLS. A JVM with a single, non-generational heap is perfectly legal.
 
 </Spec>
 <Impl version="HotSpot (OpenJDK 21), Serial collector" source={{ label: "defNewGeneration.cpp / ageTable.cpp (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L921-L965" }}>
@@ -184,6 +184,8 @@ The Serial heap has two generation objects. **`DefNewGeneration`** is the young 
 
 </Impl>
 </SpecVsImpl>
+
+<Fidelity level="impl" label="HotSpot ZGC" /> HotSpot's ZGC had no generations until JDK 21 added a generational mode (JEP 439). In JDK 21 that mode is optional; non-generational ZGC is still the default until JDK 23, and it is removed in JDK 24. A non-generational heap is a real HotSpot collector, which is why the specification's silence on generations is not a theoretical gap.
 
 ### Where an object's age lives
 
@@ -483,7 +485,7 @@ uint AgeTable::compute_tenuring_threshold(size_t desired_survivor_size) {
 }
 ```
 
-The `log_debug` line is the `Desired survivor size … new threshold …` line in every fixture. Check it against the `DynamicThresholdFixture` run: `sizes[1]` = 524,456 bytes > 393,216, so the loop stops at age 1 and the result is 1. With 100 Books, `total` never exceeds the target, the loop runs to `table_size` (16), and the result is capped at `MaxTenuringThreshold`. Note `total > desired`, strictly: survivors that fill *exactly* half don't lower the threshold.
+The `log_debug` line is the `Desired survivor size … new threshold …` line in every fixture. It prints `sizes[age] * oopSize` and `desired_survivor_size * oopSize`, and on this JDK `oopSize` is 8, so the log's age-1 row of 524,456 bytes is 65,557 words. `compute_tenuring_threshold` adds `sizes[age]` and compares that sum with `desired_survivor_size`, both in heap words. The comparison is the same ratio either way: 524,456 > 393,216, so the loop stops at age 1 and the result is 1. With 100 Books, `total` never exceeds the target, the loop runs to `table_size` (16), and the result is capped at `MaxTenuringThreshold`. Note `total > desired`, strictly: survivors that fill *exactly* half don't lower the threshold.
 
 Where does the threshold start? Serial sets `_tenuring_threshold = MaxTenuringThreshold` in its constructor ([defNewGeneration.cpp, line 372](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/serial/defNewGeneration.cpp#L372)); G1 does the same ([g1Policy.cpp, line 82](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/g1/g1Policy.cpp#L82)). Parallel starts from `InitialTenuringThreshold` (7) when its adaptive size policy is on, as it is by default ([psScavenge.cpp, lines 748–749](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/parallel/psScavenge.cpp#L748-L749)). And `MaxTenuringThreshold` accepts 0 to 16 (`range(0, markWord::max_age + 1)` in [gc_globals.hpp, lines 649–652](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/gc_globals.hpp#L649-L652)): 16 is larger than any age a 4-bit field can hold, so it means "never promote by age".
 

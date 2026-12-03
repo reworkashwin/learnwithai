@@ -394,11 +394,11 @@ Returning `false` means "not discovered: treat it as an ordinary object", so the
 
 | Phase | What it does |
 |---|---|
-| `SoftWeakFinalRefsPhase` | For soft, then weak, then final references: if the referent turned out to be marked after all, **drop** the reference from the list; otherwise **clear** the referent and put the reference on the pending list (`process_discovered_list_work`, [lines 328–372](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L328-L372)). |
-| `KeepAliveFinalRefsPhase` | For objects with a `finalize()` method: mark them and everything they reach **alive** again, so the finalizer can run. (This is how resurrection is even possible.) |
-| `PhantomRefsPhase` | Phantom references last, after finalizable objects were kept alive: clear and pend those whose referents are still unmarked. |
+| `SoftWeakFinalRefsPhase` | Soft, then weak: if the referent is marked, drop the reference; otherwise clear it and enqueue it (`process_discovered_list_work`, [lines 328–372](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L328-L372)). Final references are the exception: `do_enqueue_and_clear` is false for `REF_FINAL` ([lines 471–472](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L471-L472)), so a dead referent stays on the discovered list and is not cleared. |
+| `KeepAliveFinalRefsPhase` | `process_final_keep_alive_work` marks that referent and everything it reaches alive, and enqueues the `FinalReference` still pointing at the object ([lines 374–392](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L374-L392)). It does not call `clear_referent()`. That is why `finalize()` can still see the object and can resurrect it. |
+| `PhantomRefsPhase` | Phantom references are cleared only in this last phase, after finalizable objects were kept alive. |
 
-That order is the reachability ladder, implemented: weak references are decided before finalizers revive objects (the probe in Layer 6 was cleared although the object came back), and phantom references only after.
+That order is the reachability ladder. The weak probe in Layer 6 was cleared in this first phase, while the finalizable object stayed reachable: phase 2 then marks it alive, and the `FinalReference` still points at it.
 
 </Impl>
 </SpecVsImpl>
@@ -419,7 +419,7 @@ One possible output (timings vary). The counters at the bottom are the interesti
 <Recap>
 
 - The spec only says references are cleared and enqueued "some time after" the reachability change; how is up to each collector.
-- HotSpot (Serial/Parallel/G1) **discovers** references during marking, skipping those whose referents are already marked and soft references the policy wants to keep, then **processes** them in three phases: soft/weak/final, keep finalizable objects alive, phantom.
+- HotSpot (Serial/Parallel/G1) **discovers** references during marking, skipping those whose referents are already marked and soft references the policy wants to keep, then **processes** them in three phases: soft and weak are cleared here, final references are kept and made alive in the second phase, and phantom references are cleared last.
 - `-Xlog:gc+phases+ref=debug` shows per-kind counts: discovered, dropped (referent alive after all), processed (cleared).
 
 </Recap>
@@ -436,7 +436,7 @@ The specification only encourages implementations to *"bias against clearing rec
 
 **2. The allowed idle time scales with free memory.** With the C2 compiler present (the normal case), HotSpot uses `LRUMaxHeapPolicy`: at the start of a collection it computes *(max heap − heap used at the last GC) in MB × `SoftRefLRUPolicyMSPerMB`* ([referencePolicy.cpp, lines 60–72](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referencePolicy.cpp#L60-L72); the choice between policies is in [referenceProcessor.cpp, lines 64–69](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L64-L69)). A soft reference is cleared when `clock − timestamp` exceeds that (lines 74–87). The flag's default, 1000, is documented in the JDK 21 `java` manual: *"The default value is one second of lifetime per free megabyte in the heap."*
 
-**3. The clock only moves at collections.** It's advanced *after* each round of reference processing (`update_soft_ref_master_clock`, [referenceProcessor.cpp, lines 140–165](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L140-L165)), not continuously.
+**3. The clock only moves at collections.** Discovery applies the policy with the clock left by the previous collection. `process_discovered_references` then calls `update_soft_ref_master_clock()` before the phases ([line 195](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L195)), so this collection's decision used the old clock and the next collection sees the new one. The comment above the function ([lines 141–142](https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/gc/shared/referenceProcessor.cpp#L141-L142)) still says the update happens after processing the soft-ref list. The call site is earlier than that comment.
 
 ### Run 1: `-XX:SoftRefLRUPolicyMSPerMB=0`
 
@@ -622,7 +622,7 @@ Without running anything, predict the output of `SoftRefClock` if you change the
 
 <Hint n={1}>The allowance is 0 ms. What is `clock − timestamp` for a reference created before the first GC, at that first GC?</Hint>
 
-<Hint n={2}>When does the clock move: during the collection's discovery, or after its reference processing? Compare with the `idle` reference in the verified output.</Hint>
+<Hint n={2}>Discovery uses the clock left by the previous collection. The clock advances at the start of processing, after that discovery decision. Compare with the `idle` reference in the verified output.</Hint>
 
 <Solution>
 
@@ -630,7 +630,7 @@ Both references then behave exactly like `idle` in the first run: **kept after G
 
 <CodeExample src="jvm/garbage-collection/reference-types/SoftRefClockUntouched.java" output />
 
-Why: At GC 1, the clock still holds the value it had when both references were created, so `clock − timestamp = 0`, and the rule clears only when the interval is greater than the allowance (`interval <= _max_interval` keeps it; 0 ≤ 0). GC 1 then advances the clock (`update_soft_ref_master_clock` runs after processing). At GC 2, the interval is the time since the first clock value, more than 0 ms, so both are cleared. The verified `SoftRefClock` output shows this for `idle` (`after GC 1: idle kept`, `after GC 2: idle cleared`), while `used`, refreshed by `get()` before every GC, stayed `kept` all three times.
+Why: At GC 1, discovery still sees the clock value from before this collection, so `clock − timestamp = 0`, and the rule clears only when the interval is greater than the allowance (`interval <= _max_interval` keeps it; 0 ≤ 0). `update_soft_ref_master_clock` then runs at the start of processing, after that decision, so GC 2 is the first collection that sees the new clock. At GC 2 the interval is more than 0 ms, so both are cleared. The verified `SoftRefClock` output shows this for `idle` (`after GC 1: idle kept`, `after GC 2: idle cleared`), while `used`, refreshed by `get()` before every GC, stayed `kept` all three times.
 
 </Solution>
 
