@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Pencil, StickyNote, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useHydrated } from "@/lib/progress/hooks";
@@ -101,7 +102,8 @@ function NoteDialog({
 }
 
 function useLessonNotes(path: string) {
-  const notes = useProgress((s) => s.notes.filter((n) => n.lessonPath === path));
+  const allNotes = useProgress((s) => s.notes);
+  const notes = useMemo(() => allNotes.filter((n) => n.lessonPath === path), [allNotes, path]);
   const addNote = useProgress((s) => s.addNote);
   const updateNote = useProgress((s) => s.updateNote);
   const deleteNote = useProgress((s) => s.deleteNote);
@@ -117,12 +119,28 @@ function applyHighlights(root: HTMLElement, notes: LessonNote[]) {
   for (const n of notes) highlightQuote(root, n.quote, n.id);
 }
 
-/** Selection toolbar + editor. Mount once per lesson page. */
-export function LessonNotesSurface({ lessonPath }: { lessonPath: string }) {
+function syncToolbarFromSelection(
+  root: HTMLElement,
+  setToolbar: (value: { quote: string; top: number; left: number } | null) => void,
+) {
+  const hit = selectionInArticle(root);
+  if (!hit) {
+    setToolbar(null);
+    return;
+  }
+  const top = Math.max(8, hit.rect.top - 44);
+  const left = Math.min(window.innerWidth - 140, Math.max(8, hit.rect.left + hit.rect.width / 2 - 56));
+  setToolbar({ quote: hit.quote, top, left });
+}
+
+/** Prose container + highlight-to-note UI. Use in place of a bare `#lesson-prose` div. */
+export function LessonProseWithNotes({ lessonPath, children }: { lessonPath: string; children: React.ReactNode }) {
+  const proseRef = useRef<HTMLDivElement>(null);
   const hydrated = useHydrated();
   const { notes, addNote, updateNote } = useLessonNotes(lessonPath);
   const [toolbar, setToolbar] = useState<{ quote: string; top: number; left: number } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [mountUi, setMountUi] = useState(false);
 
   const openNew = useCallback((quote: string) => {
     setToolbar(null);
@@ -134,41 +152,41 @@ export function LessonNotesSurface({ lessonPath }: { lessonPath: string }) {
     setDraft({ id: note.id, quote: note.quote, body: note.body });
   }, []);
 
+  useEffect(() => setMountUi(true), []);
+
+  const syncToolbar = useCallback(() => {
+    const root = proseRef.current;
+    if (!root) return;
+    requestAnimationFrame(() => syncToolbarFromSelection(root, setToolbar));
+  }, []);
+
   useEffect(() => {
     if (!hydrated) return;
-    const root = proseRoot();
+    const root = proseRef.current;
     if (!root) return;
     applyHighlights(root, notes);
   }, [hydrated, notes]);
 
   useEffect(() => {
-    const root = proseRoot();
-    if (!root) return;
+    if (!hydrated) return;
 
-    const onMouseUp = () => {
-      const hit = selectionInArticle(root);
-      if (!hit) {
-        setToolbar(null);
-        return;
-      }
-      const top = Math.max(8, hit.rect.top - 44);
-      const left = Math.min(window.innerWidth - 140, Math.max(8, hit.rect.left + hit.rect.width / 2 - 56));
-      setToolbar({ quote: hit.quote, top, left });
-    };
-
+    const onUp = () => syncToolbar();
     const onMouseDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest("[data-note-toolbar]") || t.closest("[data-note-dialog]")) return;
-      if (!t.closest("#lesson-prose")) setToolbar(null);
+      const root = proseRef.current;
+      if (root && !root.contains(t)) setToolbar(null);
     };
 
-    root.addEventListener("mouseup", onMouseUp);
+    document.addEventListener("mouseup", onUp);
+    document.addEventListener("touchend", onUp);
     document.addEventListener("mousedown", onMouseDown);
     return () => {
-      root.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("mouseup", onUp);
+      document.removeEventListener("touchend", onUp);
       document.removeEventListener("mousedown", onMouseDown);
     };
-  }, []);
+  }, [hydrated, syncToolbar]);
 
   useEffect(() => {
     const onCustom = (e: Event) => {
@@ -187,24 +205,40 @@ export function LessonNotesSurface({ lessonPath }: { lessonPath: string }) {
     setDraft(null);
   };
 
+  const toolbarNode =
+    toolbar &&
+    mountUi &&
+    createPortal(
+      <div
+        data-note-toolbar
+        className="fixed z-[100] rounded-lg border border-border bg-surface px-1 py-1 shadow-lg ring-1 ring-border"
+        style={{ top: toolbar.top, left: toolbar.left }}
+        onPointerDown={(e) => e.preventDefault()}
+      >
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium hover:bg-surface-2"
+          onClick={() => openNew(toolbar.quote)}
+        >
+          <StickyNote className="size-4 text-accent" />
+          Add note
+        </button>
+      </div>,
+      document.body,
+    );
+
   return (
     <>
-      {toolbar && (
-        <div
-          data-note-toolbar
-          className="fixed z-40 rounded-lg border border-border bg-surface px-1 py-1 shadow-md"
-          style={{ top: toolbar.top, left: toolbar.left }}
-        >
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium hover:bg-surface-2"
-            onClick={() => openNew(toolbar.quote)}
-          >
-            <StickyNote className="size-4 text-accent" />
-            Add note
-          </button>
-        </div>
+      {hydrated && (
+        <p className="mb-3 text-[13px] leading-snug text-subtle">
+          <span className="font-medium text-muted">Lesson notes:</span> drag to highlight a phrase in the lesson body (not code blocks), then click{" "}
+          <span className="font-medium text-fg">Add note</span>.
+        </p>
       )}
+      <div ref={proseRef} id="lesson-prose" className="prose-lesson mt-4">
+        {children}
+      </div>
+      {toolbarNode}
       <div data-note-dialog>
         <NoteDialog open={!!draft} draft={draft} onClose={() => setDraft(null)} onSave={save} />
       </div>
@@ -261,7 +295,7 @@ export function LessonNotesAside({ lessonPath }: { lessonPath: string }) {
   const hydrated = useHydrated();
   const { notes, deleteNote } = useLessonNotes(lessonPath);
 
-  if (!hydrated || notes.length === 0) return null;
+  if (!hydrated) return null;
 
   const jump = (id: string) => {
     const root = proseRoot();
@@ -273,19 +307,25 @@ export function LessonNotesAside({ lessonPath }: { lessonPath: string }) {
   return (
     <div className="mt-8">
       <div className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-subtle">Your notes</div>
-      <p className="mb-2 text-[11px] leading-snug text-subtle">Highlight text in the lesson, then choose Add note. Saved only in this browser.</p>
-      <ul className="space-y-2">
-        {notes.map((n) => (
-          <NoteListItem
-            key={n.id}
-            note={n}
-            onJump={() => jump(n.id)}
-            onEdit={() => edit(n.id)}
-            onDelete={() => deleteNote(n.id)}
-            compact
-          />
-        ))}
-      </ul>
+      <p className="mb-2 text-[11px] leading-snug text-subtle">
+        Highlight lesson text (not code blocks), then click <span className="font-medium text-fg">Add note</span> above the selection. Saved only in this browser.
+      </p>
+      {notes.length === 0 ? (
+        <p className="text-[13px] text-subtle">No notes on this lesson yet.</p>
+      ) : (
+        <ul className="space-y-2">
+          {notes.map((n) => (
+            <NoteListItem
+              key={n.id}
+              note={n}
+              onJump={() => jump(n.id)}
+              onEdit={() => edit(n.id)}
+              onDelete={() => deleteNote(n.id)}
+              compact
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

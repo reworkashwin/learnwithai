@@ -20,7 +20,7 @@ import { renderMdx } from "@/lib/mdx/render";
 import { Breadcrumb } from "@/components/navigation/Breadcrumb";
 import { DepthSelector } from "@/components/lessons/DepthSelector";
 import { BookmarkButton, CompleteButton, LessonTracker, TableOfContents } from "@/components/lessons/LessonChrome";
-import { LessonNotesAside, LessonNotesInline, LessonNotesSurface } from "@/components/lessons/LessonNotes";
+import { LessonNotesAside, LessonNotesInline, LessonProseWithNotes } from "@/components/lessons/LessonNotes";
 import { PrereqChips } from "@/components/lessons/PrereqChips";
 import { ModuleProgress } from "@/components/progress/ModuleProgress";
 import { Eyebrow, StatusBadge } from "@/components/ui/primitives";
@@ -65,7 +65,6 @@ export default async function LessonPage({ params }: Params) {
   return (
     <div className="flex">
       <LessonTracker path={lesson.path} />
-      <LessonNotesSurface lessonPath={lesson.path} />
       <main className="min-w-0 flex-1 px-4 pb-24 pt-8 sm:px-8 xl:px-12">
         <article id="lesson-article" className="mx-auto max-w-[860px]">
           <Breadcrumb
@@ -142,9 +141,7 @@ export default async function LessonPage({ params }: Params) {
             )}
           </header>
 
-          <div id="lesson-prose" className="prose-lesson mt-4">
-            {content}
-          </div>
+          <LessonProseWithNotes lessonPath={lesson.path}>{content}</LessonProseWithNotes>
 
           <LessonNotesInline lessonPath={lesson.path} />
 
