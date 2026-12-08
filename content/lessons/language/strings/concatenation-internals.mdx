@@ -1,0 +1,334 @@
+<Layer n={1} title="One label, two compilers">
+
+<Scenario title="Priya prints Book 978 x12">
+
+Priya writes `"Book " + isbn + " x" + copies` with isbn `"978"` and 12 copies. She wants one string, `Book 978 x12`. The language says what the characters are. The compiler chooses how to build them. JDK 21's compiler emits one `invokedynamic`. The same source, compiled as Java 8, emits a chain of `StringBuilder` calls. Both programs print the same line.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+The <code>+</code> is string concatenation. The result is a new string unless the whole expression is a constant. JDK 21 compiles this method to <code>invokedynamic</code> <code>StringConcatFactory.makeConcatWithConstants</code>, with the recipe <code>Book \u0001 x\u0001</code>. <code>--release 8</code> compiles it to <code>new StringBuilder</code>, four <code>append</code>s (<code>Book </code>, the isbn, <code> x</code>, the int), and <code>toString</code>. Both runs print <code>Book 978 x12</code>.
+</>}>
+
+The source looks like four pieces joined by `+`. What did each compiler actually emit, and why is the printed line the same?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A recipe, or a builder you can see">
+
+<Analogy
+  title="A form with blanks, or a clerk with a pen"
+  breaks={<>The form is not magic. The blanks are filled by a method the class file names. The clerk with a pen is the Java 8 shape: allocate a builder, append each piece, ask for a string. You still get one label. The pen is visible in the bytecode. The form's factory is visible in the bootstrap method.</>}
+>
+
+One way to make a label is a printed form: the words `Book` and `x` are already there, and two blanks wait for the isbn and the copy count. Another way is to start a blank slip and write each piece in order.
+
+</Analogy>
+
+`+` on a string is the language's concatenation operator. JLS §15.18.1 says the result is a newly created `String` unless the expression is a constant, and it allows a compiler to use `StringBuffer` or a similar technique so it does not build a temporary string per `+`.
+
+JDK 9 and later, by JEP 280, use `invokedynamic` and `StringConcatFactory` for that technique. You already met `invokedynamic` and a concatenation recipe in the bytecode lesson and in initialization edge cases. This lesson is the same mechanism on Priya's label, with both the JDK 21 shape and the Java 8 shape captured from one source line.
+
+<Recap>
+
+- `+` defines the characters of the result.
+- The compiler picks the technique.
+- JDK 21 emits one `invokedynamic`. Java 8 emits a `StringBuilder` chain.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What the two JDK runs printed">
+
+Both programs call the same method shape, `label("978", 12)`, and both print one line.
+
+<CodeExample src="language/strings/concatenation-internals/Concat21.java" output />
+
+<CodeExample src="language/strings/concatenation-internals/Concat8.java" output />
+
+`Concat8` is the same source compiled with `--release 8` and run on JDK 21. The printed characters do not reveal which strategy ran. The bytecode does.
+
+JDK 21, method `label`:
+
+<Bytecode src="language/strings/concatenation-internals/Concat21.java" method="String label" />
+
+The bootstrap recipe:
+
+<Bytecode src="language/strings/concatenation-internals/Concat21.java" section="bootstrap-methods" title="javap -v Concat21: the concatenation recipe" />
+
+Java 8 shape, method `label`:
+
+<Bytecode src="language/strings/concatenation-internals/Concat8.java" method="String label" />
+
+`\u0001` in the recipe `Book \u0001 x\u0001` is a blank. The first blank is the `String` argument, the isbn. The second is the `int`, the copy count. The fixed text is `Book ` and ` x`. Filled in, that is `Book 978 x12`, the line both programs printed.
+
+The Java 8 bytecode does the same fill in the open: `new StringBuilder`, append the constant `Book `, append the isbn, append the constant ` x`, append the int, `toString`.
+
+<WhatIf q="What if the expression was a constant, such as &quot;Book &quot; + &quot;978&quot;?">
+
+JLS §15.18.1 says a constant expression is not required to create a new object at run time, and §3.10.5 interns it. This `label` method takes a variable isbn and a variable count, so it is not a constant expression. Both compilers still emitted code that runs at the call.
+
+</WhatIf>
+
+<Recap>
+
+- Both runs printed `Book 978 x12`.
+- JDK 21's `label` is `aload_0`, `iload_1`, one `invokedynamic`, `areturn`.
+- The Java 8 shape is a `StringBuilder` built from the same pieces.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Why the compiler is allowed to choose">
+
+If Priya wrote the join as a chain of `concat` calls, that chain would build `Book 978`, then `Book 978 x`, then `Book 978 x12`. The first two would be thrown away. `Book ` is already a literal, not one of those temporaries. The last string is the result. The language explicitly allows the compiler to skip the discarded intermediates. The result's characters are specified. The temporaries are not.
+
+`StringBuffer` is the class the spec names. `StringBuilder` is a similar technique: the same appends, without synchronization. `StringConcatFactory` is another similar technique. It can build the final byte array directly. The lesson does not time them. The microbenchmark lesson already showed why a casual timing of this would lie. What we have is the bytecode and the identical output.
+
+<LessonLink to="jvm/bytecode-and-class-files/invokedynamic">invokedynamic</LessonLink> is where a bootstrap method was first opened. <LessonLink to="jvm/the-class-loader-subsystem/initialization-edge-cases">Initialization edge cases</LessonLink> showed a recipe that had already folded a constant into the text. This recipe keeps two blanks, because isbn and copies are arguments.
+
+<Recap>
+
+- The spec fixes the characters and allows the compiler to avoid temporary strings.
+- `StringBuilder` and `StringConcatFactory` are both "a similar technique."
+- The two class files print the same line.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Walk the JDK 21 instructions">
+
+`label` in `Concat21`, compiled by JDK 21.0.11:
+
+**Step 1. `aload_0`.**
+
+- **What.** Push the isbn reference, argument 0.
+- **Why.** The first blank in the recipe is a `String`.
+- **What changed.** The stack holds `"978"`.
+- **Notice.** The constant `"Book "` is not loaded here. It lives in the recipe.
+
+**Step 2. `iload_1`.**
+
+- **What.** Push `copies`, the int 12.
+- **Why.** The second blank is an `int`. The factory converts it. The spec allows converting a primitive straight to text, without a wrapper you can see.
+- **What changed.** The stack holds the string and the int.
+- **Notice.** There is no `invokestatic String.valueOf` in this method.
+
+**Step 3. `invokedynamic`.**
+
+- **What.** Call site `makeConcatWithConstants:(Ljava/lang/String;I)Ljava/lang/String;`. Bootstrap method `StringConcatFactory.makeConcatWithConstants`. The static argument is the string `Book \u0001 x\u0001`.
+- **Why.** JEP 280 makes this the default strategy for `javac` when the class-file version is 9 or newer. This class file is major version 65, which is Java 21.
+- **What changed.** The two arguments are consumed and a `String` is pushed. Its characters are `Book 978 x12`.
+- **Notice.** The first time the instruction runs, the bootstrap links the call site. Later calls use the linked site. This run printed the line once, so you cannot see a second call skip the bootstrap.
+
+**Step 4. `areturn`.**
+
+- **What.** Return that string to `main`, which prints it.
+- **Why.** `label` is a method. The `+` expression is its whole body.
+- **What changed.** `main` receives the label.
+- **Notice.** `main` itself only loads `"978"`, `bipush 12`, and calls `label`. The joining is inside `label`.
+
+<Recap>
+
+- Two loads, one `invokedynamic`, return.
+- The recipe holds `Book `, ` x`, and two blanks.
+- The printed line is the recipe with those blanks filled.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The sentence that permits both class files">
+
+<Spec source={{ label: "JLS §15.18.1 String Concatenation Operator +", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.18.1", kind: "spec" }}>
+
+The result of string concatenation is a reference to a String object that is the concatenation of the two operand strings. The characters of the left-hand operand precede the characters of the right-hand operand in the newly created string. The String object is newly created (§12.5) unless the expression is a constant expression (§15.29). An implementation may choose to perform conversion and concatenation in one step to avoid creating and then discarding an intermediate String object. To increase the performance of repeated string concatenation, a Java compiler may use the StringBuffer class or a similar technique to reduce the number of intermediate String objects that are created by evaluation of an expression.
+
+</Spec>
+
+`Book 978 x12` is that left-to-right concatenation of `"Book "`, `"978"`, `" x"`, and the decimal text of 12. The Java 8 class file is the `StringBuilder` technique, which is similar to the `StringBuffer` the spec names. The JDK 21 class file is the `invokedynamic` technique from JEP 280. Both are allowed. Neither changes the characters.
+
+`+` is left-associative. `"fiddlers " + 1 + 2` is `("fiddlers " + 1) + 2`, which is the text `fiddlers 12`, not a sum. This lesson's expression starts with a string, so every `+` is concatenation. The count is not added to anything.
+
+<Recap>
+
+- The result's characters are specified, left operand first.
+- A new string is required when the expression is not constant.
+- The compiler may use `StringBuffer` or a similar technique. These two class files are two techniques.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="One result string, not four">
+
+`label` returns one `String`. In the Java 8 shape, the `StringBuilder` is a temporary object in the method frame, and `toString` allocates the result. The intermediate strings a naive `concat` chain would allocate are absent from that bytecode: each `append` writes into the builder.
+
+In the JDK 21 shape, the bytecode of `label` allocates nothing itself. The linked method inside `StringConcatFactory` allocates the result. The recipe's blanks are filled there. After `areturn`, the builder or the factory's scratch is eligible for collection. `main` holds the result only for the `println`.
+
+The constant `"978"` in `main` is a pooled literal, from the previous lesson. The result `Book 978 x12` is not that literal. The run did not compare them with `==`. It only printed the result.
+
+<Recap>
+
+- Both strategies produce one result string.
+- The Java 8 shape shows the temporary builder in `label`.
+- The JDK 21 shape hides the allocation inside the linked call.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The recipe and the older chain">
+
+The bootstrap methods attribute of `Concat21` is:
+
+```text
+0: REF_invokeStatic java/lang/invoke/StringConcatFactory.makeConcatWithConstants
+   Method arguments:
+     #46 Book \u0001 x\u0001
+```
+
+<Fidelity level="impl" label="javac, OpenJDK 21.0.11, class file 65" />
+
+`\u0001` is the slot marker, the same convention the initialization-edge-cases lesson showed. Two slots, two runtime arguments, descriptor `(Ljava/lang/String;I)Ljava/lang/String;`.
+
+`Concat8` was compiled with `--release 8`, so the class file is the Java 8 strategy even though it ran on JDK 21. Its `label` contains `new StringBuilder`, `ldc "Book "`, `append`, `ldc " x"`, `append` of the int, and `toString`. That is the strategy JEP 280 replaced as the default. It is still what you get when you ask `javac` for a release before 9.
+
+<Recap>
+
+- The JDK 21 recipe is `Book \u0001 x\u0001`.
+- `--release 8` emits the builder chain for the same source.
+- The runtime that executed both was JDK 21.0.11. The difference is the class file.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Reading + without guessing the class file">
+
+Trust `+` for the characters. Do not trust a blog that says modern `javac` "always uses StringBuilder" or "never allocates." This JDK 21 method does not mention `StringBuilder`. The Java 8 class file does. A loop that does `s = s + piece` still builds a new string per iteration, whichever strategy compiles each `+`. The next lesson's builder is what you write when the loop is yours.
+
+Do not time `+` against `StringBuilder` in a five-line `main`. The JIT lesson showed that a short run measures the compiler as much as the copies.
+
+A constant folded into a recipe, as in the initialization-edge-cases lesson, will not see a later change to the original `static final` until you recompile. This `label` does not fold isbn or copies. They are parameters.
+
+<Recap>
+
+- Same source, two legal class files, one printed line.
+- A loop of `+` still copies the growing text.
+- The builder you write yourself is the next lesson.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="The label Priya actually wanted">
+
+`Book 978 x12` came out of both compilers. JDK 21 expressed the join as one `invokedynamic` and the recipe `Book \u0001 x\u0001`. Java 8 expressed it as `StringBuilder`. When Priya appends in a loop, she does not want a new strategy per iteration. She wants one builder, and she wants to know when it grows. That is the next lesson.
+
+### Check your understanding
+
+<Quiz
+  id="concat-out"
+  options={[
+    { text: "Both print Book 978 x12.", correct: true, why: "Concat21 and Concat8 each printed that line." },
+    { text: "Only the Java 8 class file prints it. JDK 21 prints the recipe.", why: "The recipe is in the class file. The program printed the filled-in label." },
+    { text: "JDK 21 prints Book 978 x12 and Java 8 throws.", why: "Concat8 printed the same line. It was compiled with --release 8 and run on JDK 21." }
+  ]}
+>
+
+What do `Concat21` and `Concat8` print?
+
+</Quiz>
+
+<Quiz
+  id="concat-indy"
+  options={[
+    { text: "invokedynamic makeConcatWithConstants, recipe Book \\u0001 x\\u0001.", correct: true, why: "That is the captured bytecode and bootstrap argument of Concat21.label." },
+    { text: "new StringBuilder and append, same as Java 8.", why: "That is Concat8, compiled with --release 8." },
+    { text: "Four invokevirtual concat calls.", why: "Neither class file shows a chain of String.concat." }
+  ]}
+>
+
+What does JDK 21's `javac` emit for `label`?
+
+</Quiz>
+
+<Quiz
+  id="concat-spec"
+  options={[
+    { text: "The characters are specified. The compiler may use StringBuffer or a similar technique.", correct: true, why: "JLS §15.18.1. StringBuilder and StringConcatFactory are similar techniques. Both runs printed the same characters." },
+    { text: "The JLS requires invokedynamic.", why: "invokedynamic is JEP 280, the JDK 9+ compiler strategy. The spec names StringBuffer or a similar technique." },
+    { text: "The JLS requires a new string per plus sign.", why: "The spec allows the implementation to avoid intermediate String objects." }
+  ]}
+>
+
+What does the language require of `"Book " + isbn + " x" + copies`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How does javac compile string + today?" level="Mid" followUp="What did Java 8 emit?">
+
+For a class file of version 9 or newer, `javac` emits `invokedynamic` to `StringConcatFactory.makeConcatWithConstants` (JEP 280). On JDK 21.0.11, `"Book " + isbn + " x" + copies` compiled to `aload_0`, `iload_1`, that `invokedynamic`, and `areturn`. The bootstrap argument was `Book \u0001 x\u0001`. The same source with `--release 8` compiled to `new StringBuilder`, append of `Book `, append of the isbn, append of ` x`, append of the int, and `toString`. Both ran on JDK 21 and printed `Book 978 x12`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Does + always create a new String?" level="Junior" followUp="When is the result interned?">
+
+JLS §15.18.1 says the result object is newly created unless the expression is a constant expression. A constant expression is interned with the other literals. `label` is not a constant expression, because isbn and copies are arguments. The compiler may still skip intermediate strings. That permission is why one `invokedynamic`, or one builder, can implement three `+` signs.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Match the class file">
+
+You have two class files of this method:
+
+```java
+static String label(String isbn, int copies) {
+    return "Book " + isbn + " x" + copies;
+}
+```
+
+One was compiled by JDK 21. One was compiled with `--release 8`. Which instructions do you expect in each, and what does each print for `label("978", 12)`?
+
+<Hint n={1}>JEP 280 changed the default strategy at class-file version 9.</Hint>
+
+<Hint n={2}>The printed characters follow the JLS, not the strategy.</Hint>
+
+<Solution>
+
+JDK 21: `aload_0`, `iload_1`, `invokedynamic` `makeConcatWithConstants` with recipe `Book \u0001 x\u0001`, `areturn`. Java 8: `new StringBuilder`, append `Book `, append isbn, append ` x`, append the int, `toString`. Both print `Book 978 x12`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`return "Book " + isbn + " x" + copies;`}>
+
+`isbn` is `"978"` and `copies` is 12. This trace is the JDK 21 class file.
+
+1. **The loads.** `aload_0` pushes `"978"`. `iload_1` pushes 12. The constants `Book ` and ` x` are not on the stack. They are in the recipe.
+2. **The call.** `invokedynamic` links, on first use, through `StringConcatFactory.makeConcatWithConstants`. The recipe is `Book \u0001 x\u0001`.
+3. **The fill.** The first slot receives `978`. The second receives the decimal text of 12. The result characters are `Book 978 x12`.
+4. **The return.** `areturn` hands that string to `main`, which prints it. The Java 8 class file reaches the same characters through `StringBuilder.append` and `toString`.
+
+</TraceThisLine>
+
+<Summary>
+
+- `"Book " + isbn + " x" + copies` printed `Book 978 x12` from a JDK 21 class file and from a `--release 8` class file.
+- JDK 21 compiled it to one `invokedynamic` with recipe `Book \u0001 x\u0001`. Java 8 compiled it to `StringBuilder`.
+- The language specifies the characters and allows either technique. A loop that should keep one buffer is the next lesson.
+
+</Summary>
+
+</Layer>

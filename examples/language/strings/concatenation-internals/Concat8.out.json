@@ -1,0 +1,14 @@
+{
+  "file": "language/strings/concatenation-internals/Concat8.java",
+  "command": "javac --release 8 Concat8.java   (JDK 21.0.11)\n$ java -cp <classes> Concat8   (JDK 21.0.11)",
+  "javaVersion": "21.0.11 (compiled with 21.0.11)",
+  "javaVendor": "Homebrew",
+  "verifiedAt": "2026-12-07T15:58:56.633Z",
+  "exitCode": 0,
+  "stdout": "Book 978 x12\n",
+  "stderr": "",
+  "nondeterministic": false,
+  "javap": {
+    "Concat8": "public class Concat8 {\n  public Concat8();\n    Code:\n       0: aload_0\n       1: invokespecial #1                  // Method java/lang/Object.\"<init>\":()V\n       4: return\n    LineNumberTable:\n      line 4: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0       5     0  this   LConcat8;\n\n  static java.lang.String label(java.lang.String, int);\n    Code:\n       0: new           #7                  // class java/lang/StringBuilder\n       3: dup\n       4: invokespecial #9                  // Method java/lang/StringBuilder.\"<init>\":()V\n       7: ldc           #10                 // String Book\n       9: invokevirtual #12                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      12: aload_0\n      13: invokevirtual #12                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      16: ldc           #16                 // String  x\n      18: invokevirtual #12                 // Method java/lang/StringBuilder.append:(Ljava/lang/String;)Ljava/lang/StringBuilder;\n      21: iload_1\n      22: invokevirtual #18                 // Method java/lang/StringBuilder.append:(I)Ljava/lang/StringBuilder;\n      25: invokevirtual #21                 // Method java/lang/StringBuilder.toString:()Ljava/lang/String;\n      28: areturn\n    LineNumberTable:\n      line 6: 0\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0      29     0  isbn   Ljava/lang/String;\n          0      29     1 copies   I\n\n  public static void main(java.lang.String[]);\n    Code:\n       0: getstatic     #25                 // Field java/lang/System.out:Ljava/io/PrintStream;\n       3: ldc           #31                 // String 978\n       5: bipush        12\n       7: invokestatic  #33                 // Method label:(Ljava/lang/String;I)Ljava/lang/String;\n      10: invokevirtual #39                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V\n      13: return\n    LineNumberTable:\n      line 10: 0\n      line 11: 13\n    LocalVariableTable:\n      Start  Length  Slot  Name   Signature\n          0      14     0  args   [Ljava/lang/String;\n}\n"
+  }
+}

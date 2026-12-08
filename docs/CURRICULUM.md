@@ -142,7 +142,7 @@ This is the full structure: modules → chapters → lessons with their key subt
 
 ## M02 — Java Language Deep Dive
 **Why:** Collections, concurrency and every framework depend on these language mechanics. Examples: equals/hashCode for HashMap, generics for type-safe APIs, lambdas for streams and CompletableFuture, reflection and dynamic proxies for Spring.
-**Requires:** M01. **Signature viz:** `◆ string-pool`, `◆ exception-propagation`, `◆ type-erasure`, `◆ stream-pipeline`, `◆ dynamic-proxy`.
+**Requires:** M01. **Signature viz:** `◆ exception-propagation`, `◆ type-erasure`, `◆ stream-pipeline`, `◆ dynamic-proxy`.
 
 ### C1 java.lang.Object
 - **L1 The Object class and its methods** — what every class inherits and why.
@@ -152,7 +152,7 @@ This is the full structure: modules → chapters → lessons with their key subt
 
 ### C2 Strings
 - **L1 String immutability and why** — security, caching hash, thread safety, pool.
-- **L2 The String pool** — literals vs `new String`; `intern()`; pool lives in the heap (since JDK 7). `◆ string-pool`
+- **L2 The String pool** — literals vs `new String`; `intern()`; pool lives in the heap (since JDK 7).
 - **L3 String internals** — compact strings (Latin-1/UTF-16 coder, JDK 9); `hashCode` caching; Unicode, code points, `char` limits.
 - **L4 Concatenation internals** — `+` → `StringBuilder` (old) → `invokedynamic` `StringConcatFactory` (JDK 9+).
 - **L5 StringBuilder vs StringBuffer** — growth strategy; synchronization cost.

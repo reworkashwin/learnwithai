@@ -75,6 +75,31 @@
   definition: Object's protected native method that creates a new instance and copies each field as if by assignment, a shallow copy. The class must implement the marker interface Cloneable, or the call throws CloneNotSupportedException. A copy constructor is the usual way to duplicate an object and the objects its fields point at.
   introducedIn: language/javalangobject/tostring-getclass-clone
 
+- id: string-pool
+  term: String pool
+  definition: The private table of unique String objects maintained by the class String. Literals and constant expressions are interned into it, and String.intern returns the pooled string that equals the receiver, or adds the receiver.
+  introducedIn: language/strings/the-string-pool
+
+- id: compact-string
+  term: Compact string
+  definition: OpenJDK's representation, since JDK 9, that stores a string in Latin-1 bytes when every character fits, and in UTF-16 otherwise. A private coder byte records which. It is on by default and is not a rule of the language.
+  introducedIn: language/strings/string-internals
+
+- id: code-point
+  term: Code point
+  definition: A single Unicode character. A char is a 16-bit code unit, so a character above U+FFFF is one code point stored as two chars. String.length counts code units, and codePointCount counts code points.
+  introducedIn: language/strings/string-internals
+
+- id: string-builder
+  term: StringBuilder
+  definition: A mutable sequence of characters. append writes into the same object, length is how many characters are written, and capacity is how many it can hold before the next append allocates a larger buffer. StringBuffer is the same idea with synchronized methods.
+  introducedIn: language/strings/stringbuilder-vs-stringbuffer
+
+- id: text-block
+  term: Text block
+  definition: A string literal written across lines between triple-quote delimiters. The content starts on the line after the opening delimiter, and incidental white space is removed as if by String.stripIndent.
+  introducedIn: language/strings/text-blocks-formatting-and-common-string-pitfalls
+
 - id: autoboxing
   term: Autoboxing
   definition: The compiler's automatic conversion of a primitive (such as int 101) into its wrapper object (Integer); javac implements it by calling Integer.valueOf(101). Unboxing is the reverse (for example intValue()). For int values from -128 to 127, boxing always returns the same cached Integer object, so == can succeed for small values but not in general; compare wrapper objects with equals().

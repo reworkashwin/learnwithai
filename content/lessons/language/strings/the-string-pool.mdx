@@ -1,0 +1,332 @@
+<Layer n={1} title="Two slips that are the same slip">
+
+<Scenario title="Priya writes the isbn twice">
+
+Priya types `"978"` in two places in one program. She also builds a third string with `new String("978")`, and a fourth by joining `"97"` and `"8"` at run time. The characters match in every case. The question is which variables point at one object.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+Two string literals with the same characters are the same object. <code>new String("978")</code> is a different object with the same characters. <code>intern()</code> hands back the shared one. A string built with <code>+</code> at run time is not that shared object until you call <code>intern()</code>.
+</>}>
+
+The characters are the same. Which of these variables are the same object, and which only compare equal?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A shelf of unique printed slips">
+
+<Analogy
+  title="One master slip in the drawer"
+  breaks={<>A master slip is still an ordinary piece of paper. It does not live in a special room. <code>new String</code> prints a fresh slip even when a master already exists. Calling <code>intern</code> looks up the master. It does not rewrite the fresh slip into the master.</>}
+>
+
+The shop keeps one master slip for each distinct isbn text. Writing `"978"` twice does not print two masters. Asking for a new string prints a customer copy. You can ask the shop to look up the master that matches a customer copy.
+
+</Analogy>
+
+The master slips are the <Term id="string-pool">string pool</Term>. It is a table, kept by the class `String`, of one shared object per distinct sequence of characters that has been interned. A literal is placed there for you. `new` does not look there for the object it returns. `intern` does.
+
+<Recap>
+
+- A literal is a shared object.
+- `new String` is a separate object.
+- `intern` returns the shared object with the same characters.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What the JDK 21 run printed">
+
+<CodeExample src="language/strings/the-string-pool/ShelfPool.java" output />
+
+`literals==true` is `"978" == "978"`. Two literals, one object.
+
+`new==false` is that literal compared with `new String("978")`. Same characters, different object. `newEquals=true` is `equals` on that pair. The previous chapter's `equals` is character comparison here, and `==` is still the reference.
+
+`intern==true` is the literal compared with `c.intern()`. `intern` returned the pooled object. It did not make `c` itself become that object. The program stored the return value in `d`.
+
+`built==false` is `new String("97") + "8"` compared with the literal. The characters are `978`. The object is not the literal. `builtIntern==true` is the same built string after `intern()`.
+
+`class=java.lang.String` is the class of the literal. The pooled object is a `String`. This run does not print an address, and it does not show which region of memory holds the object.
+
+<WhatIf q="What if Priya compared c == c.intern()?">
+
+That would be false on this program. `c` is the object `new` returned. `c.intern()` returns the pooled literal, which the run already showed is not `c` (`new==false` and `intern==true` together mean `d` is `a`, not `c`).
+
+</WhatIf>
+
+<Recap>
+
+- Literals compare identical with `==`.
+- `new String("978")` compares equal and is not identical, until you keep the result of `intern()`.
+- The joined `"97"` and `"8"` was not the literal until `intern()`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Why the share is allowed">
+
+The previous lesson showed that a string's characters do not change. That is what makes a shared slip safe. If Priya could edit the characters of the literal `"978"`, every other `"978"` in the program would change with it. She cannot, so the language can use one object.
+
+The pool is not a second kind of string. `class=java.lang.String` says the literal is an ordinary `String`. The previous lesson's `concat` still returns a new string when you add characters. Sharing applies to text that already exists and was interned, not to every result of a method.
+
+<LessonLink to="language/strings/string-immutability-and-why">String immutability and why</LessonLink> is the reason the share cannot surprise another variable.
+
+<Recap>
+
+- Immutability is why one object can stand for every literal `"978"`.
+- The pooled object is a `String`.
+- Building new text does not automatically reuse that object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Walk each variable">
+
+**Step 1. `String a = "978"; String b = "978";`**
+
+- **What.** Both variables are set to the literal.
+- **Why.** JLS §3.10.5 says a string literal always refers to the same instance of class `String`, because literals and constant expressions are interned.
+- **What changed.** `a` and `b` point at one object. The run printed `literals==true`.
+- **Notice.** This is not `equals`. It is `==`.
+
+**Step 2. `String c = new String("978");`**
+
+- **What.** `new String("978")` allocates a different object, which is why `==` is false. On OpenJDK 21.0.11 that constructor shares the literal's byte array and copies `coder`, `hash`, and `hashIsZero`. It does not allocate a second array.
+- **Why.** `new` means a new object. The argument being a pooled literal does not change that. The wasted part is the extra object, not a second copy of the three bytes.
+- **What changed.** `c` is a different reference. `new==false`, `newEquals=true`.
+- **Notice.** `new String("...")` of a literal is the usual way to get a second object by accident.
+
+**Step 3. `String d = c.intern();`**
+
+- **What.** `intern` looks for a pooled string that `equals` `c`. The literal is already there, so it returns that object.
+- **Why.** The javadoc says: if the pool already contains a string equal to this one, the pooled string is returned. Otherwise this string is added.
+- **What changed.** `d` points at the literal. `c` still points at the other object. `intern==true`.
+- **Notice.** You have to use the return value. `intern` does not assign back into `c`.
+
+**Step 4. `String built = new String("97") + "8";`**
+
+- **What.** This is not a constant expression. The left side is a `new` expression, computed at run time, then concatenated.
+- **Why.** The language interns literals and constant expressions. It does not promise to intern every `+`.
+- **What changed.** `built` has the characters `978` and is not the literal. `built==false`. After `intern`, `builtIntern==true`.
+- **Notice.** One run of this expression produced a non-pooled string. Do not generalize to "every `+` is a new object" from this line alone. A constant expression such as `"97" + "8"` is interned by the rule in §3.10.5. This program did not print that form.
+
+<Recap>
+
+- Literals share an instance.
+- `new` allocates another object. On this JDK it shares the literal's byte array.
+- `intern` returns the pooled instance, and a non-constant `+` in this run was not pooled until then.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The two sentences that decide it">
+
+<Spec source={{ label: "JLS §3.10.5 String Literals", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-3.html#jls-3.10.5", kind: "spec" }}>
+
+Moreover, a string literal always refers to the same instance of class String. This is because string literals - or, more generally, strings that are the values of constant expressions (§15.29) - are "interned" so as to share unique instances, as if by execution of the method String.intern (§12.5).
+
+</Spec>
+
+<Spec source={{ label: "Java SE 21 String.intern", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#intern()", kind: "spec" }}>
+
+A pool of strings, initially empty, is maintained privately by the class String. When the intern method is invoked, if the pool already contains a string equal to this String object as determined by the equals(Object) method, then the string from the pool is returned. Otherwise, this String object is added to the pool and a reference to this String object is returned. All literal strings and string-valued constant expressions are interned.
+
+</Spec>
+
+`literals==true` is the first sentence. `intern==true` is the second, because the literal was already in the pool, so `c.intern()` returned it. `built==false` fits the same rule: `new String("97") + "8"` is not a constant expression, so the language did not intern it. `built.intern()` then found the literal by `equals` and returned it.
+
+The constant pool in a class file, from the bytecode lessons, is a different table. It holds the literal's characters in the class file. The string pool is the run-time table of `String` objects. Resolving that constant-pool entry interns a `String`. JVMS §5.4 says resolution is part of linking, and an implementation may resolve a symbolic reference when it is first used. Loading the class is not itself the intern. This lesson's `==` results are the run-time table.
+
+<Recap>
+
+- Literals and constant expressions share one instance.
+- `intern` returns the pooled string that `equals` the receiver, or adds the receiver.
+- The class-file constant pool is not this table.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Ordinary objects, not a special room">
+
+`a` and `b` are two references to the literal on the heap. `c` is a reference to a second `String`. `d` is another name for the literal, not for `c`.
+
+On OpenJDK 21.0.11 the copy constructor shares the array:
+
+```java
+public String(String original) {
+    this.value = original.value;
+    this.coder = original.coder;
+    this.hash = original.hash;
+    this.hashIsZero = original.hashIsZero;
+}
+```
+
+<Fidelity level="impl" label="OpenJDK String.java, jdk-21.0.11-ga" />
+
+The two objects differ, which is `new==false`. The byte array does not.
+
+Nothing in the printed output is a memory address. `class=java.lang.String` only names the class.
+
+Historically, interned strings lived in the permanent generation. JDK-6962931 moved them onto the ordinary heap in JDK 7, and JDK 8 removed the permanent generation. That is history of the implementation. This run does not measure a region. What it does show is that the pooled value is a normal `String` object you can compare with `==`.
+
+<Fidelity level="impl" label="JDK-6962931, JDK 7" />
+
+<Recap>
+
+- The literal and the `new` string are both heap objects.
+- Two references, `a` and `b`, point at the literal.
+- The run does not reveal an address or a special region.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="What intern does, and what this JDK does not print">
+
+`String.intern` is a native method. The javadoc quoted above is the contract: one pooled object per distinct character sequence that has been interned, chosen by `equals`. The JDK keeps that table privately. The lesson does not open the table with reflection, and it does not claim a particular hash layout inside the JDK.
+
+HotSpot's string table is a weak `OopStorage` created as `"StringTable Weak"`, and it drops dead entries. An interned string that nothing else points at can be collected. A literal stays reachable while its class is loaded, because the resolved constant pool points at it strongly. Interning every formatted label is still a bad default: it is not a substitute for `equals`, and the strings stay reachable until they are otherwise unused. This run interned text that was already the literal `"978"`.
+
+<Fidelity level="impl" label="HotSpot stringTable.cpp, jdk-21.0.11-ga" />
+
+<Recap>
+
+- `intern` is specified by `equals`, and the table is private.
+- The HotSpot table is weak. A literal stays reachable from its class's constant pool.
+- This program only interned text that matched an existing literal.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="The comparisons people get wrong">
+
+`==` on strings asks the pool question by accident. `newEquals=true` and `new==false` are the pair that makes `equals` the right tool for "same isbn text." Use `==` only when you mean "same object," which for strings you mean only when you are studying the pool or you have interned both sides on purpose.
+
+`new String("978")` allocates a second object. On this JDK that object shares the literal's byte array. It still needs `equals` to match the original, because `==` is false. Prefer the literal.
+
+A compile-time constant `"97" + "8"` is interned. The run's `new String("97") + "8"` is not that expression. Read the expression before you predict `==`.
+
+<Recap>
+
+- Compare string text with `equals`.
+- `==` is the pool question.
+- `new String` of a literal is a second object.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="One isbn, two objects, one master">
+
+Priya can write `"978"` in as many methods as she likes and get one object. A string she builds at run time matches it with `equals`, and matches it with `==` only after `intern` returns the master. The next lesson opens the object itself: how those three characters are stored, and where the hash 56538 is written.
+
+### Check your understanding
+
+<Quiz
+  id="pool-literal"
+  options={[
+    { text: "true. The two literals are one object.", correct: true, why: "The run printed literals==true, and JLS §3.10.5 requires one instance for a string literal." },
+    { text: "false. Each literal is a new object.", why: "literals== was true." },
+    { text: "It depends on the hash code.", why: "The program compared references, and the result was true." }
+  ]}
+>
+
+What does `"978" == "978"` print?
+
+</Quiz>
+
+<Quiz
+  id="pool-new"
+  options={[
+    { text: "The same object as the literal.", why: "new== was false. new allocates a different object." },
+    { text: "A different object, which equals the literal, and intern() returns the literal.", correct: true, why: "new==false, newEquals=true, intern==true." },
+    { text: "null.", why: "The program printed false, true, and true for the three comparisons. None of those is a null result." }
+  ]}
+>
+
+What is `new String("978")` relative to the literal `"978"`?
+
+</Quiz>
+
+<Quiz
+  id="pool-built"
+  options={[
+    { text: "It was already the literal, because the characters are 978.", why: "built== was false. Same characters are equals, not ==." },
+    { text: "It was not the literal. intern() returned the literal.", correct: true, why: "built==false and builtIntern==true. The expression is not a constant expression." },
+    { text: "The join throws.", why: "The program printed both booleans." }
+  ]}
+>
+
+What did `new String("97") + "8"` do in this run?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Why can two string literals compare equal with ==?" level="Junior" followUp="What does new String change?">
+
+JLS §3.10.5 says a string literal always refers to the same instance, because literals and constant expressions are interned, as if by `String.intern`. On JDK 21, `"978" == "978"` printed true. `new String("978")` printed false for `==` and true for `equals`. `intern()` on that object returned the literal, so `==` against the literal became true. The built expression `new String("97") + "8"` was not the literal until `intern()`.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Where does the string pool live?" level="Mid" followUp="What did the run actually print about memory?">
+
+`String.intern` maintains a pool privately. The pooled values are ordinary `String` objects. JDK-6962931 moved interned strings out of the permanent generation onto the heap in JDK 7. This lesson's run printed `class=java.lang.String` and the `==` results. It did not print an address or a region. The class-file constant pool is a different table: it stores the literal in the class file, and interning happens as the class is loaded.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Predict the six booleans">
+
+```java
+String a = "978";
+String b = "978";
+String c = new String("978");
+String built = new String("97") + "8";
+```
+
+What are `a == b`, `a == c`, `a.equals(c)`, `a == c.intern()`, `a == built`, and `a == built.intern()`?
+
+<Hint n={1}>A literal is interned. new is not. intern returns the pooled object.</Hint>
+
+<Hint n={2}>new String("97") + "8" is computed at run time.</Hint>
+
+<Solution>
+
+true, false, true, true, false, true. That is the JDK 21 run: `literals==true`, `new==false`, `newEquals=true`, `intern==true`, `built==false`, `builtIntern==true`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`String d = c.intern();`}>
+
+`c` points at the object from `new String("978")`. The literal `"978"` is already in the pool.
+
+1. **The lookup.** `intern` asks whether the pool has a string that `equals` `c`. The literal does.
+2. **The return.** The method returns that literal. It does not return `c`.
+3. **The assignment.** `d` now points at the literal. `c` is unchanged, so `c == d` would be false, while `a == d` printed true.
+4. **The characters.** Both objects still contain `978`. `equals` was already true before `intern`.
+
+</TraceThisLine>
+
+<Summary>
+
+- `"978" == "978"` was true. `new String("978")` was a different object with the same characters, and `intern()` returned the literal.
+- `new String("97") + "8"` was not the literal until `intern()`, because that expression is not a constant expression.
+- The pooled object is a `java.lang.String`. The class-file constant pool is a different table.
+
+</Summary>
+
+</Layer>

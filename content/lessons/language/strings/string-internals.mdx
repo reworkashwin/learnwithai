@@ -1,0 +1,330 @@
+<Layer n={1} title="What is inside the slip">
+
+<Scenario title="Priya looks past the isbn">
+
+Priya has a `String` `"978"`. She knows the characters do not change, and she knows `hashCode` prints 56538. She wants to know how this JDK stores those characters, and where the 56538 goes after the first call. She also has a rupee sign and a smile, and she wants to know why one of them counts as two `char`s.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+On OpenJDK 21 with compact strings left on, <code>"978"</code> is stored with coder 0, Latin-1. <code>new String</code> copies the literal's hash field. On this run that field was still 0, and <code>hashCode</code> then wrote 56538. An empty string whose hash is computed leaves the hash field at 0 and sets <code>hashIsZero</code>. A smile is one code point and two <code>char</code>s. A rupee is one code point stored with coder 1, because it does not fit in Latin-1.
+</>}>
+
+The public methods only show the text and the hash. What does this JDK keep in private fields, and why is a smile longer than a rupee?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A code, a byte, and a remembered int">
+
+<Analogy
+  title="A stamp on the back of the slip"
+  breaks={<>The stamp is not part of the language. Another JDK can store the characters differently. The characters you read with public methods stay the string. The stamp is a cache, and a zero hash needs a second stamp so the cache can tell "not computed" from "computed, and the answer is zero."</>}
+>
+
+The slip shows `978`. On the back, this JDK writes a small code for how the characters are packed, and a stamp of the hash once that hash has been computed. A new string made from another string copies that stamp, including a blank one.
+
+</Analogy>
+
+<Term id="compact-string">Compact strings</Term> are OpenJDK's way, since JDK 9, of storing a string of Latin-1 characters in one byte each. A string that needs more than Latin-1 is stored in UTF-16, two bytes per `char`. The private `coder` byte says which. This is an implementation. JLS §4.3.3 says the value is a sequence of code points. It does not say the bytes are Latin-1.
+
+A <Term id="code-point">code point</Term> is one Unicode character. A `char` is a 16-bit code unit. Most characters are one `char`. A character outside the basic multilingual plane is two `char`s, a surrogate pair. `length()` counts `char`s. `codePointCount` counts characters.
+
+<Recap>
+
+- `coder` 0 means Latin-1 bytes on this JDK. `coder` 1 means UTF-16.
+- `hash` remembers `hashCode`, and `hashIsZero` remembers a real zero.
+- `length` counts `char` values, not Unicode characters.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What the JDK 21 run printed">
+
+The program reads private fields. Java 21 does not open `java.lang` to the unnamed module, so the launch used `--add-opens java.base/java.lang=ALL-UNNAMED`. Without that flag, `setAccessible` throws `InaccessibleObjectException`. The numbers below are an observation of OpenJDK 21.0.11 with compact strings on, which is the default. They are not a language rule.
+
+<CodeExample src="language/strings/string-internals/InsideIsbn.java" output />
+
+`latinCoder=0` is `new String("978")`. `wideCoder=1` is `new String("₹")`. The rupee sign does not fit in one Latin-1 byte, so this JDK used UTF-16.
+
+`latinBytes=3` is `getBytes(UTF_8).length` for `"978"`. Those three characters are one byte each in UTF-8 as well. That print is the UTF-8 encoding length, not a read of the internal array. The internal layout is the `coder` value, which was 0.
+
+`beforeHash=0` is the `hash` field of `new String("978")` before `hashCode` on that object. The `String(String)` constructor copies `hash` and `hashIsZero` from the original, and it shares the byte array. This literal had not been hashed yet, so the copied field was 0. `hashCode=56538` is the public result, the same int as the isbn lesson. `afterHash=56538` is the field afterwards. If the literal had already been hashed, the new object would have started at 56538.
+
+`emptyHash=0` is `hashCode` of a new `""`. `emptyField=0` is the `hash` field after that call. `emptyFlag=true` is `hashIsZero`. A zero result must not look like a missing cache, because `hash` defaults to 0 and a copied 0 can mean the same thing. The flag is how this JDK tells the two zeros apart.
+
+`smileLength=2` and `smilePoints=1` are `"🙂"`. One character, two `char`s. `rupeeLength=1` and `rupeePoints=1` are `"₹"`. One character, one `char`, and still `coder` 1 because Latin-1 cannot hold it.
+
+<WhatIf q="What if the JVM was started with -XX:-CompactStrings?">
+
+JEP 254 says that flag stores every string as UTF-16. This run did not pass it. `latinCoder=0` is the default compact form, not a promise that every JDK stores `"978"` as coder 0.
+
+</WhatIf>
+
+<Recap>
+
+- `"978"` was coder 0. On this run its copied hash was 0, and `hashCode` then stored 56538.
+- `""` left `hash` at 0 and set `hashIsZero`.
+- `"🙂"` has length 2 and one code point. `"₹"` has length 1 and coder 1.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Why the cache and the coder exist">
+
+The hash lesson required equal strings to share a hash, and showed 56538 for `"978"`. Computing it walks every character. The characters never change, so the JDK can store the int. The empty string's hash is specified as zero, and the field's default is also zero, so a boolean records "we already computed zero."
+
+The coder exists to save space. An isbn is ASCII. One byte per character is enough. A rupee sign is not in Latin-1, so the same class switches that string to UTF-16. Callers of `length`, `charAt`, and `hashCode` still see the public rules. `coder` is not a field you are meant to read. This lesson reads it to see the representation, with the module opened on purpose.
+
+<Recap>
+
+- The hash is cached because the characters are fixed and the function is pure.
+- Zero is a legal hash, so it needs its own flag.
+- Latin-1 is a space optimization for strings that fit. The rupee does not fit.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Walk the field reads">
+
+The fields in OpenJDK 21.0.11 are `private final byte coder`, `private int hash` defaulting to 0, and `private boolean hashIsZero` defaulting to false. `LATIN1` is 0 and `UTF16` is 1.
+
+**Step 1. A new `"978"`.**
+
+- **What.** `new String("978")` allocates a new object, shares the literal's byte array, and copies `coder`, `hash`, and `hashIsZero`. The run reads `coder` as 0 and `hash` as 0.
+- **Why.** The characters fit in Latin-1. The constructor assigns `this.hash = original.hash`. This literal's hash was still 0, so the new field is 0. A new object does not clear a hash the original already has.
+- **What changed.** The new object's hash is a copy of the literal's hash. `hashCode` has not run on this object yet.
+- **Notice.** `beforeHash=0` on this run means the copied cache was empty. It does not mean every `new String` starts at 0.
+
+**Step 2. `hashCode`.**
+
+- **What.** The method sees `hash == 0` and `hashIsZero == false`, computes the int, and because 56538 is not zero, assigns it to `hash`.
+- **Why.** That is the body in `String.java` at `jdk-21.0.11-ga`. A zero result would set `hashIsZero` and leave `hash` at 0.
+- **What changed.** `afterHash=56538`. A second public call can return the field.
+- **Notice.** The comment in that method calls the write a benign data race. Only one of the two fields is written, and the result depends only on the immutable characters.
+
+**Step 3. The empty string.**
+
+- **What.** `hashCode` returns 0, the field stays 0, and `hashIsZero` becomes true.
+- **Why.** The javadoc says the hash of the empty string is zero. The flag stops the next call from treating 0 as "not yet computed."
+- **What changed.** `emptyFlag=true`.
+- **Notice.** Without the flag, every `hashCode` on `""` would recompute.
+
+**Step 4. The smile and the rupee.**
+
+- **What.** `"🙂"` reports length 2 and one code point. `"₹"` reports length 1, one code point, and coder 1.
+- **Why.** 🙂 is U+1F642, above U+FFFF, so UTF-16 uses a surrogate pair: two `char`s, one code point. ₹ is U+20B9, one `char`, and that value does not fit in Latin-1, so `coder` is `UTF16`.
+- **What changed.** Nothing about the isbn. These are separate strings.
+- **Notice.** `length()` is not "number of characters you see."
+
+<Recap>
+
+- New `"978"` on this run: coder 0, copied hash 0, then 56538 after `hashCode`.
+- Empty string: hash result 0, field 0, flag true.
+- Smile: two `char`s. Rupee: one `char`, UTF-16 storage.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The public rules around the private fields">
+
+<Spec source={{ label: "Java SE 21 String.hashCode", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#hashCode()", kind: "spec" }}>
+
+The hash code for a String object is computed as s[0]*31^(n-1) + s[1]*31^(n-2) + ... + s[n-1] using int arithmetic, where s[i] is the i-th character of the string, n is the length of the string, and ^ indicates exponentiation. (The hash value of the empty string is zero.)
+
+</Spec>
+
+56538 is that formula on the characters of `"978"`, already derived in the hash lesson. The field is only a cache of it. `emptyHash=0` is the parenthetical sentence.
+
+`length` returns the number of Unicode code units. `codePointCount` counts code points. The smile's 2 and 1 are those two methods on one string.
+
+JEP 254 is the compact-string design: Latin-1 or UTF-16, selected per string, on by default, disabled with `-XX:-CompactStrings`. The `coder` values in this run match that design on OpenJDK 21.0.11. They are not in the JLS.
+
+<LessonLink to="language/javalangobject/hashcode-and-the-equalshashcode-contract">hashCode and the equals/hashCode contract</LessonLink> derived 56538. This lesson shows the field that received it.
+
+<Recap>
+
+- The hash formula is specified. The cache fields are not.
+- `length` and `codePointCount` answer different questions, and the smile prints both.
+- Compact strings are JEP 254, default on.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Bytes, chars, and a field the GC does not care about">
+
+The string object is on the heap. With coder 0, the character storage is a `byte[]` of Latin-1 bytes. With coder 1, it is UTF-16. The run did not print the array length. It printed `coder` and, separately, the UTF-8 length of `"978"`, which is also 3.
+
+`hash` and `hashIsZero` are ordinary fields of that object. Writing `hash = 56538` does not allocate a second string. The characters stay where they were. Two threads can read `hashCode` while one of them writes the field. The source allows that race because the write is a pure function of characters that do not change, and only one of the two fields is written for a given string.
+
+<Recap>
+
+- The coder selects the byte layout of the character array.
+- Caching the hash writes a field on the same object.
+- The race is bounded by the source comment: one field, immutable input.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The method that writes the cache">
+
+This is `String.hashCode` at tag `jdk-21.0.11-ga`:
+
+```java
+public int hashCode() {
+    int h = hash;
+    if (h == 0 && !hashIsZero) {
+        h = isLatin1() ? StringLatin1.hashCode(value)
+                       : StringUTF16.hashCode(value);
+        if (h == 0) {
+            hashIsZero = true;
+        } else {
+            hash = h;
+        }
+    }
+    return h;
+}
+```
+
+<Fidelity level="impl" label="OpenJDK String.java, jdk-21.0.11-ga" />
+
+The comment above that body says the fields are subject to a benign data race, that only one of the two fields is written for a given string, and that the computation is idempotent and derived from immutable state.
+
+`"978"` took the `else` branch: `hash = 56538`. `""` took the `h == 0` branch: `hashIsZero = true`, and `hash` stayed 0. That is `afterHash=56538`, `emptyField=0`, `emptyFlag=true`.
+
+`isLatin1()` is `COMPACT_STRINGS && coder == LATIN1`. For the isbn, coder was 0, so the Latin-1 hash function ran. For the rupee, coder was 1, so a hash call would use `StringUTF16.hashCode`. This run did not print the rupee's hash.
+
+<Recap>
+
+- Non-zero hashes are stored in `hash`.
+- A zero hash is stored as `hashIsZero`, with `hash` left at 0.
+- Which hash function runs follows `coder`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What not to build on">
+
+Do not read `coder` or `hash` from application code. They are private, the module system blocks them unless you open the package, and another release can rename them. The public contract is `hashCode`, `length`, and `codePointCount`.
+
+Do not loop `charAt` and call each value a character when the text can contain a smile. The run's length 2 is the trap. Use `codePointCount` or `codePoints()` when you mean characters.
+
+Do not assume every string is Latin-1 because the isbn was. The rupee in the same run was coder 1.
+
+A hash of 0 is legal. If you write your own cache and treat 0 as "missing," the empty string, and any other string whose hash is 0, will recompute forever. `hashIsZero` is this class's fix for that.
+
+<Recap>
+
+- Private fields are a window, not an API.
+- `length` on a smile is 2.
+- A cached 0 needs an extra flag.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="The slip, the stamp, and the smile">
+
+Priya's isbn is stored as Latin-1 on this JDK. `new String` shared the literal's array and, on this run, copied a hash of 0. The first `hashCode` on that object then stored 56538. An empty string stamps the flag instead. A smile is one character written as two `char`s. How a `+` expression builds a new string from these objects is the next lesson.
+
+### Check your understanding
+
+<Quiz
+  id="coder-isbn"
+  options={[
+    { text: "0 for 978 and 1 for the rupee, on this default OpenJDK 21 run.", correct: true, why: "latinCoder=0 and wideCoder=1. Compact strings were left on." },
+    { text: "1 for both, because Java strings are UTF-16.", why: "The isbn printed coder 0. UTF-16 is the coder used when the characters do not fit in Latin-1, or when compact strings are turned off. This run did not turn them off." },
+    { text: "The coder is a language rule in the JLS.", why: "JLS §4.3.3 specifies code points. The coder byte is JEP 254, observed here with reflection." }
+  ]}
+>
+
+What coder values did `new String("978")` and `new String("₹")` print?
+
+</Quiz>
+
+<Quiz
+  id="hash-cache"
+  options={[
+    { text: "The field changed from 0 to 56538 on this run, because the constructor copied an unhashed literal.", correct: true, why: "beforeHash=0, hashCode=56538, afterHash=56538. String(String) copies hash. This literal's hash was still 0." },
+    { text: "The field stayed 0 and hashIsZero became true.", why: "That is the empty string, not 978. 56538 is not zero, so the method assigns hash." },
+    { text: "hashCode does not write a field.", why: "afterHash was 56538 on an object whose field was 0 before the call." }
+  ]}
+>
+
+What happened to the `hash` field of a new `"978"` when `hashCode` ran?
+
+</Quiz>
+
+<Quiz
+  id="smile-len"
+  options={[
+    { text: "length 2, codePointCount 1.", correct: true, why: "smileLength=2 and smilePoints=1. A supplementary character is a surrogate pair." },
+    { text: "length 1, codePointCount 1.", why: "That pair of numbers is the rupee, not the smile." },
+    { text: "length 1, codePointCount 2.", why: "The run printed 2 then 1, the other way around." }
+  ]}
+>
+
+What did `"🙂"` print for `length` and `codePointCount`?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How does OpenJDK cache String.hashCode?" level="Mid" followUp="What about the empty string?">
+
+`hash` defaults to 0 and `hashIsZero` defaults to false. `String(String)` copies both fields, and shares the byte array. On this run the literal `"978"` had not been hashed, so the copy started at 0 and `hashCode` then stored 56538. A zero result sets `hashIsZero` and leaves `hash` at 0, which is what `""` did after its own `hashCode`. If the literal had already been hashed, the new object would have started with that cached int. The source comment calls the write a benign race: only one of the two fields is written, and the value comes from immutable characters.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="What is the difference between a char and a code point?" level="Junior" followUp="What did the smile print?">
+
+A `char` is a 16-bit code unit. A code point is a Unicode character. `length` counts code units. Characters above U+FFFF take two `char`s. `"🙂"` printed length 2 and codePointCount 1. `"₹"` printed length 1 and codePointCount 1, and on this JDK its coder was 1 because the character is outside Latin-1.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Which field changes?">
+
+A new `String` is `""`, and another new `String` is `"978"`. Neither has had `hashCode` called. After one call each, what are the `hash` field and the `hashIsZero` flag on each object, on OpenJDK 21.0.11?
+
+<Hint n={1}>The empty string's hash is specified as zero.</Hint>
+
+<Hint n={2}>56538 is not zero, so it is stored in hash.</Hint>
+
+<Solution>
+
+`""`: after `hashCode`, `hash` stays 0 and `hashIsZero` becomes true. The run printed `emptyHash=0`, `emptyField=0`, `emptyFlag=true`. `"978"`: on this run the constructor copied `hash == 0` from the not-yet-hashed literal, then `hashCode` stored 56538. The flag stays false because the method assigns `hash` in the non-zero branch. The run printed `beforeHash=0`, `afterHash=56538`. A literal that had already been hashed would have given the new object that cached int immediately.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`latin.hashCode()`}>
+
+`latin` is `new String("978")`. `hash` is 0 and `hashIsZero` is false. `coder` is 0.
+
+1. **The test.** `h == 0 && !hashIsZero` is true, so the method does not return yet.
+2. **The formula.** `isLatin1()` is true, so `StringLatin1.hashCode` runs on the bytes. The result is 56538.
+3. **The write.** 56538 is not 0, so the method assigns `hash = 56538` and does not set `hashIsZero`.
+4. **The return.** The public result is 56538, and a later read of the field is 56538, which the run printed as `afterHash`.
+
+</TraceThisLine>
+
+<Summary>
+
+- On OpenJDK 21.0.11 with compact strings on, `"978"` had coder 0 and `"₹"` had coder 1. The UTF-8 length 3 is not the internal array.
+- `hashCode` wrote 56538 into `hash`. For `""` it left `hash` at 0 and set `hashIsZero`.
+- `"🙂"` has length 2 and one code point. `length` counts `char`s.
+
+</Summary>
+
+</Layer>

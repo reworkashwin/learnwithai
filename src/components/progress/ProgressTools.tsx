@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Download, Upload, RotateCcw, CheckCircle2, BookOpen, Bookmark, HelpCircle, AlertTriangle } from "lucide-react";
+import { Download, Upload, RotateCcw, CheckCircle2, BookOpen, Bookmark, HelpCircle, AlertTriangle, StickyNote } from "lucide-react";
 import { exportProgress, isStorageAvailable, useProgress } from "@/lib/progress/store";
 import { useHydrated } from "@/lib/progress/hooks";
 
@@ -10,6 +10,7 @@ export function ProgressTools() {
   const lessons = useProgress((s) => s.lessons);
   const bookmarks = useProgress((s) => s.bookmarks);
   const quizzes = useProgress((s) => s.quizzes);
+  const notes = useProgress((s) => s.notes);
   const importData = useProgress((s) => s.importData);
   const reset = useProgress((s) => s.reset);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -42,6 +43,7 @@ export function ProgressTools() {
     { icon: BookOpen, label: "Lessons visited", value: visited },
     { icon: HelpCircle, label: "Checks answered right first try", value: `${firstTry}/${quizCount}` },
     { icon: Bookmark, label: "Bookmarks", value: bookmarks.length },
+    { icon: StickyNote, label: "Lesson notes", value: notes.length },
   ];
 
   return (
@@ -52,7 +54,7 @@ export function ProgressTools() {
           tab.
         </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {stats.map(({ icon: Icon, label, value }) => (
           <div key={label} className="rounded-xl border border-border bg-surface p-4">
             <Icon className="size-4 text-accent" />
@@ -76,7 +78,8 @@ export function ProgressTools() {
         <button
           type="button"
           onClick={() => {
-            if (window.confirm("Reset all progress, bookmarks and quiz results in this browser? This cannot be undone.")) reset();
+            if (window.confirm("Reset all progress, bookmarks, lesson notes and quiz results in this browser? This cannot be undone."))
+              reset();
           }}
           className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-subtle hover:text-danger"
         >

@@ -128,44 +128,148 @@ chapters:
       - code: L1
         slug: string-immutability-and-why
         title: String immutability and why
-        status: planned
+        status: complete
+        estMinutes: 30
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Show that concat of a non-empty string returns a new object and leaves the original isbn in place.
+          - Explain why a fixed character sequence can be checked, hashed, and shared.
+          - "Match empty concat, which returns the same object, to the JDK 21 source."
         outline:
           - security, caching hash, thread safety, pool
+        prerequisites:
+          - language/javalangobject/hashcode-and-the-equalshashcode-contract
+        related:
+          - language/strings/the-string-pool
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: []
+        sources:
+          - { label: "JLS §4.3.3 The Class String", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.3", kind: spec }
+          - { label: "String.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/String.java", kind: source }
       - code: L2
         slug: the-string-pool
         title: The String pool
-        status: planned
+        status: complete
+        estMinutes: 30
+        javaVersion: "21"
+        versionSensitive: false
+        objectives:
+          - Show that two identical literals are one object and that new String is a different object with the same characters.
+          - Use intern to get the pooled literal back, and show a non-constant concatenation that was not pooled.
+          - Separate the run-time string pool from the class-file constant pool.
         outline:
           - Literals vs new String
           - intern()
           - Pool lives in the heap (since JDK 7)
-        visualizations:
-          - string-pool
+        prerequisites:
+          - language/strings/string-immutability-and-why
+        related:
+          - jvm/bytecode-and-class-files/class-file-structure
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [string-pool]
+        sources:
+          - { label: "JLS §3.10.5 String Literals", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-3.html#jls-3.10.5", kind: spec }
+          - { label: "Java SE 21 String.intern", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#intern()", kind: spec }
+          - { label: "JDK-6962931", url: "https://bugs.openjdk.org/browse/JDK-6962931", kind: article }
       - code: L3
         slug: string-internals
         title: String internals
-        status: planned
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Read the coder of a Latin-1 isbn and of a rupee on OpenJDK 21 with compact strings left on.
+          - Show hash moving from 0 to 56538, and hashIsZero recording a real zero on the empty string.
+          - Distinguish length from codePointCount on a character that occupies two chars.
         outline:
           - Compact strings (Latin-1/UTF-16 coder, JDK 9)
           - hashCode caching
           - Unicode, code points, char limits
+        prerequisites:
+          - language/strings/the-string-pool
+          - language/javalangobject/hashcode-and-the-equalshashcode-contract
+        related:
+          - language/strings/concatenation-internals
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [compact-string, code-point]
+        sources:
+          - { label: "Java SE 21 String.hashCode", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#hashCode()", kind: spec }
+          - { label: "JEP 254 Compact Strings", url: "https://openjdk.org/jeps/254", kind: jep }
+          - { label: "String.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/String.java", kind: source }
       - code: L4
         slug: concatenation-internals
         title: Concatenation internals
-        status: planned
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Show that JDK 21 compiles a label expression to invokedynamic StringConcatFactory with the recipe from javap.
+          - Show the same source compiled as release 8 emitting a StringBuilder chain, and both programs printing the same line.
+          - "State the JLS rule: the characters are specified, and the compiler may use StringBuffer or a similar technique."
         outline:
-          - + → StringBuilder (old) → invokedynamic StringConcatFactory (JDK 9+)
+          - "+ becomes StringBuilder on the old class file, and invokedynamic StringConcatFactory on JDK 9+"
+        prerequisites:
+          - language/strings/string-immutability-and-why
+          - jvm/bytecode-and-class-files/invokedynamic
+        related:
+          - language/strings/stringbuilder-vs-stringbuffer
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: []
+        sources:
+          - { label: "JLS §15.18.1 String Concatenation Operator +", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.18.1", kind: spec }
+          - { label: "JEP 280 Indify String Concatenation", url: "https://openjdk.org/jeps/280", kind: jep }
       - code: L5
         slug: stringbuilder-vs-stringbuffer
         title: StringBuilder vs StringBuffer
-        status: planned
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Show a builder staying at capacity 16 through 16 characters and growing to 34 on the next character.
+          - Derive 34 from AbstractStringBuilder.newCapacity and ArraysSupport.newLength for this Latin-1 append.
+          - "Contrast synchronized StringBuffer.append(String) with StringBuilder.append(String) in the JDK 21 source."
         outline:
           - Growth strategy
           - Synchronization cost
+        prerequisites:
+          - language/strings/concatenation-internals
+        related:
+          - language/strings/string-immutability-and-why
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [string-builder]
+        sources:
+          - { label: "StringBuilder.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/StringBuilder.java", kind: source }
+          - { label: "StringBuffer.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/StringBuffer.java", kind: source }
+          - { label: "AbstractStringBuilder.java (jdk-21.0.11-ga)", url: "https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/lang/AbstractStringBuilder.java", kind: source }
       - code: L6
         slug: text-blocks-formatting-and-common-string-pitfalls
         title: Text blocks, formatting, and common string pitfalls
-        status: planned
+        status: complete
+        estMinutes: 35
+        javaVersion: "21"
+        versionSensitive: true
+        objectives:
+          - Show a text block printing two unindented lines and lines() counting 2.
+          - Explain why a string plus null prints the four characters null, and why replace leaves the original isbn.
+          - Show two new String objects comparing equal and not identical.
+        outline:
+          - Text blocks and incidental white space
+          - formatted, null concatenation, replace, substring, and ==
+        prerequisites:
+          - language/strings/the-string-pool
+          - language/strings/string-immutability-and-why
+        related:
+          - language/strings/string-internals
+        layers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        introducesTerms: [text-block]
+        sources:
+          - { label: "JLS §3.10.6 Text Blocks", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-3.html#jls-3.10.6", kind: spec }
+          - { label: "JLS §5.1.11 String Conversion", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.11", kind: spec }
+          - { label: "Java SE 21 String.lines", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#lines()", kind: spec }
   - code: C3
     slug: primitives-and-wrappers
     title: Primitives and wrappers

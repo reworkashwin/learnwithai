@@ -5,7 +5,7 @@ import { createJSONStorage, persist, type StateStorage } from "zustand/middlewar
 
 /** docs/ARCHITECTURE.md §7 — versioned, local-first progress. */
 export const STORAGE_KEY = "bj:v1:progress";
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export type Depth = "simple" | "deep" | "under-the-hood";
 
@@ -19,6 +19,15 @@ export interface Bookmark {
   title: string;
   createdAt: string;
 }
+
+export interface LessonNote {
+  id: string;
+  lessonPath: string;
+  quote: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface QuizResult {
   bestScore: number;
   attempts: number;
@@ -27,6 +36,7 @@ export interface QuizResult {
 export interface ProgressData {
   lessons: Record<string, LessonProgress>;
   bookmarks: Bookmark[];
+  notes: LessonNote[];
   quizzes: Record<string, QuizResult>;
   recent: string[];
   depth: Depth;
@@ -39,11 +49,34 @@ interface ProgressActions {
   toggleBookmark: (path: string, title: string) => void;
   recordQuiz: (id: string, score: number) => void;
   setDepth: (d: Depth) => void;
+  addNote: (note: Pick<LessonNote, "id" | "lessonPath" | "quote" | "body">) => void;
+  updateNote: (id: string, patch: { body?: string; quote?: string }) => void;
+  deleteNote: (id: string) => void;
   importData: (json: string) => { ok: true } | { ok: false; error: string };
   reset: () => void;
 }
 
-const empty: ProgressData = { lessons: {}, bookmarks: [], quizzes: {}, recent: [], depth: "deep" };
+const empty: ProgressData = { lessons: {}, bookmarks: [], notes: [], quizzes: {}, recent: [], depth: "deep" };
+
+function sanitizeNotes(raw: unknown): LessonNote[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LessonNote[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const n = item as Partial<LessonNote>;
+    if (typeof n.id !== "string" || typeof n.lessonPath !== "string" || typeof n.quote !== "string") continue;
+    if (typeof n.body !== "string") continue;
+    out.push({
+      id: n.id,
+      lessonPath: n.lessonPath,
+      quote: n.quote,
+      body: n.body,
+      createdAt: typeof n.createdAt === "string" ? n.createdAt : now(),
+      updatedAt: typeof n.updatedAt === "string" ? n.updatedAt : now(),
+    });
+  }
+  return out;
+}
 
 /** Never let storage failures (private mode, quota, disabled) break the page. */
 let storageAvailable = true;
@@ -83,6 +116,7 @@ function sanitize(input: unknown): ProgressData | null {
   return {
     lessons: d.lessons && typeof d.lessons === "object" ? d.lessons : {},
     bookmarks: Array.isArray(d.bookmarks) ? d.bookmarks : [],
+    notes: sanitizeNotes(d.notes),
     quizzes: d.quizzes && typeof d.quizzes === "object" ? d.quizzes : {},
     recent: Array.isArray(d.recent) ? d.recent.slice(0, 20) : [],
     depth: d.depth === "simple" || d.depth === "under-the-hood" ? d.depth : "deep",
@@ -128,6 +162,28 @@ export const useProgress = create<ProgressData & ProgressActions>()(
           };
         }),
       setDepth: (depth) => set({ depth }),
+      addNote: (note) => {
+        const t = now();
+        set((s) => ({
+          notes: [
+            { ...note, createdAt: t, updatedAt: t },
+            ...s.notes.filter((n) => n.id !== note.id),
+          ],
+        }));
+      },
+      updateNote: (id, patch) =>
+        set((s) => ({
+          notes: s.notes.map((n) =>
+            n.id === id
+              ? {
+                  ...n,
+                  ...patch,
+                  updatedAt: now(),
+                }
+              : n,
+          ),
+        })),
+      deleteNote: (id) => set((s) => ({ notes: s.notes.filter((n) => n.id !== id) })),
       importData: (json) => {
         try {
           const parsed = JSON.parse(json);
@@ -146,18 +202,33 @@ export const useProgress = create<ProgressData & ProgressActions>()(
       name: STORAGE_KEY,
       version: SCHEMA_VERSION,
       storage: createJSONStorage(() => safeStorage),
-      partialize: ({ lessons, bookmarks, quizzes, recent, depth }) => ({ lessons, bookmarks, quizzes, recent, depth }),
-      // Future schema changes: add `if (version < 2) { … }` steps here.
-      migrate: (persisted) => sanitize(persisted) ?? empty,
+      partialize: ({ lessons, bookmarks, notes, quizzes, recent, depth }) => ({
+        lessons,
+        bookmarks,
+        notes,
+        quizzes,
+        recent,
+        depth,
+      }),
+      migrate: (persisted, version) => {
+        const data = sanitize(persisted) ?? empty;
+        if (version < 2) return { ...data, notes: data.notes ?? [] };
+        return data;
+      },
       skipHydration: true,
     },
   ),
 );
 
 export function exportProgress(): string {
-  const { lessons, bookmarks, quizzes, recent, depth } = useProgress.getState();
+  const { lessons, bookmarks, notes, quizzes, recent, depth } = useProgress.getState();
   return JSON.stringify(
-    { app: "beyond-java", schemaVersion: SCHEMA_VERSION, exportedAt: now(), data: { lessons, bookmarks, quizzes, recent, depth } },
+    {
+      app: "beyond-java",
+      schemaVersion: SCHEMA_VERSION,
+      exportedAt: now(),
+      data: { lessons, bookmarks, notes, quizzes, recent, depth },
+    },
     null,
     2,
   );

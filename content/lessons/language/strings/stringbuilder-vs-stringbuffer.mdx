@@ -1,0 +1,353 @@
+<Layer n={1} title="One slip that has room to grow">
+
+<Scenario title="Priya writes seventeen characters">
+
+Priya starts an empty `StringBuilder`. It says its capacity is 16. She appends sixteen digits. The capacity is still 16, and the length is 16. She appends one more character, `x`. The length becomes 17 and the capacity becomes 34. She also puts `"978"` into a `StringBuffer`. The text comes back as `978`.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+A builder keeps a buffer bigger than the text so far. The no-arg constructor asks for 16. Filling those 16 does not grow it. The 17th character does. On OpenJDK 21 the new capacity is 34 for this Latin-1 builder, from <code>ArraysSupport.newLength</code>, not from a rule of "double and add two" written as the source. <code>StringBuffer.append(String)</code> is <code>synchronized</code> and then calls the same superclass append. <code>StringBuilder.append(String)</code> is not synchronized.
+</>}>
+
+The sixteenth character fit. The seventeenth did not. What grew, and why would Priya pick a buffer instead of a builder?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A whiteboard with a margin">
+
+<Analogy
+  title="A board that is replaced when the margin runs out"
+  breaks={<>The board is not stretched. A bigger board is allocated and the old characters are copied. The capacity is the size of the current board. The length is how much of it is written. A <code>String</code> is the photo you take when you call <code>toString</code>. The board can still be written after that photo.</>}
+>
+
+You start with a board that holds 16 characters. Writing the 16th character still fits. Writing one more means buying a larger board and copying the old writing onto it.
+
+</Analogy>
+
+A <Term id="string-builder">StringBuilder</Term> is a mutable sequence of characters. `append` writes into that object and returns it. `length` is how many characters you have written. `capacity` is how many it can hold before the next append must allocate. `StringBuffer` is the same idea with synchronized methods, from the original JDK. `StringBuilder` arrived later for the single-threaded case.
+
+<Recap>
+
+- `length` is the text. `capacity` is the room.
+- Growth allocates a larger buffer and copies.
+- `StringBuffer` locks around the append. `StringBuilder` does not.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What the JDK 21 run printed">
+
+<CodeExample src="language/strings/stringbuilder-vs-stringbuffer/ShelfBuilder.java" output />
+
+`start=16` is `new StringBuilder().capacity()`. The constructor calls `super(16)`.
+
+`full=16` is the capacity after appending `"0123456789abcdef"`, sixteen characters. `len16=16` is the length. The board is full. It has not grown.
+
+`grown=34` is the capacity after `append("x")`. `len17=17` is the length. One character past the end caused the growth. The length is 17, not 34. The extra room is empty capacity.
+
+`buffer=978` is a `StringBuffer` after `append("978")`. `sameText=true` is the builder's `toString` still starting with the sixteen digits. Growth copied them. It did not drop them.
+
+`rupeeCap=34` and `rupeeLen=17` are a second builder. It appended the same sixteen digits, then `₹` instead of `x`. The character capacity is still 34.
+
+This run does not time the two classes. A short timing would measure the JIT as much as the lock, which the microbenchmark lesson already demonstrated.
+
+<WhatIf q="Why did the rupee not change the capacity?">
+
+`append` asks for room while the builder is still Latin-1, so `newCapacity` is the same 34 as the `x` append. `putStringAt` then calls `inflateIfNeededFor`, which widens the bytes and sets `coder` to UTF-16 because the rupee string's coder does not match. `capacity()` is `value.length >> coder`, and that quotient is still 34. A builder that is already UTF-16 before a small overflow still grows by the same character rule, twice the old capacity plus 2, until the soft array limit.
+
+</WhatIf>
+
+<Fidelity level="impl" label="OpenJDK AbstractStringBuilder.java, jdk-21.0.11-ga" />
+
+<Recap>
+
+- Capacity stayed 16 through the sixteenth character.
+- The next character, whether `x` or `₹`, made capacity 34 and length 17.
+- The `StringBuffer` printed `978`. The builder still held its digits.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Why the room exists">
+
+Copying every character on every append would make a loop of appends as expensive as a loop of `+`. The spare capacity is so several appends can write into the same array. When the array is full, one larger copy serves the next batch.
+
+For this append, `newLength(16, 1, 18)` is `16 + max(1, 18) = 34`, which is `(16 * 2) + 2`. `ensureCapacity`'s javadoc says the new capacity is the larger of the requested minimum and twice the old capacity plus 2. For a small overflow, `newLength` matches that sentence for a Latin-1 builder and for a UTF-16 builder, because the coder shift is on both sides. The sentence stops matching when `newLength` hits the soft maximum array length, or when the length cannot be represented and the method throws `OutOfMemoryError`. The method that produces 34 is `newLength`. The old sentence fails at that limit, not because the extra character is a rupee.
+
+`StringBuffer` exists so two threads can append to one buffer without tearing the count. The method is synchronized. A single thread that does not share the buffer pays for a lock it does not need, which is why `StringBuilder` is the default when the builder stays on one thread. This lesson does not measure that cost. It shows the `synchronized` keyword in the source and the absence of it on `StringBuilder`.
+
+<Recap>
+
+- Spare capacity avoids a copy on every append.
+- 34 is `16 + max(1, 18)`, which is also `(16 * 2) + 2`.
+- Choose `StringBuffer` when two threads share one buffer.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Walk the seventeen characters">
+
+`capacity()` on this JDK is `value.length >> coder`. For a Latin-1 builder, `coder` is 0, so capacity equals the byte-array length.
+
+**Step 1. `new StringBuilder()`.**
+
+- **What.** The constructor calls `super(16)`.
+- **Why.** Sixteen is the default room when you do not pass a size.
+- **What changed.** Capacity is 16. Length is 0. The run printed `start=16`.
+- **Notice.** The board is empty and already has room.
+
+**Step 2. `append("0123456789abcdef")`.**
+
+- **What.** Sixteen Latin-1 characters are written. Length becomes 16. The array already held 16, so `newCapacity` is not required.
+- **Why.** The append fits.
+- **What changed.** `full=16`, `len16=16`.
+- **Notice.** Full is not the same as grown.
+
+**Step 3. `append("x")`.**
+
+- **What.** The builder needs room for 17 characters. `newCapacity` runs.
+- **Why.** Length 16 and capacity 16 means the next character does not fit.
+- **What changed.** Capacity 34, length 17. The sixteen digits are still there, which `sameText=true` checks.
+- **Notice.** 34 is the room. 17 is the text.
+
+**Step 4. The numbers inside `newCapacity` for this append.**
+
+- **What.** `oldLength` is `value.length`, 16. `minCapacity` in character units is 17. `coder` is 0, so `newLength = 17 << 0 = 17`. `growth = 17 - 16 = 1`. The preferred growth passed to `newLength` is `oldLength + (2 << coder) = 18`.
+- **Why.** That is `AbstractStringBuilder.newCapacity` at `jdk-21.0.11-ga`.
+- **What changed.** `ArraysSupport.newLength(16, 1, 18)` returns `16 + max(1, 18) = 34`, because 34 is in range. `newCapacity` returns `34 >> 0 = 34`.
+- **Notice.** The minimum growth was 1. The method took the preferred growth, 18, not the minimum.
+
+**Step 5. `StringBuffer`.**
+
+- **What.** `append("978")` on a new buffer, then print it.
+- **Why.** The buffer's `append(String)` is synchronized, clears `toStringCache`, and calls `super.append`.
+- **What changed.** The printed text is `978`.
+- **Notice.** This run does not print the buffer's capacity. The growth method is the superclass method, so a buffer that outgrows its array uses the same `newCapacity`. The printed 16 and 34 are the builder.
+
+<Recap>
+
+- 16 fit. The 17th character grew the Latin-1 builder to 34.
+- The arithmetic is `16 + max(1, 18)`.
+- `StringBuffer.append(String)` synchronizes, then appends through the superclass.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What you can rely on without reading the JDK">
+
+`StringBuilder` and `StringBuffer` both implement a mutable sequence. `append` returns the same builder, so calls can be chained. `toString` returns a `String` with the current characters. After `toString`, further appends do not change the string you already took, because a `String` does not share a writable buffer with you. The run did not mutate after `toString`. It checked the builder's text with `startsWith`.
+
+The capacity formula is not in the JLS. It is JDK source, and it has changed before. Code that needs a bound should pass an initial capacity, or call `ensureCapacity`, rather than depend on 34.
+
+JLS §15.18.1, in the previous lesson, allows a compiler to use `StringBuffer` or a similar technique for `+`. `StringBuilder` is that similar technique in the Java 8 class file. When you write the builder yourself, you see the growth. When `javac` writes it, the growth is inside one expression and the result is still one string.
+
+<Recap>
+
+- `append` returns the same builder. `toString` returns a fixed string.
+- The number 34 is this JDK's result for this append, not a language constant.
+- Pass a capacity when you know the size.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="The copy you pay once">
+
+The builder object stays. The `byte[]` inside it is replaced when growth runs. The old array, length 16, becomes unreachable after the copy, unless something else held it. Nothing in this program does. The new array holds the 17 characters and 17 unused slots, which is capacity 34 and length 17 for Latin-1.
+
+`toString` allocates a `String`. It does not turn the builder into a string. The builder remains mutable. That is why a builder is the wrong object to use as a map key, and a string made from it is the right one, once you are done appending.
+
+<Recap>
+
+- Growth replaces the internal array and copies the characters.
+- The builder object is the same object.
+- `toString` makes the immutable string you can share.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The two append methods">
+
+`StringBuilder` at `jdk-21.0.11-ga`:
+
+```java
+public StringBuilder append(String str) {
+    super.append(str);
+    return this;
+}
+```
+
+`StringBuffer` at the same tag:
+
+```java
+public synchronized StringBuffer append(String str) {
+    toStringCache = null;
+    super.append(str);
+    return this;
+}
+```
+
+<Fidelity level="impl" label="OpenJDK 21.0.11, StringBuilder and StringBuffer" />
+
+The synchronized method is the lock. This lesson did not disassemble it, so it does not claim a particular `monitorenter` instruction. The keyword is in the source. `toStringCache = null` drops a cached string so a later `toString` cannot return text from before this append. `StringBuilder` has no such cache in this method.
+
+`newCapacity`:
+
+```java
+private int newCapacity(int minCapacity) {
+    int oldLength = value.length;
+    int newLength = minCapacity << coder;
+    int growth = newLength - oldLength;
+    int length = ArraysSupport.newLength(oldLength, growth, oldLength + (2 << coder));
+    if (length == Integer.MAX_VALUE) {
+        throw new OutOfMemoryError("Required length exceeds implementation limit");
+    }
+    return length >> coder;
+}
+```
+
+<Fidelity level="impl" label="OpenJDK AbstractStringBuilder.java, jdk-21.0.11-ga" />
+
+`ArraysSupport.newLength` returns `oldLength + Math.max(minGrowth, prefGrowth)` when that sum is in range. Here that is `16 + max(1, 18) = 34`. The method throws `OutOfMemoryError` if the length cannot be represented. This append did not get near that limit.
+
+<Recap>
+
+- `StringBuffer.append(String)` is synchronized and clears `toStringCache`.
+- `StringBuilder.append(String)` calls `super.append` and returns `this`.
+- This growth used `newLength(16, 1, 18)` and returned 34.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="Picking the class, and sizing the board">
+
+Use `StringBuilder` when one thread owns the buffer. Use `StringBuffer` when you hand one buffer to several threads. Do not share a `StringBuilder` across threads and hope the count stays intact. The class does not synchronize.
+
+Do not build a large label by `s = s + piece` in a loop. Each `+` produces a new string. One builder appends into spare capacity and copies only when the board fills.
+
+If you know you need about 200 characters, `new StringBuilder(200)` avoids the 16-to-34-to-larger copies. The default 16 is a convenience for short text, which is why the empty builder printed 16.
+
+For a small overflow, twice the old character capacity plus 2 is what `newLength` returns. `16 + max(1, 18)` and `(16 * 2) + 2` are the same 34. That sentence fails when the result is clamped at the soft maximum or the length overflows. Pass a capacity when you know the size, rather than depending on 34.
+
+<Recap>
+
+- One thread: `StringBuilder`. Shared buffer: `StringBuffer`.
+- One builder for a loop, not a loop of `+`.
+- An explicit capacity skips the default growth steps.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="Seventeen characters, capacity 34">
+
+Priya filled a 16-character board and the next character replaced it with a 34-character board, length 17, digits intact. The buffer gave her `978` through a synchronized append. Text blocks and the small string surprises, a null that becomes the letters n-u-l-l among them, are the next lesson.
+
+### Check your understanding
+
+<Quiz
+  id="cap-16"
+  options={[
+    { text: "start 16, still 16 after 16 characters, length 16.", correct: true, why: "start=16, full=16, len16=16. The default constructor asks for 16, and those 16 characters fit." },
+    { text: "start 0, then 16.", why: "The empty builder already printed capacity 16." },
+    { text: "start 16, then 34, before the extra character.", why: "grown=34 happened after append of x, not after the 16 digits." }
+  ]}
+>
+
+What capacity does a new `StringBuilder` have, and what is it after 16 characters?
+
+</Quiz>
+
+<Quiz
+  id="cap-34"
+  options={[
+    { text: "Capacity 34 and length 17, from newLength(16, 1, 18) on this Latin-1 builder.", correct: true, why: "grown=34, len17=17. 16 + max(1, 18) = 34, then shifted by coder 0." },
+    { text: "Capacity 17 and length 17.", why: "The length is 17. The capacity printed 34. The extra is unused room." },
+    { text: "The builder throws.", why: "The run printed grown=34 and len17=17." }
+  ]}
+>
+
+What happens when the 17th character is appended in this run?
+
+</Quiz>
+
+<Quiz
+  id="buffer-sync"
+  options={[
+    { text: "StringBuffer.append(String) is synchronized. StringBuilder.append(String) is not.", correct: true, why: "That is the OpenJDK 21.0.11 source. The run printed buffer=978 and did not time the lock." },
+    { text: "They are the same speed, so the keyword does not matter.", why: "This lesson did not time them. The difference you can cite is the synchronized method." },
+    { text: "StringBuilder.append(String) is synchronized too.", why: "The StringBuilder method calls super.append and returns this. It is not declared synchronized." }
+  ]}
+>
+
+How do the two `append(String)` methods differ in OpenJDK 21?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="How does StringBuilder grow?" level="Mid" followUp="How does 34 relate to twice the old capacity plus 2?">
+
+On OpenJDK 21 a no-arg builder starts at capacity 16. Appending 16 Latin-1 characters leaves capacity 16 and length 16. One more character calls `newCapacity`. For coder 0 the call becomes `ArraysSupport.newLength(16, 1, 18)`, which returns `16 + max(1, 18) = 34`, and the capacity printed 34 while the length printed 17. That is `(16 * 2) + 2`. The same character rule holds for a small overflow when the builder is already UTF-16. Appending `₹` as the 17th character still printed capacity 34, because growth ran while the builder was Latin-1 and inflation preserved the character capacity. The "twice plus 2" sentence fails at the soft maximum array length and at the `Integer.MAX_VALUE` check, not for this append.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="When do you choose StringBuffer?" level="Junior" followUp="What did the run show?">
+
+Choose `StringBuffer` when more than one thread appends to the same buffer. Its `append(String)` is `synchronized`, clears `toStringCache`, and then calls the superclass. `StringBuilder.append(String)` is not synchronized. Use `StringBuilder` when one thread owns it. This run printed `buffer=978` and did not compare timings.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Capacity after the extra character">
+
+```java
+StringBuilder builder = new StringBuilder();
+builder.append("0123456789abcdef");
+builder.append("x");
+```
+
+On OpenJDK 21.0.11, what do `capacity()` and `length()` return after each append, and which method produced the second capacity?
+
+<Hint n={1}>Sixteen characters fit in the default buffer.</Hint>
+
+<Hint n={2}>The growth result for this Latin-1 case was 34.</Hint>
+
+<Solution>
+
+After the digits: capacity 16, length 16. After `"x"`: capacity 34, length 17. The second capacity is `AbstractStringBuilder.newCapacity` via `ArraysSupport.newLength(16, 1, 18)`. The run printed `full=16`, `len16=16`, `grown=34`, `len17=17`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`builder.append("x")`}>
+
+The builder holds 16 Latin-1 digits. Capacity is 16. Length is 16. `coder` is 0.
+
+1. **The fit test.** One more character needs 17. The array length is 16, so the append cannot write in place.
+2. **The request.** `newCapacity` computes `newLength = 17 << 0 = 17`, `growth = 1`, preferred growth `16 + (2 << 0) = 18`.
+3. **The size.** `newLength(16, 1, 18)` returns 34. Shifted back by coder 0, the new capacity is 34.
+4. **The copy.** The 16 digits and the `x` are written into the new array. Length is 17. `sameText=true` is those digits still at the front.
+
+</TraceThisLine>
+
+<Summary>
+
+- A new `StringBuilder` printed capacity 16. Sixteen characters did not grow it. The next character grew it to 34 and left the length at 17.
+- That 34 is `ArraysSupport.newLength(16, 1, 18)` for a Latin-1 builder on OpenJDK 21.0.11.
+- `StringBuffer.append(String)` is synchronized. `StringBuilder.append(String)` is not. The buffer printed `978`.
+
+</Summary>
+
+</Layer>

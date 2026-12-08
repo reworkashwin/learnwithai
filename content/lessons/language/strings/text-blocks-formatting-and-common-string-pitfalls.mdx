@@ -1,0 +1,377 @@
+<Layer n={1} title="A card that looks indented, and a few quiet traps">
+
+<Scenario title="Priya prints a two-line card">
+
+Priya writes a card in the source with indentation, inside triple quotes:
+
+```java
+String block = """
+        isbn 978
+        copies 12
+        """;
+```
+
+Between two `---` markers the program prints `isbn 978` and `copies 12`, with no leading spaces, and `lines()` counts 2. She also formats `Book 978 x12`, joins an isbn with null, replaces a digit, takes a substring, and compares two `new String` objects.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+A text block drops the common indent, so the printed lines start at <code>isbn</code> and <code>copies</code>. The closing delimiter is on its own line, so the string ends with a newline, and <code>lines()</code> still counts 2 because a terminator at the end does not add an empty line. <code>"978" + null</code> is the characters <code>978null</code>. <code>replace</code> returns a new string and leaves <code>978</code> in place. Two <code>new String("978")</code> objects compare equal and are not the same object.
+</>}>
+
+The source is indented. The print is not. What did the compiler remove, and which of the later lines look like edits but are not?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A note written in the margin of the source">
+
+<Analogy
+  title="The margin is for the programmer, not the card"
+  breaks={<>The margin is removed by a rule, as if by <code>stripIndent</code>, not by a person judging the text. A line with less indent than the others keeps its extra spaces. This card's two lines share one indent, and the print shows none of it.</>}
+>
+
+You indent the card so it sits nicely inside the method. The card's reader should not see that indent. The indent is the margin of the source file.
+
+</Analogy>
+
+A <Term id="text-block">text block</Term> is a string literal written across lines, opened and closed by `"""`. JLS §3.10.6 says incidental white space is removed, as if by `String.stripIndent`. The content starts on the line after the opening delimiter.
+
+The rest of this lesson is a handful of results that surprise people who treat strings as editable text: null becomes the four characters `null`, `replace` returned a new string in this run, `substring` returned a new string in this run, and `new String` is not the pooled literal's twin in identity.
+
+<Recap>
+
+- A text block is a `String` with the common indent removed.
+- `+ null` is the letters n-u-l-l, not a crash.
+- In this run `replace` and `substring` both returned new strings. `substring` of the whole string returns `this`. `replace` returns `this` when the target is absent. Two `new` strings are not `==`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What the JDK 21 run printed">
+
+<CodeExample src="language/strings/text-blocks-formatting-and-common-string-pitfalls/ShelfText.java" output />
+
+The markers show the block's exact characters. The line after the first `---` is `isbn 978`. The next is `copies 12`. Then `---`. There is a newline at the end of the block, which is why `---` starts on its own line. There are no leading spaces. The source indented both lines by the same amount, and that amount is gone.
+
+`lines=2` is `block.lines().count()`. Two lines of content. The trailing newline did not add a third, empty line.
+
+`formatted=Book 978 x12` is `"Book %s x%d".formatted("978", 12)`. `%s` is the isbn. `%d` is the int. This is the same label the concatenation lesson built with `+`.
+
+`plusNull=978null` is `"978" + null`. There is no `NullPointerException`. The four characters are `n`, `u`, `l`, `l`.
+
+`replaced=979` and `original=978`. `replace` returned a new string. The variable `isbn` was not assigned, so it stayed `978`. That is the same fact as `concat` in the first lesson of this chapter.
+
+`sub=978` is `"isbn978".substring(4)`. The first four characters are `i`, `s`, `b`, `n`. The rest is the isbn.
+
+`new==false` and `newEquals=true` are two `new String("978")` objects. Same characters, two objects. The pool lesson already showed `new` against a literal. This is `new` against `new`.
+
+<WhatIf q="What if the second line of the block were indented less than the first?">
+
+`stripIndent` removes only the common indent, the smallest indent on the content lines. A line that sticks further left reduces that common amount, and the other line keeps the difference. This card's two lines were indented equally, and the print shows both at column 0. The run did not include an unequal line.
+
+</WhatIf>
+
+<Recap>
+
+- The block printed two unindented lines and `lines()` counted 2.
+- `formatted` printed `Book 978 x12`.
+- `+ null` printed `978null`. `replace` left the original `978`. Two new strings were not identical.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Why each result is the quiet one">
+
+The indent is removed so a method can contain a multi-line string without forcing the string to start at column 0 of the file. The printed card is the content. The nesting inside `main` is source layout.
+
+`lines()` counts 2 because a line is content followed by a terminator, or content at the end of the string. A terminator at the very end does not open another line. The API note says there is no empty line following a line terminator at the end of a string. The block ends with a newline, the closing `"""` is on the next source line, and the count is still 2.
+
+`formatted` is a way to place values into a pattern without a chain of `+`. The pattern is still a string. The result is a new string.
+
+`"978" + null` follows string conversion. A null reference converts to the string `null`. People expect a crash because a method call on null crashes. `+` is not a method call on the null. The conversion happens first.
+
+`replace` and `substring` cannot edit the original. The first lesson's `concat` was the same rule. `original=978` is that rule again, on `replace`.
+
+Two `new String` calls allocate two objects. `equals` is how you ask whether the isbn text matches. `==` asks whether you forgot and allocated twice.
+
+<Recap>
+
+- Indent in the source is not indent in the string, when it is the common indent.
+- A trailing newline does not add a line to `lines()`.
+- Null, replace, and `new` each follow a rule you can cite, and the run shows each one.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="Walk the card, then the traps">
+
+**Step 1. The text block.**
+
+- **What.** The compiler takes the characters after the opening line, strips the common indent, and keeps the line terminator that the closing delimiter's line implies.
+- **Why.** JLS §3.10.6: incidental white space is removed, as if by `String.stripIndent`.
+- **What changed.** The string's visible lines are `isbn 978` and `copies 12`, which the markers show.
+- **Notice.** `print`, not `println`, so the markers do not add a newline of their own. The newline before the second `---` is in the block.
+
+**Step 2. `lines().count()`.**
+
+- **What.** The stream yields two lines.
+- **Why.** Each content line is followed by a newline. The final newline does not create an extra empty line. The javadoc's API note says so, and the run printed `lines=2`.
+- **What changed.** A count. Not the string.
+- **Notice.** The line text does not include the terminator.
+
+**Step 3. `formatted`.**
+
+- **What.** `%s` is replaced by `978` and `%d` by `12`.
+- **Why.** `String.formatted` applies this string as a format. The result is `Book 978 x12`.
+- **What changed.** A new string. The pattern string is still `"Book %s x%d"`.
+- **Notice.** This is the same characters as the `+` label. The class file strategy for `+` is a different lesson. `formatted` is a method call.
+
+**Step 4. `isbn + null`.**
+
+- **What.** The null reference is converted to the four characters `null`, then concatenated.
+- **Why.** JLS §5.1.11: if the reference is null, it is converted to the string `"null"`.
+- **What changed.** The expression's result is `978null`. `isbn` is still `978`.
+- **Notice.** `isbn.equals(null)` would be false. `isbn + null` is not `equals`.
+
+**Step 5. `replace` and `substring`.**
+
+- **What.** `replace("8", "9")` returns `979`. The variable still prints `978`. `substring(4)` on `"isbn978"` returns `978`.
+- **Why.** Both methods return a string. They do not write into the receiver. On OpenJDK 21, `substring` returns `this` only when the range is the whole string. `4` to the end of `"isbn978"` is not the whole string, so it builds a new string through `StringLatin1.newString` or `StringUTF16.newString`.
+- **What changed.** `replaced` points at a new string. `isbn` does not.
+- **Notice.** Forgetting the assignment is the same bug as forgetting to keep `concat`.
+
+**Step 6. Two `new` strings.**
+
+- **What.** Each `new String("978")` allocates. `==` is false. `equals` is true.
+- **Why.** `new` is a new object. `equals` on `String` compares characters.
+- **What changed.** Two objects, one text.
+- **Notice.** This does not intern either of them. The pool lesson showed `intern()` when you want the shared object.
+
+<Recap>
+
+- The block's print is two unindented lines, and `lines` is 2.
+- `+ null` yields the characters `null`.
+- `replace` leaves `978` in the original variable. Two `new` strings are not `==`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="The sentences behind the surprises">
+
+<Spec source={{ label: "JLS §3.10.6 Text Blocks", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-3.html#jls-3.10.6", kind: "spec" }}>
+
+The content of a text block is the sequence of characters that begins immediately after the line terminator of the opening delimiter, and ends immediately before the first double quote of the closing delimiter.
+
+</Spec>
+
+<Spec source={{ label: "JLS §3.10.6 Text Blocks, step 2", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-3.html#jls-3.10.6", kind: "spec" }}>
+
+Incidental white space is removed, as if by execution of String.stripIndent on the characters resulting from step 1.
+
+</Spec>
+
+The content sentence is why the card starts on the line after `"""`. The opening-delimiter content rule is a different sentence from the incidental-white-space rule; both apply. Line-terminator normalization is step 1, `stripIndent` is step 2, and escape translation is step 3. The second `<Spec>` block above is step 2. That is why the indent in `ShelfText` is not in the print. The lines start at `isbn` and `copies`.
+
+<Spec source={{ label: "JLS §5.1.11 String Conversion", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.11", kind: "spec" }}>
+
+If the reference is null, it is converted to the string "null" (four ASCII characters n, u, l, l).
+
+</Spec>
+
+That is `plusNull=978null`.
+
+<Spec source={{ label: "Java SE 21 String.lines", url: "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#lines()", kind: "spec" }}>
+
+A line is either a sequence of zero or more characters followed by a line terminator, or it is a sequence of one or more characters followed by the end of the string. A line does not include the line terminator. API Note: This definition of line implies that an empty string has zero lines and that there is no empty line following a line terminator at the end of a string.
+
+</Spec>
+
+That API note is why `lines=2` for a block that ends with a newline.
+
+`String.formatted` is the method behind `formatted=Book 978 x12`. `replace` returns the resulting string. The immutability lesson is why `original=978`.
+
+<Recap>
+
+- Indent is removed as incidental white space.
+- Null converts to the four-character string `null`.
+- A trailing line terminator does not add an empty line.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="New strings, same as the first lesson">
+
+`replace("8", "9")` returns `979`, a new string. `isbn` still points at the original `978`. `substring(4)` of the literal `"isbn978"` returns another string, `978`, because that range is not the whole literal. The program then allocates two more strings with `new String("978")`. Those two compare equal and are not the same object. None of these calls edits a string it already made.
+
+<Recap>
+
+- `replace` allocates. The variable keeps the old reference until you assign.
+- `substring` of a partial range allocates on this JDK.
+- Two `new` strings are two objects.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="substring does not return the receiver here">
+
+OpenJDK 21.0.11:
+
+```java
+public String substring(int beginIndex, int endIndex) {
+    int length = length();
+    checkBoundsBeginEnd(beginIndex, endIndex, length);
+    if (beginIndex == 0 && endIndex == length) {
+        return this;
+    }
+    int subLen = endIndex - beginIndex;
+    return isLatin1() ? StringLatin1.newString(value, beginIndex, subLen)
+                      : StringUTF16.newString(value, beginIndex, subLen);
+}
+```
+
+<Fidelity level="impl" label="OpenJDK String.java, jdk-21.0.11-ga" />
+
+`"isbn978".substring(4)` is `substring(4, 7)`. The range is not the whole string, so the method does not return `this`. It builds a new string. The run printed `sub=978`. Older JDKs once shared the backing array with the original. This source does not. The lesson does not claim that old sharing, and it does not need it: the printed result is a string `978`, and the immutability rule already says the original cannot change.
+
+<Recap>
+
+- A partial `substring` on this JDK copies into a new string.
+- The whole-string range returns `this`.
+- `sub=978` is the copy of the tail.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="The traps in ordinary catalog code">
+
+Do not compare isbn strings with `==` unless both sides are literals or you interned both. `new==false` with `newEquals=true` is the bug waiting in a test that uses `==`.
+
+Do not write `isbn + maybeNull` if a missing value should be a blank or an error. You will get the letters `null` in a label, which is what `978null` is. Test for null before the `+`, or use a format that you control.
+
+Do not ignore the return value of `replace`, `substring`, or `concat`. `original=978` is that mistake's footprint.
+
+Do not count characters with `length()` when the text may contain a character outside the basic multilingual plane. The internals lesson printed length 2 for a smile. This lesson's card is ASCII, so `length` and code points agree, and the lesson does not pretend otherwise.
+
+A text block that is indented with tabs in one line and spaces in another can leave white space you did not expect, because the common prefix is computed on the raw characters. This card used spaces and equal indents, and the print is flush left.
+
+<Recap>
+
+- `equals` for text. `==` only for identity you meant.
+- Null in a `+` becomes the word null.
+- Keep the return value of `replace`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="The card Priya can file">
+
+The card prints as two lines, `isbn 978` and `copies 12`, with the source indent gone and `lines()` equal to 2. The formatted label matches the concatenation lesson. The null, the replace, and the two `new` strings are the same immutability and identity rules, printed on this card so they are hard to miss.
+
+### Check your understanding
+
+<Quiz
+  id="block-lines"
+  options={[
+    { text: "Two unindented lines, and lines() is 2.", correct: true, why: "The markers show isbn 978 and copies 12 with no leading spaces. lines=2. A trailing newline does not add an empty line." },
+    { text: "Two lines that still have the source indent.", why: "The print starts at isbn and copies. Incidental white space was removed." },
+    { text: "Three lines, because the block ends with a newline.", why: "lines=2. The API note says a terminator at the end does not add an empty line." }
+  ]}
+>
+
+What did the text block print, and what did `lines()` count?
+
+</Quiz>
+
+<Quiz
+  id="plus-null"
+  options={[
+    { text: "978null. Null converts to the four characters null.", correct: true, why: "plusNull=978null. JLS §5.1.11." },
+    { text: "A NullPointerException.", why: "The run printed 978null. + converts the reference. It does not call a method on it." },
+    { text: "978.", why: "The four characters were appended. The print is 978null." }
+  ]}
+>
+
+What is `"978" + null`?
+
+</Quiz>
+
+<Quiz
+  id="replace-new"
+  options={[
+    { text: "isbn stays 978, replace returns 979, and the two new strings are not ==.", correct: true, why: "original=978, replaced=979, new==false, newEquals=true." },
+    { text: "replace edits isbn to 979, and the two new strings are ==.", why: "original stayed 978. new== was false." },
+    { text: "substring edits the literal isbn978.", why: "substring returned 978. The method returns a string. A partial range on this JDK allocates." }
+  ]}
+>
+
+What do `replace` and two `new String("978")` objects do in this run?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="What does a text block change about a string?" level="Junior" followUp="Why was lines() 2?">
+
+It is still a `String`. The content starts after the opening delimiter's line, and incidental white space is removed as if by `stripIndent`. In this run the indented source printed as `isbn 978` and `copies 12` with no leading spaces. The block ends with a newline because the closing `"""` is on the following line. `lines()` counted 2, because a line terminator at the end does not add an empty line.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Why does a string plus null not throw?" level="Mid" followUp="What should you do if null means missing?">
+
+JLS §5.1.11 converts a null reference to the string `"null"`, four characters, before the concatenation. `"978" + null` printed `978null`. It is not a method call on the null, so there is no `NullPointerException`. If a missing isbn should not become those letters, test for null before the `+`. `replace` is a separate trap: it returned `979` and left the original variable at `978`, because the result is a new string.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Read the card">
+
+Using the `ShelfText` run, answer each of these.
+
+- How many lines, and do they have a leading space?
+- What is `"978" + null`?
+- After `String replaced = isbn.replace("8", "9")` with `isbn` equal to `"978"`, what is `isbn`?
+- What are `==` and `equals` on two `new String("978")` objects?
+
+<Hint n={1}>The markers show the block with the indent already removed.</Hint>
+
+<Hint n={2}>replace returns a string. The variable changes only if you assign it.</Hint>
+
+<Solution>
+
+`lines` is 2, and the printed lines have no leading space: `isbn 978` and `copies 12`. `"978" + null` is `978null`. `isbn` stays `978` while `replaced` is `979`. `==` is false and `equals` is true.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`"978" + null`}>
+
+`isbn` points at `"978"`. The right operand is a null reference.
+
+1. **The conversion.** The `+` is string concatenation because the left operand is a `String`. JLS §5.1.11 converts the null reference to the string `null`.
+2. **The characters.** Those are the four ASCII characters `n`, `u`, `l`, `l`. No method is called on the null.
+3. **The result.** The concatenation is `978null`, which the run printed as `plusNull=978null`.
+4. **The variable.** `isbn` was not assigned. It still points at `978`. A later `replace` on it returns `979` and still leaves `isbn` at `978`, as `original=978` showed.
+
+</TraceThisLine>
+
+<Summary>
+
+- The text block printed `isbn 978` and `copies 12` without the source indent, and `lines()` was 2.
+- `"Book %s x%d".formatted("978", 12)` printed `Book 978 x12`. `"978" + null` printed `978null`.
+- `replace` returned `979` and left `978` in place. Two `new String("978")` objects were equal and not identical.
+
+</Summary>
+
+</Layer>

@@ -3,7 +3,7 @@
 _Last updated: 2026-12-03_
 
 ## Current phase
-**Phase 4: Core curriculum. Milestone: M02 Java Language Deep Dive.** M01's 46 lessons stay complete. M02 Chapter 1, `java.lang.Object`, is complete: four lessons, two independent reviews, remaining notes were wording only. Next is Chapter 2, Strings. M00 stays planned.
+**Phase 4: Core curriculum. Milestone: M02 Java Language Deep Dive.** M01's 46 lessons stay complete. M02 Chapters 1 and 2 are complete (`java.lang.Object`, Strings). Next: Chapter 3, Primitives and wrappers. M00 stays planned.
 
 ## Phase checklist
 | Phase | Status | Notes |
@@ -11,7 +11,7 @@ _Last updated: 2026-12-03_
 | 1. Discovery & planning | ✅ Done | Planning docs in `docs/`; Onion method merged |
 | 2. Website foundation | ✅ Done (approved) | See Phase 2 status below |
 | 3. Visualization engine | ✅ Done (approved) | 7 P1 visualizations, 29 tests against real runs |
-| 4. Core curriculum (M00–M05) | 🔨 In progress | M01 JVM complete (46/46). M02 C1 java.lang.Object complete (4/4). Next: C2 Strings. |
+| 4. Core curriculum (M00–M05) | 🔨 In progress | M01 JVM complete (46/46). M02 C1 java.lang.Object complete (4/4). M02 C2 Strings complete (6/6). Next: C3 primitives. |
 | 5. Advanced ecosystem (M06–M16, Capstone) | ⏳ Not started | |
 | 6. Quality & completeness | ⏳ Continuous | |
 
@@ -93,7 +93,7 @@ Status counts by lesson (`planned / outlined / draft / review / complete`). Page
 |---|---|---|---|---|---|---|---|
 | M00 Orientation & Toolchain | 3 | 16 | 16 | 0 | 0 | 0 | 0 |
 | M01 JVM Internals ★ | 8 | 46 | 0 | 0 | 0 | 0 | 46 |
-| M02 Java Language Deep Dive | 10 | 50 | 46 | 0 | 0 | 0 | 4 |
+| M02 Java Language Deep Dive | 10 | 50 | 40 | 0 | 0 | 0 | 10 |
 | M03 Data Structures & Collections | 9 | 47 | 46 | 0 | 0 | 0 | 1 |
 | M04 Concurrency | 9 | 43 | 43 | 0 | 0 | 0 | 0 |
 | M05 Networking & the Web | 6 | 30 | 29 | 0 | 0 | 0 | 1 |
@@ -154,6 +154,9 @@ P1: **7/7** · P2: 4/22 (`bytecode-stepper`, `class-loading-pipeline`, `object-c
 | 2026-12-03 | **M02 C1 written, status `review`.** Four lessons on `java.lang.Object`, from JDK 21 runs: inherited `equals` is identity; an isbn override keeps symmetry with `getClass` and breaks it with a narrower subclass; isbn hash 56538 finds the twin and an identity hash missed on the recorded run; `clone` shares the tags array and `copy()` does not. Not `complete` until independent review. | User asked to proceed to Java Language Deep Dive |
 | 2026-12-03 | **M02 C1 first review fixed, still `review`.** `equals` now prints the third book and a second call. The broken `equals` uses `instanceof` plus a cast, not pattern matching. `clone` no longer says every caller must catch `CloneNotSupportedException`. The clone lesson links backward and forward. | Independent review of the four Object lessons |
 | 2026-12-03 | **M02 C1 marked complete.** The re-review was a pass on the Object lesson and minor-only on the other three: `hashCode` says "as far as is reasonably practical," `equals(null)` stays "should," `hashIsZero` is named, and the copy constructor's array is a third array. | Re-review of the four Object lessons |
+| 2026-12-07 | **M02 C2 written, status `review`.** Six Strings lessons from JDK 21.0.11 runs: `concat` leaves `"978"` in place and empty `concat` returns the same object; literals share an instance and `new String` does not until `intern`; compact-string coder 0/1 and the hash cache including `hashIsZero`; JDK 21 `invokedynamic` recipe `Book \u0001 x\u0001` versus a `--release 8` `StringBuilder` chain; builder capacity 16 then 34 from `newLength(16, 1, 18)`; text block lines 2, `+ null` is `978null`, `replace` leaves the original. No string-pool visualization. Not `complete` until independent review. | User asked to complete the pending chapter |
+| 2026-12-07 | **M02 C2 first review fixed, still `review`.** `grown` stays reachable through `same=`. `new String` shares the byte array and copies the hash cache. The string table is weak. JDK 21 `hashCode` on a copy stores 56538 only because this literal's copied hash was still 0. Java 8 emits four `append`s. A rupee as the 17th character still prints capacity 34, and `(16 * 2) + 2` is what `newLength` returns for this small overflow. | Independent review of the six Strings lessons |
+| 2026-12-07 | **M02 C2 marked complete.** Re-review passed five lessons and minor-only on the pool spec punctuation. The text-blocks lesson fixed the step-2 narration sentence. All six Strings lessons are `complete`. | Re-review after first-review fixes |
 
 ## Open decisions (need user input)
 1. **Name:** "Beyond Java" (recommended) or another?

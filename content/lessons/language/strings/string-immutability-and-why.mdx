@@ -1,0 +1,330 @@
+<Layer n={1} title="The isbn that refused to grow">
+
+<Scenario title="Priya adds a letter and the original stays">
+
+Priya has the isbn `"978"` on a catalog card. She asks the string to add an `x`. She then prints the card she started with. It still says `978`. The `x` is on a different string. She also checks a role name, `"clerk"`, before opening a drawer. After the check, the name is still `"clerk"`. Nothing she can call will edit the characters inside that object.
+
+</Scenario>
+
+<ThinkFirst answer={<>
+A <code>String</code> does not edit its own characters. <code>concat</code> returns a new string when you add text, and the variable keeps pointing at the old one until you assign the result. The characters never change, so a check you already made stays true, and a hash computed from those characters stays valid.
+</>}>
+
+Priya called `concat` and the original isbn did not change. What did `concat` return, and why is a string that cannot be edited useful?
+
+</ThinkFirst>
+
+</Layer>
+
+<Layer n={2} title="A card you may replace, but not rewrite">
+
+<Analogy
+  title="A printed slip, not a whiteboard"
+  breaks={<>You can throw the slip away and pick up a new one. You cannot rub a character off this slip. A <code>StringBuilder</code>, later in this chapter, is the whiteboard: it has room to write more characters into the same object.</>}
+>
+
+The isbn is printed on a slip. Adding a letter means printing a second slip. The first slip is still in your hand until you put it down and pick up the new one.
+
+</Analogy>
+
+A `String` is a sequence of characters whose contents do not change after the object is created. Methods that look like edits return another string, or the same string when there is nothing to add. The variable is a separate thing: it can be pointed at the new string, and until that assignment it still points at the old one.
+
+<Recap>
+
+- The object does not rewrite its characters.
+- The variable changes only when you assign it.
+- A later lesson uses a builder when you really want one object to grow.
+
+</Recap>
+
+</Layer>
+
+<Layer n={3} title="What the JDK 21 run printed">
+
+<CodeExample src="language/strings/string-immutability-and-why/FixedIsbn.java" output />
+
+`before=978` is the string Priya started with. `grown=978x` is what `concat("x")` returned. `after=978` is the same variable, still the original. `same=false` means the returned string is a different object.
+
+`emptySame=true` is `isbn.concat("")`. Adding nothing returns the same object. That is a special case in `String.concat`, not a way to edit the string.
+
+`hash1=56538` and `hash2=56538` are two calls of `hashCode` on `"978"`. You already computed that int from the characters in the `hashCode` lesson. The characters did not change between the calls, so the int did not change.
+
+`open=true` is `"clerk".equals("clerk")`. `still=clerk` is that same string afterwards. The check and the later print see the same characters, because nothing can replace them inside the object.
+
+<WhatIf q="What if Priya had written isbn = isbn.concat(&quot;x&quot;)?">
+
+The variable would then point at `978x`. The object that was `"978"` would still hold those three characters. Any other variable that still pointed at it would still see `978`. This run did not do that assignment, which is why `after=978`.
+
+</WhatIf>
+
+<Recap>
+
+- `concat("x")` returned `978x` and left `978` in place.
+- `concat("")` returned the same object.
+- Two hash calls on the unchanged isbn both printed 56538.
+
+</Recap>
+
+</Layer>
+
+<Layer n={4} title="Why a fixed sequence is the point">
+
+Four jobs get easier because the characters stay put.
+
+**A check stays true.** Priya allowed `"clerk"` and then used the same object. If some other method could change the characters after `equals` returned, the drawer could open for a name she never approved. The run cannot show that attack, because `String` does not offer a way to do it. `still=clerk` is the quiet half of the story: the characters she checked are the characters that remain.
+
+**A hash can be stored.** `hashCode` is a function of the characters. The `hashCode` lesson required the int to stay the same while the facts `equals` uses stay the same. For a `String`, those facts are the characters, and they do not change. The next internals lesson shows the field where OpenJDK stores the int. This lesson only shows the two calls agreeing: 56538 and 56538.
+
+**Two threads can read one string.** A reader does not need a lock to stop another thread editing the characters, because no thread can edit them. The characters are fixed. A cache of their hash may be written later, and that write is the next lesson.
+
+**The same text can be shared.** If the characters cannot change, two variables can point at one `"978"` without one of them surprising the other. The next lesson shows that share for literals. This lesson does not print it.
+
+<Recap>
+
+- A permission check on a string stays about the same characters.
+- The hash of those characters can be remembered.
+- Sharing the object is safe because nobody can rewrite it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={5} title="concat, then the variable">
+
+`String.concat` in `java.lang.String`, which extends `Object`, at tag `jdk-21.0.11-ga`, does this:
+
+```java
+public String concat(String str) {
+    if (str.isEmpty()) {
+        return this;
+    }
+    return StringConcatHelper.simpleConcat(this, str);
+}
+```
+
+<Fidelity level="impl" label="OpenJDK String.java, jdk-21.0.11-ga" />
+
+**Step 1. `isbn.concat("x")`.**
+
+- **What.** `"x"` is not empty, so `concat` does not return `this`. It asks `StringConcatHelper.simpleConcat` for a new string.
+- **Why.** The result has to hold four characters, and the original object is not a place those characters can be written.
+- **What changed.** A new string exists. Its text is `978x`. `isbn` still points at `978`. The run printed `grown=978x`, `after=978`, and `same=false`.
+- **Notice.** The helper's name says the characters are joined. It does not say the old string was edited.
+
+**Step 2. `isbn.concat("")`.**
+
+- **What.** The argument is empty, so the method returns `this`.
+- **Why.** There are no characters to add. A new object would be a copy of the same text.
+- **What changed.** Nothing. `emptySame=true`.
+- **Notice.** "Returns the same object" is not "edited the object."
+
+**Step 3. `hashCode` twice.**
+
+- **What.** Both calls read the characters of `"978"` and return 56538.
+- **Why.** The formula is fixed by the characters, and the characters are the same.
+- **What changed.** The printed ints match. Whether the JDK stored the int in a field is the internals lesson.
+- **Notice.** The second call is not a new formula. It is the same characters.
+
+**Step 4. The role check.**
+
+- **What.** `equals` compares characters and returns true. The next print is `still=clerk`.
+- **Why.** The method does not write into the string.
+- **What changed.** A boolean. Not the characters.
+- **Notice.** The safety is the absence of a write, which is why the demo cannot show a successful mutation.
+
+<Recap>
+
+- Non-empty `concat` returns a new string. Empty `concat` returns `this`.
+- The variable is unchanged until an assignment.
+- The hash stays 56538 because the characters stay `"978"`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={6} title="What the language promises about the characters">
+
+`String` objects are immutable. The language states it directly.
+
+<Spec source={{ label: "JLS §4.3.3 The Class String", url: "https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.3.3", kind: "spec" }}>
+
+Instances of class String represent sequences of Unicode code points. A String object has a constant (unchanging) value. String literals (§3.10.5) and text blocks (§3.10.6) are references to instances of class String. The string concatenation operator + (§15.18.1) implicitly creates a new String object when the result is not a constant expression (§15.29).
+
+</Spec>
+
+That is the language fact behind every line of this run. The concatenation sentence is the next-but-one lesson. The literal sentence is the next lesson.
+
+`equals` on a string compares characters, which you used in the isbn `equals`. `==` compares references. `same=false` is a reference result. `after=978` is the characters of the object the variable still names.
+
+`hashCode` for `String` is specified from the characters. 56538 is that function on `"978"`, the same int as in the `hashCode` lesson. Immutability is why storing it cannot go stale while the object lives.
+
+<LessonLink to="language/javalangobject/hashcode-and-the-equalshashcode-contract">hashCode and the equals/hashCode contract</LessonLink> is where 56538 was derived. This lesson uses the stability of that int, not the filing shelf.
+
+<Recap>
+
+- The language calls the string's value constant.
+- `concat` returns a string. It is not an assignment.
+- A stable hash is legal because the characters are fixed.
+
+</Recap>
+
+</Layer>
+
+<Layer n={7} title="Two objects, two variables">
+
+`isbn` is a reference on the stack, in `main`'s frame. It points at a `String` on the heap whose characters are `978`. `concat("x")` allocates a second `String`, and the program stores that reference in `grown`. Both locals are still live when the program prints `same=false`, because that line reads `isbn == grown`.
+
+`grown` holds `978x` from the assignment until `main` returns. `isbn` still holds `978`. Both objects stay reachable through `same=`. After the last use of `grown`, only that string is eligible for collection. `isbn` stays reachable through `after` and the hash calls.
+
+Nothing in the constructor of the original string is rerun. The characters `"978"` stay in that object.
+
+<Recap>
+
+- `concat("x")` allocates a second string, and `grown` keeps it.
+- `isbn` keeps the first string.
+- `978x` becomes eligible for collection after `main` stops using `grown`.
+
+</Recap>
+
+</Layer>
+
+<Layer n={8} title="The empty-argument shortcut, and the hash comment">
+
+The `concat` body above is the whole method. The empty check is `str.isEmpty()`, which is true when `length()` is 0. `""` has length 0, so the run returned `this`.
+
+`hashCode` in the same file says the hash fields are subject to a benign data race, and that the computation is idempotent and derived from immutable state. The method writes at most one of `hash` or `hashIsZero`. That comment is why "strings can be shared across threads" is not a slogan about locks. The characters are immutable, so a racy cache of a pure function of those characters still returns 56538. The fields themselves are the next lesson.
+
+<Fidelity level="impl" label="OpenJDK String.java, jdk-21.0.11-ga" />
+
+<Recap>
+
+- Empty `concat` returns `this`. Any other argument goes to `StringConcatHelper.simpleConcat`.
+- The hash cache is allowed to race because the characters do not change and the function does not depend on who calls it.
+
+</Recap>
+
+</Layer>
+
+<Layer n={9} title="What people try, and what it costs">
+
+The common slip is to call `concat`, `replace`, or `toUpperCase` and forget the assignment. The run is that slip: `after=978`. The fix is to assign the result, or to use a builder when you are appending in a loop. A loop of `s = s.concat(...)` builds a new string every time and copies the growing text. That cost is why the concatenation lesson exists.
+
+Do not "make a string mutable" by editing a `char[]` you used to build it and expecting an existing `String` to notice. The string copied what it needed at construction. Later writes to your array are a different object.
+
+Sharing a string as a map key is sound because the characters, and therefore `equals` and `hashCode`, stay put. A mutable key is the bug the `hashCode` lesson described. `String` is the usual key because it is not mutable.
+
+<Recap>
+
+- Call the method, then assign, or the variable keeps the old string.
+- Repeated `concat` in a loop copies the whole text each time.
+- A string key stays in the slot you filed it under.
+
+</Recap>
+
+</Layer>
+
+<Layer n={10} title="The catalog card can be shared">
+
+Priya can hand the same isbn string to a permission check, a log line, and a map, and those three cannot change what the others see. When she needs `"978"` plus a suffix, she keeps the result of `concat` or, more often, builds the label in one expression. That expression is the concatenation lesson. The sharing of identical literals is the pool lesson.
+
+### Check your understanding
+
+<Quiz
+  id="str-concat"
+  options={[
+    { text: "978. concat returned a new string, and the variable was not assigned.", correct: true, why: "The run printed after=978, grown=978x, and same=false." },
+    { text: "978x. concat writes into the same object.", why: "same=false. The original variable still printed 978." },
+    { text: "It throws, because strings cannot be concatenated.", why: "concat returned 978x. The restriction is that the original object is not edited." }
+  ]}
+>
+
+After `String grown = isbn.concat("x")` with `isbn` equal to `"978"`, what does `isbn` print?
+
+</Quiz>
+
+<Quiz
+  id="str-empty"
+  options={[
+    { text: "A new empty string.", why: "The argument is empty, so there is nothing to add. The JDK method returns this." },
+    { text: "The same object. emptySame was true.", correct: true, why: "String.concat returns this when the argument is empty, in OpenJDK 21.0.11." },
+    { text: "null.", why: "The run printed a boolean true for ==, so both sides were the same reference, not null." }
+  ]}
+>
+
+What does `isbn.concat("")` return?
+
+</Quiz>
+
+<Quiz
+  id="str-hash"
+  options={[
+    { text: "Both calls print 56538, because the characters did not change.", correct: true, why: "hash1 and hash2 were both 56538." },
+    { text: "The second call prints a new int, because hash codes expire.", why: "String.hashCode is a function of the characters. They were still 978." },
+    { text: "The second call throws.", why: "The run printed both ints." }
+  ]}
+>
+
+`isbn` is `"978"`. Two calls to `hashCode` print what?
+
+</Quiz>
+
+### Interview questions
+
+<InterviewQuestion q="Why is String immutable?" level="Junior" followUp="What did concat do to the original isbn?">
+
+The characters are fixed when the object is created. A method such as `concat` returns a new string instead of writing into the old one. That keeps a check you already made honest, lets `hashCode` be cached, and lets threads share the object without one of them editing it under the others.
+
+On JDK 21, `isbn.concat("x")` printed `978x` while `isbn` stayed `978`, and `==` on the two was false. `concat("")` returned the same object. Two `hashCode` calls both printed 56538.
+
+</InterviewQuestion>
+
+<InterviewQuestion q="Does immutability mean String has no internal writes?" level="Mid" followUp="Where is the hash stored?">
+
+The characters are not written after construction. OpenJDK's `hashCode` may write a cache field, `hash` or `hashIsZero`, once. The source calls that a benign race because the value comes only from the immutable characters and the method writes only one of those two fields. Callers still observe 56538. The field itself is the internals lesson, not a second public string.
+
+</InterviewQuestion>
+
+### Practice
+
+<Exercise title="Which variable changed?">
+
+```java
+String isbn = "978";
+isbn.concat("x");
+String next = isbn.concat("y");
+```
+
+What do `isbn` and `next` refer to, and which result is a different object from `isbn`?
+
+<Hint n={1}>A method call is not an assignment.</Hint>
+
+<Hint n={2}>The empty-argument shortcut does not apply to "x" or "y".</Hint>
+
+<Solution>
+
+`isbn` still refers to `"978"`. The first `concat` returned `"978x"` and the program dropped that reference. `next` refers to `"978y"`, a different object from `isbn`. That matches the run's pattern: `after=978`, `grown=978x`, `same=false`.
+
+</Solution>
+
+</Exercise>
+
+<TraceThisLine code={`String grown = isbn.concat("x");`}>
+
+`isbn` points at `"978"`.
+
+1. **The call.** `"x"` is not empty, so `concat` does not return `this`. `StringConcatHelper.simpleConcat` builds a new string.
+2. **The objects.** The new string's characters are `978x`. The original object's characters stay `978`.
+3. **The variable.** The assignment points `grown` at the new string. `isbn` is not on the left of an assignment, so it still points at `978`.
+4. **The hash.** A later `hashCode` on `isbn` is still 56538. The new string has different characters, so it is not that int. This run did not print the new string's hash.
+
+</TraceThisLine>
+
+<Summary>
+
+- A `String`'s characters do not change. `concat("x")` returned `978x` and left the variable on `978`. `concat("")` returned the same object.
+- Two `hashCode` calls printed 56538 because the characters were still `"978"`.
+- That stability is why a string can be checked, cached, and shared. The pool that shares identical literals is the next lesson.
+
+</Summary>
+
+</Layer>

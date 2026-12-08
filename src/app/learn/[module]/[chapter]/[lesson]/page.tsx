@@ -20,6 +20,7 @@ import { renderMdx } from "@/lib/mdx/render";
 import { Breadcrumb } from "@/components/navigation/Breadcrumb";
 import { DepthSelector } from "@/components/lessons/DepthSelector";
 import { BookmarkButton, CompleteButton, LessonTracker, TableOfContents } from "@/components/lessons/LessonChrome";
+import { LessonNotesAside, LessonNotesInline, LessonNotesSurface } from "@/components/lessons/LessonNotes";
 import { PrereqChips } from "@/components/lessons/PrereqChips";
 import { ModuleProgress } from "@/components/progress/ModuleProgress";
 import { Eyebrow, StatusBadge } from "@/components/ui/primitives";
@@ -64,6 +65,7 @@ export default async function LessonPage({ params }: Params) {
   return (
     <div className="flex">
       <LessonTracker path={lesson.path} />
+      <LessonNotesSurface lessonPath={lesson.path} />
       <main className="min-w-0 flex-1 px-4 pb-24 pt-8 sm:px-8 xl:px-12">
         <article id="lesson-article" className="mx-auto max-w-[860px]">
           <Breadcrumb
@@ -140,7 +142,11 @@ export default async function LessonPage({ params }: Params) {
             )}
           </header>
 
-          <div className="prose-lesson mt-4">{content}</div>
+          <div id="lesson-prose" className="prose-lesson mt-4">
+            {content}
+          </div>
+
+          <LessonNotesInline lessonPath={lesson.path} />
 
           {lesson.sources && lesson.sources.length > 0 && (
             <section aria-labelledby="references" className="mt-14 border-t border-border pt-6">
@@ -189,6 +195,7 @@ export default async function LessonPage({ params }: Params) {
 
       <aside aria-label="Lesson sidebar" className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-[250px] shrink-0 overflow-y-auto py-8 pr-6 xl:block">
         <TableOfContents headings={lesson.headings} />
+        <LessonNotesAside lessonPath={lesson.path} />
         {keyTerms.length > 0 && (
           <div className="mt-8">
             <div className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-subtle">Key concepts</div>
